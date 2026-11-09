@@ -1,0 +1,214 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Phase;
+use App\Models\Project;
+use App\Models\Property;
+use App\Models\PropertyStatus;
+use App\Models\PropertyType;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class PublicPropertyControllerTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Project $project;
+
+    private Phase $phase;
+
+    private PropertyType $propertyType;
+
+    private PropertyStatus $availableStatus;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->availableStatus = PropertyStatus::factory()->available()->create();
+
+        $this->project = Project::factory()->create([
+            'city' => 'Casablanca',
+            'status' => true,
+            'is_published' => true,
+        ]);
+
+        $this->phase = Phase::factory()->create([
+            'project_id' => $this->project->id,
+            'status' => true,
+            'is_published' => true,
+        ]);
+
+        $this->propertyType = PropertyType::factory()->create([
+            'name' => 'Appartement',
+            'status' => true,
+        ]);
+    }
+
+    private function createProperty(array $overrides = []): Property
+    {
+        return Property::factory()->create(array_merge([
+            'phase_id' => $this->phase->id,
+            'property_type_id' => $this->propertyType->id,
+            'property_status_id' => $this->availableStatus->id,
+            'is_published' => true,
+        ], $overrides));
+    }
+
+    public function test_public_properties_page_loads(): void
+    {
+        $this->createProperty(['title' => 'Villa de luxe']);
+
+        $response = $this->get(route('public.properties.index'));
+
+        $response->assertOk()
+            ->assertSee('Villa de luxe')
+            ->assertSee('Tous les projets')
+            ->assertSee('Tous les types');
+    }
+
+    public function test_can_filter_properties_by_project(): void
+    {
+        $property = $this->createProperty(['title' => 'Bien dans le projet']);
+
+        $otherProject = Project::factory()->create([
+            'status' => true,
+            'is_published' => true,
+        ]);
+        $otherPhase = Phase::factory()->create([
+            'project_id' => $otherProject->id,
+            'status' => true,
+            'is_published' => true,
+        ]);
+        $this->createProperty([
+            'phase_id' => $otherPhase->id,
+            'title' => 'Autre projet',
+        ]);
+
+        $response = $this->get(route('public.properties.index', ['project' => $this->project->id]));
+
+        $response->assertOk()
+            ->assertSee('Bien dans le projet')
+            ->assertDontSee('Autre projet');
+    }
+
+    public function test_can_filter_properties_by_type(): void
+    {
+        $this->createProperty(['title' => 'Appartement T3']);
+
+        $otherType = PropertyType::factory()->create(['name' => 'Villa', 'status' => true]);
+        $this->createProperty([
+            'property_type_id' => $otherType->id,
+            'title' => 'Villa avec piscine',
+        ]);
+
+        $response = $this->get(route('public.properties.index', ['type' => $this->propertyType->id]));
+
+        $response->assertOk()
+            ->assertSee('Appartement T3')
+            ->assertDontSee('Villa avec piscine');
+    }
+
+    public function test_can_filter_properties_by_city(): void
+    {
+        $this->createProperty(['title' => 'Bien Casa']);
+
+        $otherProject = Project::factory()->create([
+            'city' => 'Rabat',
+            'status' => true,
+            'is_published' => true,
+        ]);
+        $otherPhase = Phase::factory()->create([
+            'project_id' => $otherProject->id,
+            'status' => true,
+            'is_published' => true,
+        ]);
+        $this->createProperty([
+            'phase_id' => $otherPhase->id,
+            'title' => 'Bien Rabat',
+        ]);
+
+        $response = $this->get(route('public.properties.index', ['city' => 'Casablanca']));
+
+        $response->assertOk()
+            ->assertSee('Bien Casa')
+            ->assertDontSee('Bien Rabat');
+    }
+
+    public function test_can_filter_properties_by_price_range(): void
+    {
+        $this->createProperty(['title' => 'Bien bon marché', 'price' => 500000]);
+        $this->createProperty(['title' => 'Bien cher', 'price' => 2000000]);
+
+        $response = $this->get(route('public.properties.index', [
+            'price_min' => 400000,
+            'price_max' => 600000,
+        ]));
+
+        $response->assertOk()
+            ->assertSee('Bien bon marché')
+            ->assertDontSee('Bien cher');
+    }
+
+    public function test_can_filter_properties_by_surface_range(): void
+    {
+        $this->createProperty(['title' => 'Petit bien', 'surface' => 50]);
+        $this->createProperty(['title' => 'Grand bien', 'surface' => 300]);
+
+        $response = $this->get(route('public.properties.index', [
+            'surface_min' => 40,
+            'surface_max' => 100,
+        ]));
+
+        $response->assertOk()
+            ->assertSee('Petit bien')
+            ->assertDontSee('Grand bien');
+    }
+
+    public function test_can_search_properties(): void
+    {
+        $this->createProperty(['title' => 'Résidence Atlas', 'reference' => 'REF-1234']);
+        $this->createProperty(['title' => 'Autre bien']);
+
+        $response = $this->get(route('public.properties.index', ['search' => 'Atlas']));
+
+        $response->assertOk()
+            ->assertSee('Résidence Atlas')
+            ->assertDontSee('Autre bien');
+    }
+
+    public function test_can_sort_properties_by_price(): void
+    {
+        $this->createProperty(['title' => 'Bien 1', 'price' => 1000000]);
+        $this->createProperty(['title' => 'Bien 2', 'price' => 500000]);
+
+        $response = $this->get(route('public.properties.index', ['sort' => 'price_asc']));
+
+        $response->assertOk();
+        $this->assertStringContainsString('Bien 2', $response->getContent());
+        $this->assertTrue(
+            strpos($response->getContent(), 'Bien 2') < strpos($response->getContent(), 'Bien 1'),
+            'Les biens devraient être triés par prix croissant.'
+        );
+    }
+
+    public function test_unpublished_properties_are_not_listed(): void
+    {
+        $this->createProperty(['title' => 'Bien publié', 'is_published' => true]);
+        $this->createProperty(['title' => 'Bien non publié', 'is_published' => false]);
+
+        $response = $this->get(route('public.properties.index'));
+
+        $response->assertOk()
+            ->assertSee('Bien publié')
+            ->assertDontSee('Bien non publié');
+    }
+
+    public function test_reset_button_clears_filters(): void
+    {
+        $this->get(route('public.properties.index'))
+            ->assertOk()
+            ->assertSee(route('public.properties.index'));
+    }
+}

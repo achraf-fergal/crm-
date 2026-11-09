@@ -1,0 +1,141 @@
+<?php
+
+namespace App\Http\Controllers\Public;
+
+use App\Http\Controllers\Controller;
+use App\Models\Phase;
+use App\Models\Project;
+use App\Models\Property;
+use App\Models\PropertyStatus;
+use App\Models\PropertyType;
+use Illuminate\Http\Request;
+
+class PropertyController extends Controller
+{
+    /**
+     * Liste des biens publiés et disponibles sur le portail public.
+     */
+    public function index(Request $request)
+    {
+        $filters = $request->only([
+            'project',
+            'phase',
+            'type',
+            'status',
+            'city',
+            'price_min',
+            'price_max',
+            'surface_min',
+            'surface_max',
+            'sort',
+            'search',
+        ]);
+
+        $query = Property::published()
+            ->with(['phase.project', 'propertyType', 'propertyStatus', 'coverImage']);
+
+        // Par défaut, on affiche uniquement les biens disponibles sur le portail public.
+        if (! $request->filled('status')) {
+            $query->available();
+        }
+
+        if ($request->filled('project')) {
+            $query->whereHas('phase.project', fn ($q) => $q->where('projects.id', $request->input('project')));
+        }
+
+        if ($request->filled('phase')) {
+            $query->where('phase_id', $request->input('phase'));
+        }
+
+        if ($request->filled('type')) {
+            $query->where('property_type_id', $request->input('type'));
+        }
+
+        if ($request->filled('status')) {
+            $query->whereHas('propertyStatus', fn ($q) => $q->where('property_statuses.id', $request->input('status')));
+        }
+
+        if ($request->filled('city')) {
+            $query->whereHas('phase.project', fn ($q) => $q->where('projects.city', $request->input('city')));
+        }
+
+        if ($request->filled('price_min')) {
+            $query->where('price', '>=', $request->input('price_min'));
+        }
+
+        if ($request->filled('price_max')) {
+            $query->where('price', '<=', $request->input('price_max'));
+        }
+
+        if ($request->filled('surface_min')) {
+            $query->where('surface', '>=', $request->input('surface_min'));
+        }
+
+        if ($request->filled('surface_max')) {
+            $query->where('surface', '<=', $request->input('surface_max'));
+        }
+
+        if ($request->filled('search')) {
+            $search = $request->input('search');
+            $query->where(function ($q) use ($search) {
+                $q->where('title', 'like', "%{$search}%")
+                    ->orWhere('reference', 'like', "%{$search}%")
+                    ->orWhere('description', 'like', "%{$search}%");
+            });
+        }
+
+        $sort = $request->input('sort', 'featured');
+        match ($sort) {
+            'price_asc' => $query->orderBy('price', 'asc'),
+            'price_desc' => $query->orderBy('price', 'desc'),
+            'surface_asc' => $query->orderBy('surface', 'asc'),
+            'surface_desc' => $query->orderBy('surface', 'desc'),
+            'newest' => $query->latest(),
+            default => $query->orderByDesc('is_featured')->orderBy('title'),
+        };
+
+        $properties = $query->paginate(12)->withQueryString();
+
+        $projects = Project::published()->orderBy('label')->pluck('label', 'id');
+        $phases = collect();
+        if ($request->filled('project')) {
+            $phases = Phase::where('project_id', $request->input('project'))
+                ->where('status', true)
+                ->where('is_published', true)
+                ->orderBy('name')
+                ->pluck('name', 'id');
+        }
+        $propertyTypes = PropertyType::where('status', true)->orderBy('name')->pluck('name', 'id');
+        $propertyStatuses = PropertyStatus::active()->orderBy('sort_order')->pluck('name', 'id');
+        $cities = Project::published()
+            ->whereNotNull('city')
+            ->distinct()
+            ->orderBy('city')
+            ->pluck('city')
+            ->mapWithKeys(fn ($city) => [$city => $city]);
+
+        return view('public.properties.index', compact(
+            'properties',
+            'filters',
+            'projects',
+            'phases',
+            'propertyTypes',
+            'propertyStatuses',
+            'cities',
+            'sort'
+        ));
+    }
+
+    /**
+     * Détail d'un bien publié, identifié par sa référence.
+     */
+    public function show(string $reference)
+    {
+        $property = Property::published()
+            ->where('reference', $reference)
+            ->with(['phase.project', 'propertyType', 'propertyStatus', 'images', 'coverImage'])
+            ->firstOrFail();
+
+        return view('public.properties.show', compact('property'));
+    }
+}

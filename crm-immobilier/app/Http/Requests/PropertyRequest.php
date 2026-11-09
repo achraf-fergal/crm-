@@ -1,0 +1,157 @@
+<?php
+
+namespace App\Http\Requests;
+
+use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
+
+class PropertyRequest extends FormRequest
+{
+    /**
+     * Déterminer si l'utilisateur est autorisé.
+     */
+    public function authorize(): bool
+    {
+        return true;
+    }
+
+    /**
+     * Règles de validation.
+     */
+    public function rules(): array
+    {
+        $property = $this->route('property');
+
+        return [
+
+            'phase_id' => [
+                'required',
+                'exists:phases,id',
+            ],
+
+            'property_type_id' => [
+                'required',
+                'exists:property_types,id',
+            ],
+
+            'reference' => [
+                'required',
+                'string',
+                'max:50',
+                Rule::unique('properties', 'reference')->ignore($property),
+            ],
+
+            'title' => [
+                'required',
+                'string',
+                'max:255',
+            ],
+
+            'description' => [
+                'nullable',
+                'string',
+            ],
+
+            'surface' => [
+                'required',
+                'numeric',
+                'min:0',
+            ],
+
+            'price' => [
+                'required',
+                'numeric',
+                'min:0',
+            ],
+
+            'property_status_id' => [
+                'required',
+                'exists:property_statuses,id',
+            ],
+
+            'is_published' => [
+                'nullable',
+                'boolean',
+            ],
+
+            'published_at' => [
+                'nullable',
+                'date',
+            ],
+
+            'is_featured' => [
+                'nullable',
+                'boolean',
+            ],
+
+            'dynamic_fields' => [
+                'nullable',
+                'array',
+            ],
+
+            'images' => [
+                'nullable',
+                'array',
+            ],
+
+            'images.*' => [
+                'image',
+                'mimes:jpg,jpeg,png,webp',
+                'max:4096',
+            ],
+
+            'delete_images' => [
+                'nullable',
+                'array',
+            ],
+
+            'delete_images.*' => [
+                'integer',
+                'exists:property_images,id',
+            ],
+
+            'cover_image_id' => [
+                'nullable',
+                'integer',
+                'exists:property_images,id',
+            ],
+
+        ];
+    }
+
+    /**
+     * Messages personnalisés.
+     */
+    public function messages(): array
+    {
+        return [
+
+            'phase_id.required' => 'Veuillez sélectionner une tranche.',
+            'phase_id.exists' => 'La tranche sélectionnée est invalide.',
+
+            'property_type_id.required' => 'Veuillez sélectionner un type de bien.',
+            'property_type_id.exists' => 'Le type de bien est invalide.',
+
+            'reference.required' => 'La référence est obligatoire.',
+            'reference.unique' => 'Cette référence existe déjà.',
+
+            'title.required' => 'Le titre est obligatoire.',
+
+            'surface.required' => 'La surface est obligatoire.',
+            'surface.numeric' => 'La surface doit être un nombre.',
+
+            'price.required' => 'Le prix est obligatoire.',
+            'price.numeric' => 'Le prix doit être un nombre.',
+
+            'property_status_id.required' => 'Veuillez sélectionner un statut.',
+            'property_status_id.exists' => 'Le statut sélectionné est invalide.',
+
+            'images.*.image' => 'Le fichier :position doit être une image.',
+            'images.*.mimes' => 'Formats acceptés : jpg, jpeg, png, webp.',
+            'images.*.max' => 'Chaque image ne doit pas dépasser 4 Mo.',
+
+            'cover_image_id.exists' => 'L\'image de couverture sélectionnée est invalide.',
+
+        ];
+    }
+}

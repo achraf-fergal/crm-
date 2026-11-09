@@ -1,0 +1,438 @@
+<?php
+
+use App\Http\Controllers\AppointmentController;
+use App\Http\Controllers\AuditLogController;
+use App\Http\Controllers\BackupController;
+use App\Http\Controllers\CampaignController;
+use App\Http\Controllers\ClientController;
+use App\Http\Controllers\ClientFieldController;
+use App\Http\Controllers\ClientReportController;
+use App\Http\Controllers\ClientSourceController;
+use App\Http\Controllers\ConversationController;
+use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\DashboardWidgetController;
+use App\Http\Controllers\DocumentCategoryController;
+use App\Http\Controllers\DocumentController;
+use App\Http\Controllers\InquiryController;
+use App\Http\Controllers\LoginHistoryController;
+use App\Http\Controllers\MarketingStatisticsController;
+use App\Http\Controllers\MfaChallengeController;
+use App\Http\Controllers\NewsletterController;
+use App\Http\Controllers\NoteController;
+use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\PaymentMethodController;
+use App\Http\Controllers\PermissionController;
+use App\Http\Controllers\PhaseController;
+use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\ProjectController;
+use App\Http\Controllers\PropertyController;
+use App\Http\Controllers\PropertyStatusController;
+use App\Http\Controllers\PropertyTypeController;
+use App\Http\Controllers\Public\AboutController as PublicAboutController;
+use App\Http\Controllers\Public\HomeController as PublicHomeController;
+use App\Http\Controllers\Public\InquiryController as PublicInquiryController;
+use App\Http\Controllers\Public\ProjectController as PublicProjectController;
+use App\Http\Controllers\Public\PropertyController as PublicPropertyController;
+use App\Http\Controllers\ReportController;
+use App\Http\Controllers\RoleController;
+use App\Http\Controllers\SearchController;
+use App\Http\Controllers\SettingController;
+use App\Http\Controllers\TaskController;
+use App\Http\Controllers\TransactionController;
+use App\Http\Controllers\TwoFactorController;
+use App\Http\Controllers\UserController;
+use App\Http\Controllers\VisitReportController;
+use Illuminate\Support\Facades\Route;
+
+Route::get('/', [PublicHomeController::class, 'index'])
+    ->name('public.home');
+
+Route::get('/projets', [PublicProjectController::class, 'index'])
+    ->name('public.projects.index');
+
+Route::get('/projets/{reference}', [PublicProjectController::class, 'show'])
+    ->name('public.projects.show');
+
+Route::get('/biens', [PublicPropertyController::class, 'index'])
+    ->name('public.properties.index');
+
+Route::get('/biens/{reference}', [PublicPropertyController::class, 'show'])
+    ->name('public.properties.show');
+
+Route::get('/a-propos', [PublicAboutController::class, 'index'])
+    ->name('public.about');
+
+Route::post('/contact', [PublicInquiryController::class, 'store'])
+    ->name('public.contact.store');
+
+Route::post('/demande-visite', [PublicInquiryController::class, 'store'])
+    ->name('public.inquiry.store');
+
+/*
+|--------------------------------------------------------------------------
+| Dashboard
+|--------------------------------------------------------------------------
+*/
+
+Route::get('/dashboard', [DashboardController::class, 'index'])
+    ->middleware(['auth', 'verified', 'mfa', 'maintenance'])
+    ->name('dashboard');
+
+Route::get('/search', SearchController::class)
+    ->middleware(['auth', 'mfa', 'maintenance'])
+    ->name('search');
+
+/*
+|--------------------------------------------------------------------------
+| Routes protégées (AUTH + MFA)
+|--------------------------------------------------------------------------
+*/
+
+Route::middleware(['auth', 'mfa', 'maintenance'])->group(function () {
+
+    /*
+    |--------------------------------------------------------------------------
+    | Audit Logs
+    |--------------------------------------------------------------------------
+    */
+
+    Route::get('users/logs', [AuditLogController::class, 'index'])
+        ->name('users.logs');
+
+    /*
+    |--------------------------------------------------------------------------
+    | Paramètres généraux
+    |--------------------------------------------------------------------------
+    */
+
+    Route::get('/settings', [SettingController::class, 'index'])
+        ->name('settings.index');
+
+    Route::put('/settings', [SettingController::class, 'update'])
+        ->name('settings.update');
+
+    Route::post('/settings/maintenance/enable', [SettingController::class, 'enableMaintenance'])
+        ->name('settings.maintenance.enable')
+        ->middleware('permission:maintenance.manage');
+
+    Route::post('/settings/maintenance/disable', [SettingController::class, 'disableMaintenance'])
+        ->name('settings.maintenance.disable')
+        ->middleware('permission:maintenance.manage');
+
+    Route::post('/settings/theme', [SettingController::class, 'toggleTheme'])
+        ->name('settings.theme.toggle');
+
+    /*
+    |--------------------------------------------------------------------------
+    | Sauvegardes
+    |--------------------------------------------------------------------------
+    */
+
+    Route::get('/backups', [BackupController::class, 'index'])
+        ->name('backups.index');
+
+    Route::post('/backups', [BackupController::class, 'store'])
+        ->name('backups.store');
+
+    Route::get('/backups/{filename}/download', [BackupController::class, 'download'])
+        ->name('backups.download');
+
+    Route::delete('/backups/{filename}', [BackupController::class, 'destroy'])
+        ->name('backups.destroy');
+
+    /*
+    |--------------------------------------------------------------------------
+    | Sources de prospects
+    |--------------------------------------------------------------------------
+    */
+
+    Route::resource('client-sources', ClientSourceController::class);
+
+    /*
+    |--------------------------------------------------------------------------
+    | Marketing - Campagnes
+    |--------------------------------------------------------------------------
+    */
+
+    Route::resource('campaigns', CampaignController::class);
+    Route::patch('campaigns/{campaign}/toggle-status', [CampaignController::class, 'toggleStatus'])
+        ->name('campaigns.toggle-status');
+
+    Route::get('/marketing/statistics', MarketingStatisticsController::class)
+        ->name('marketing.statistics')
+        ->middleware('permission:marketing.statistics.view');
+
+    /*
+    |--------------------------------------------------------------------------
+    | Marketing - Newsletters
+    |--------------------------------------------------------------------------
+    */
+
+    Route::resource('newsletters', NewsletterController::class);
+    Route::get('newsletters/{newsletter}/preview', [NewsletterController::class, 'preview'])
+        ->name('newsletters.preview');
+    Route::post('newsletters/{newsletter}/send', [NewsletterController::class, 'send'])
+        ->name('newsletters.send');
+    Route::post('newsletters/{newsletter}/schedule', [NewsletterController::class, 'schedule'])
+        ->name('newsletters.schedule');
+    Route::patch('newsletters/{newsletter}/cancel', [NewsletterController::class, 'cancel'])
+        ->name('newsletters.cancel');
+
+    /*
+    |--------------------------------------------------------------------------
+    | Communication - Messagerie interne
+    |--------------------------------------------------------------------------
+    */
+
+    Route::resource('conversations', ConversationController::class)->only(['index', 'create', 'store', 'show', 'destroy']);
+    Route::post('conversations/{conversation}/reply', [ConversationController::class, 'reply'])
+        ->name('conversations.reply');
+
+    /*
+    |--------------------------------------------------------------------------
+    | Communication - Notes internes
+    |--------------------------------------------------------------------------
+    */
+
+    Route::resource('notes', NoteController::class)->only(['index', 'store', 'destroy']);
+
+    /*
+    |--------------------------------------------------------------------------
+    | Modes de paiement
+    |--------------------------------------------------------------------------
+    */
+
+    Route::resource('payment-methods', PaymentMethodController::class);
+
+    /*
+    |--------------------------------------------------------------------------
+    | Profile
+    |--------------------------------------------------------------------------
+    */
+
+    Route::get('/profile', [ProfileController::class, 'edit'])
+        ->name('profile.edit');
+
+    Route::patch('/profile', [ProfileController::class, 'update'])
+        ->name('profile.update');
+
+    Route::delete('/profile', [ProfileController::class, 'destroy'])
+        ->name('profile.destroy');
+
+    Route::post('/profile/logout-other-sessions', [ProfileController::class, 'logoutOtherSessions'])
+        ->name('profile.logout-other-sessions');
+
+    /*
+    |--------------------------------------------------------------------------
+    | Users
+    |--------------------------------------------------------------------------
+    */
+
+    Route::resource('users', UserController::class);
+    Route::get('/users/export/{format}', [UserController::class, 'export'])
+        ->where('format', 'csv|xlsx')
+        ->name('users.export');
+    Route::post('/users/import', [UserController::class, 'import'])
+        ->name('users.import');
+    Route::get('/users/import/template', [UserController::class, 'importTemplate'])
+        ->name('users.import.template');
+
+    /*
+    |--------------------------------------------------------------------------
+    | Gestion MFA (Super Admin uniquement)
+    |--------------------------------------------------------------------------
+    */
+
+    Route::patch('/users/{user}/enable-mfa',
+        [UserController::class, 'enableMfa']
+    )
+        ->middleware('permission:mfa.manage')
+        ->name('users.enableMfa');
+
+    Route::patch('/users/{user}/disable-mfa',
+        [UserController::class, 'disableMfa']
+    )
+        ->middleware('permission:mfa.manage')
+        ->name('users.disableMfa');
+
+    /*
+    |--------------------------------------------------------------------------
+    | Roles
+    |--------------------------------------------------------------------------
+    */
+
+    Route::resource('roles', RoleController::class);
+
+    /*
+    |--------------------------------------------------------------------------
+    | Permissions
+    |--------------------------------------------------------------------------
+    */
+
+    Route::resource('permissions', PermissionController::class);
+
+    /*
+    |--------------------------------------------------------------------------
+    | Login History
+    |--------------------------------------------------------------------------
+    */
+
+    Route::get('/login-histories', [LoginHistoryController::class, 'index'])
+        ->name('login-histories.index');
+
+    /*
+    |--------------------------------------------------------------------------
+    | Sécurité (MFA)
+    |--------------------------------------------------------------------------
+    */
+
+    Route::prefix('security')->group(function () {
+
+        Route::get('/', [TwoFactorController::class, 'index'])
+            ->name('security.index');
+
+    });
+    /*
+    |--------------------------------------------------------------------------
+    |biens
+    |--------------------------------------------------------------------------
+    */
+    Route::resource('property-types', PropertyTypeController::class);
+    Route::resource('property-statuses', PropertyStatusController::class);
+    Route::resource('projects', ProjectController::class);
+    Route::resource('phases', PhaseController::class);
+    Route::resource('properties', PropertyController::class);
+    Route::get('/properties/export/{format}', [PropertyController::class, 'export'])
+        ->where('format', 'csv|xlsx')
+        ->name('properties.export');
+    Route::post('/properties/import', [PropertyController::class, 'import'])
+        ->name('properties.import');
+    Route::get('/properties/import/template', [PropertyController::class, 'importTemplate'])
+        ->name('properties.import.template');
+    Route::delete('property-images/{image}', [PropertyController::class, 'destroyImage'])
+        ->name('property-images.destroy');
+    Route::delete('project-images/{image}', [ProjectController::class, 'destroyImage'])
+        ->name('project-images.destroy');
+    /*
+        |--------------------------------------------------------------------------
+        |clients
+        |--------------------------------------------------------------------------
+        */
+
+    Route::resource('clients', ClientController::class);
+    Route::get('/clients/export/{format}', [ClientController::class, 'export'])
+        ->where('format', 'csv|xlsx')
+        ->name('clients.export');
+    Route::post('/clients/import', [ClientController::class, 'import'])
+        ->name('clients.import');
+    Route::get('/clients/import/template', [ClientController::class, 'importTemplate'])
+        ->name('clients.import.template');
+    Route::resource('client-fields', ClientFieldController::class);
+    Route::resource('inquiries', InquiryController::class)->only(['index', 'show', 'update', 'destroy']);
+    Route::post('inquiries/{inquiry}/assign', [InquiryController::class, 'assign'])->name('inquiries.assign');
+    Route::post('inquiries/{inquiry}/confirm', [InquiryController::class, 'confirm'])->name('inquiries.confirm');
+    Route::post('inquiries/{inquiry}/propose-date', [InquiryController::class, 'proposeDate'])->name('inquiries.proposeDate');
+    Route::post('inquiries/{inquiry}/cancel', [InquiryController::class, 'cancel'])->name('inquiries.cancel');
+    Route::post('inquiries/{inquiry}/mark-processed', [InquiryController::class, 'markProcessed'])->name('inquiries.markProcessed');
+    Route::post('inquiries/{inquiry}/close', [InquiryController::class, 'close'])->name('inquiries.close');
+    Route::post('inquiries/{inquiry}/respond-email', [InquiryController::class, 'respondEmail'])->name('inquiries.respondEmail');
+    Route::post('inquiries/{inquiry}/call', [InquiryController::class, 'call'])->name('inquiries.call');
+    /*
+        |--------------------------------------------------------------------------
+        |rendez-vous
+        |--------------------------------------------------------------------------
+        */
+    Route::get('/appointments/calendar', [AppointmentController::class, 'calendar'])
+        ->name('appointments.calendar');
+
+    Route::get('/appointments/events', [AppointmentController::class, 'events'])
+        ->name('appointments.events');
+
+    Route::post('/appointments/update-date', [AppointmentController::class, 'updateDate'])
+        ->name('appointments.updateDate');
+
+    Route::resource('visit-reports', VisitReportController::class);
+    Route::resource('transactions', TransactionController::class);
+
+    Route::resource('document-categories', DocumentCategoryController::class);
+    Route::resource('documents', DocumentController::class);
+    Route::get('documents/{document}/download', [DocumentController::class, 'download'])
+        ->name('documents.download');
+
+    Route::resource('tasks', TaskController::class);
+
+    Route::resource('appointments', AppointmentController::class);
+
+    /*
+    |--------------------------------------------------------------------------
+    | Dashboard widgets
+    |--------------------------------------------------------------------------
+    */
+    Route::resource('dashboard-widgets', DashboardWidgetController::class)->except(['show']);
+    Route::patch('dashboard-widgets/{dashboard_widget}/toggle', [DashboardWidgetController::class, 'toggle'])
+        ->name('dashboard-widgets.toggle')
+        ->middleware('permission:dashboard-widgets.toggle');
+
+    /*
+    |--------------------------------------------------------------------------
+    | Reporting
+    |--------------------------------------------------------------------------
+    */
+    Route::prefix('reports')
+        ->middleware('permission:reporting.view')
+        ->group(function () {
+            Route::get('/', [ReportController::class, 'index'])
+                ->name('reports.index');
+
+            Route::get('/export/pdf', [ReportController::class, 'exportPdf'])
+                ->middleware('permission:reporting.export')
+                ->name('reports.export.pdf');
+
+            Route::get('/export/excel', [ReportController::class, 'exportExcel'])
+                ->middleware('permission:reporting.export')
+                ->name('reports.export.excel');
+
+            Route::get('/clients', [ClientReportController::class, 'index'])
+                ->name('reports.clients');
+
+            Route::get('/clients/export/pdf', [ClientReportController::class, 'exportPdf'])
+                ->middleware('permission:reporting.export')
+                ->name('reports.clients.export.pdf');
+
+            Route::get('/clients/export/excel', [ClientReportController::class, 'exportExcel'])
+                ->middleware('permission:reporting.export')
+                ->name('reports.clients.export.excel');
+        });
+
+    /*
+        |--------------------------------------------------------------------------
+        |notifications
+        |--------------------------------------------------------------------------
+        */
+    Route::get('/notifications/{id}/read', [NotificationController::class, 'markAsRead'])
+        ->name('notifications.read');
+
+    Route::post('/notifications/read-all', [NotificationController::class, 'markAllAsRead'])
+        ->name('notifications.read-all');
+});
+
+/*
+|--------------------------------------------------------------------------
+| Challenge MFA
+|--------------------------------------------------------------------------
+| Ces routes doivent être accessibles après le login,
+| mais AVANT que le middleware mfa soit validé.
+|--------------------------------------------------------------------------
+*/
+
+Route::middleware(['auth', 'maintenance'])->group(function () {
+
+    Route::get('/mfa-challenge', [MfaChallengeController::class, 'index'])
+        ->name('mfa.challenge');
+
+    Route::post('/mfa-challenge', [MfaChallengeController::class, 'verify'])
+        ->name('mfa.verify');
+
+});
+
+require __DIR__.'/auth.php';
