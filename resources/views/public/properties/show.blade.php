@@ -1,0 +1,292 @@
+@extends('public.layouts.app')
+
+@section('title', ($property->title ?? 'Bien') . ' | ' . config('app.name', 'Portail immobilier'))
+
+@section('content')
+
+{{-- Hero --}}
+<section class="detail-hero" style="background-image:linear-gradient(180deg, rgba(11,31,51,0.3) 0%, rgba(11,31,51,0.85) 100%), url('{{ $property->coverImage?->url ?? 'https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?auto=format&fit=crop&w=1920&q=80' }}'); min-height:45vh;">
+    <div class="container py-5">
+        <div class="row align-items-end">
+            <div class="col-lg-8">
+                <div class="d-flex gap-2 mb-3 flex-wrap">
+                    <span class="badge" style="background:var(--gold); color:var(--navy); padding:0.5rem 1rem; border-radius:var(--radius); text-transform:uppercase; font-size:0.75rem; letter-spacing:0.05em; font-weight:600;">
+                        {{ $property->propertyType?->name ?? 'Bien' }}
+                    </span>
+                    <span class="badge" style="background:rgba(255,255,255,0.15); color:var(--white); padding:0.5rem 1rem; border-radius:var(--radius); font-size:0.75rem; font-weight:500;">
+                        {{ $property->propertyStatus?->name ?? 'Disponible' }}
+                    </span>
+                    @if($property->is_featured)
+                        <span class="badge" style="background:var(--white); color:var(--navy); padding:0.5rem 1rem; border-radius:var(--radius); font-size:0.75rem; font-weight:500;">
+                            <i class="ri-star-line me-1"></i>À la une
+                        </span>
+                    @endif
+                </div>
+                <h1>{{ $property->title }}</h1>
+                <p class="lead mt-2 mb-0" style="color:rgba(255,255,255,0.85);">
+                    <i class="ri-map-pin-line me-1"></i>{{ $property->phase?->project?->label ?? 'Projet' }} — {{ $property->phase?->project?->city ?? 'Ville non précisée' }}
+                </p>
+            </div>
+        </div>
+    </div>
+</section>
+
+{{-- Main content --}}
+<section class="section-spacer bg-ivory">
+    <div class="container">
+        <div class="row g-5">
+            <div class="col-lg-8">
+                {{-- Gallery --}}
+                <div class="detail-panel p-0 overflow-hidden">
+                    <div class="row g-0">
+                        <div class="col-lg-8">
+                            <div class="gallery-main">
+                                @if($property->coverImage)
+                                    <img src="{{ $property->coverImage->url }}" alt="{{ $property->title }}">
+                                @elseif($property->images->first())
+                                    <img src="{{ $property->images->first()->url }}" alt="{{ $property->title }}">
+                                @else
+                                    <div class="w-100 h-100 d-flex align-items-center justify-content-center text-muted-custom">
+                                        <i class="ri-home-5-line" style="font-size:4rem;"></i>
+                                    </div>
+                                @endif
+                            </div>
+                        </div>
+                        <div class="col-lg-4">
+                            <div class="p-3 h-100 overflow-auto" style="max-height:420px; background:var(--white);">
+                                <h4 class="h6 mb-3" style="font-family:var(--font-display); color:var(--navy); font-weight:500;">Galerie</h4>
+                                <div class="row g-2">
+                                    @forelse($property->images as $image)
+                                        <div class="col-6 col-lg-12">
+                                            <div class="gallery-thumb">
+                                                <img src="{{ $image->url }}" alt="{{ $image->original_name ?? $property->title }}">
+                                            </div>
+                                        </div>
+                                    @empty
+                                        <div class="col-12">
+                                            <div class="text-center text-muted-custom py-4">
+                                                <i class="ri-image-line fs-2 mb-2 d-block"></i>
+                                                <small>Aucune photo disponible.</small>
+                                            </div>
+                                        </div>
+                                    @endforelse
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                {{-- Description --}}
+                <div class="detail-panel">
+                    <h2 class="panel-title">Description</h2>
+                    <p class="text-muted-custom mb-0">
+                        {{ $property->description ?? 'Aucune description disponible pour ce bien.' }}
+                    </p>
+                </div>
+
+                {{-- Dynamic features --}}
+                @if($property->dynamic_fields && count($property->dynamic_fields))
+                    <div class="detail-panel">
+                        <h2 class="panel-title">Caractéristiques</h2>
+                        <div class="row g-3 feature-grid">
+                            @foreach($property->dynamic_fields as $key => $value)
+                                <div class="col-sm-6 col-lg-4">
+                                    <div class="feature-item">
+                                        <div class="feature-label">{{ ucfirst(str_replace('_', ' ', $key)) }}</div>
+                                        <div class="feature-value">
+                                            @if(is_bool($value))
+                                                {{ $value ? 'Oui' : 'Non' }}
+                                            @else
+                                                {{ $value }}
+                                            @endif
+                                        </div>
+                                    </div>
+                                </div>
+                            @endforeach
+                        </div>
+                    </div>
+                @endif
+
+                {{-- Project & phase --}}
+                <div class="detail-panel">
+                    <h2 class="panel-title">Projet et tranche</h2>
+                    <div class="row g-3 feature-grid">
+                        <div class="col-sm-6">
+                            <div class="feature-item">
+                                <div class="feature-label">Projet</div>
+                                <div class="feature-value">
+                                    @if($property->phase?->project)
+                                        <a href="{{ route('public.projects.show', $property->phase->project->reference) }}" class="text-decoration-none" style="color:var(--gold);">
+                                            {{ $property->phase->project->label }}
+                                        </a>
+                                    @else
+                                        Non précisé
+                                    @endif
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-sm-6">
+                            <div class="feature-item">
+                                <div class="feature-label">Tranche</div>
+                                <div class="feature-value">{{ $property->phase?->name ?? 'Non précisée' }}</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {{-- Sidebar --}}
+            <div class="col-lg-4">
+                <div class="detail-panel">
+                    <div class="detail-price mb-2">
+                        {{ number_format($property->price, 0, ',', ' ') }} DH
+                        <small>Prix affiché hors charges éventuelles.</small>
+                    </div>
+                    <hr class="my-4" style="border-color:var(--border);">
+                    <dl class="detail-info-list">
+                        <dt>Référence</dt>
+                        <dd>{{ $property->reference }}</dd>
+                        <dt>Type</dt>
+                        <dd>{{ $property->propertyType?->name ?? 'Non précisé' }}</dd>
+                        <dt>Statut</dt>
+                        <dd>{{ $property->propertyStatus?->name ?? 'Disponible' }}</dd>
+                        @if($property->surface)
+                            <dt>Surface</dt>
+                            <dd>{{ number_format($property->surface, 2, ',', ' ') }} m²</dd>
+                        @endif
+                        <dt>Ville</dt>
+                        <dd>{{ $property->phase?->project?->city ?? 'Non précisée' }}</dd>
+                    </dl>
+                    <div class="d-grid gap-2 mt-4">
+                        <a href="#contact-form" class="btn btn-gold">
+                            <i class="ri-calendar-check-line"></i>Demander une visite
+                        </a>
+                        <a href="{{ route('public.home') }}#contact" class="btn btn-outline-navy">
+                            <i class="ri-phone-line"></i>Autre demande
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        {{-- Inquiry form --}}
+        <div class="row g-5 mt-1" id="contact-form">
+            <div class="col-lg-8">
+                <div class="detail-panel">
+                    <h3 class="panel-title mb-3">Intéressé par ce bien ?</h3>
+
+                    <ul class="nav nav-pills mb-4" id="inquiryTypeTab" role="tablist">
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link active" id="visit-tab" data-bs-toggle="tab" data-bs-target="#visit-form" type="button" role="tab" aria-controls="visit-form" aria-selected="true">
+                                <i class="ri-calendar-check-line me-1"></i>Visiter
+                            </button>
+                        </li>
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link" id="info-tab" data-bs-toggle="tab" data-bs-target="#info-form" type="button" role="tab" aria-controls="info-form" aria-selected="false">
+                                <i class="ri-information-line me-1"></i>Infos
+                            </button>
+                        </li>
+                    </ul>
+
+                    <div class="tab-content" id="inquiryTypeTabContent">
+                        {{-- Visite --}}
+                        <div class="tab-pane fade show active" id="visit-form" role="tabpanel" aria-labelledby="visit-tab">
+                            <form action="{{ route('public.inquiry.store') }}" method="POST">
+                                @csrf
+                                <input type="hidden" name="inquiry_type" value="visit">
+                                <input type="hidden" name="property_reference" value="{{ $property->reference }}">
+
+                                <div class="row g-3">
+                                    <div class="col-md-6">
+                                        <label class="form-label small text-muted-custom">Prénom *</label>
+                                        <input type="text" name="first_name" class="form-control @error('first_name') is-invalid @enderror" value="{{ old('first_name') }}" required>
+                                        @error('first_name')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label class="form-label small text-muted-custom">Nom *</label>
+                                        <input type="text" name="last_name" class="form-control @error('last_name') is-invalid @enderror" value="{{ old('last_name') }}" required>
+                                        @error('last_name')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label class="form-label small text-muted-custom">Téléphone *</label>
+                                        <input type="tel" name="phone" class="form-control @error('phone') is-invalid @enderror" value="{{ old('phone') }}" required>
+                                        @error('phone')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label class="form-label small text-muted-custom">Email</label>
+                                        <input type="email" name="email" class="form-control @error('email') is-invalid @enderror" value="{{ old('email') }}">
+                                        @error('email')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label class="form-label small text-muted-custom">Date souhaitée</label>
+                                        <input type="date" name="preferred_date" class="form-control @error('preferred_date') is-invalid @enderror" value="{{ old('preferred_date') }}">
+                                        @error('preferred_date')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label class="form-label small text-muted-custom">Heure souhaitée</label>
+                                        <input type="time" name="preferred_time" class="form-control @error('preferred_time') is-invalid @enderror" value="{{ old('preferred_time') }}">
+                                        @error('preferred_time')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                                    </div>
+                                    <div class="col-12">
+                                        <label class="form-label small text-muted-custom">Message</label>
+                                        <textarea name="message" rows="4" class="form-control @error('message') is-invalid @enderror">{{ old('message') }}</textarea>
+                                        @error('message')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                                    </div>
+                                    <div class="col-12">
+                                        <button type="submit" class="btn btn-gold">
+                                            <i class="ri-send-plane-line"></i>Envoyer ma demande de visite
+                                        </button>
+                                    </div>
+                                </div>
+                            </form>
+                        </div>
+
+                        {{-- Informations --}}
+                        <div class="tab-pane fade" id="info-form" role="tabpanel" aria-labelledby="info-tab">
+                            <form action="{{ route('public.inquiry.store') }}" method="POST">
+                                @csrf
+                                <input type="hidden" name="inquiry_type" value="info_property">
+                                <input type="hidden" name="property_reference" value="{{ $property->reference }}">
+
+                                <div class="row g-3">
+                                    <div class="col-md-6">
+                                        <label class="form-label small text-muted-custom">Prénom *</label>
+                                        <input type="text" name="first_name" class="form-control @error('first_name') is-invalid @enderror" value="{{ old('first_name') }}" required>
+                                        @error('first_name')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label class="form-label small text-muted-custom">Nom *</label>
+                                        <input type="text" name="last_name" class="form-control @error('last_name') is-invalid @enderror" value="{{ old('last_name') }}" required>
+                                        @error('last_name')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label class="form-label small text-muted-custom">Téléphone *</label>
+                                        <input type="tel" name="phone" class="form-control @error('phone') is-invalid @enderror" value="{{ old('phone') }}" required>
+                                        @error('phone')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label class="form-label small text-muted-custom">Email</label>
+                                        <input type="email" name="email" class="form-control @error('email') is-invalid @enderror" value="{{ old('email') }}">
+                                        @error('email')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                                    </div>
+                                    <div class="col-12">
+                                        <label class="form-label small text-muted-custom">Votre demande</label>
+                                        <textarea name="message" rows="4" class="form-control @error('message') is-invalid @enderror" placeholder="Je souhaite obtenir plus d'informations sur ce bien...">{{ old('message') }}</textarea>
+                                        @error('message')<div class="invalid-feedback">{{ $message }}</div>@enderror
+                                    </div>
+                                    <div class="col-12">
+                                        <button type="submit" class="btn btn-navy">
+                                            <i class="ri-send-plane-line"></i>Envoyer ma demande d'informations
+                                        </button>
+                                    </div>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+@endsection
