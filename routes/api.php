@@ -40,14 +40,12 @@ Route::name('api.')->group(function () {
 
         Route::get('/me', [AuthController::class, 'me']);
 
-        Route::apiResource('clients', ClientController::class)
-            ->middleware([
-                'index' => 'permission:clients.view',
-                'store' => 'permission:clients.create',
-                'show' => 'permission:clients.view',
-                'update' => 'permission:clients.edit',
-                'destroy' => 'permission:clients.delete',
-            ]);
+Route::apiResource('clients', ClientController::class)
+    ->middlewareFor('index', 'permission:clients.view')
+    ->middlewareFor('store', 'permission:clients.create')
+    ->middlewareFor('show', 'permission:clients.view')
+    ->middlewareFor('update', 'permission:clients.edit')
+    ->middlewareFor('destroy', 'permission:clients.delete');
         Route::get('clients-statistics', [ClientController::class, 'statistics'])
             ->name('clients-statistics')
             ->middleware('permission:clients.view');
@@ -189,14 +187,12 @@ Route::name('api.')->group(function () {
                 'update' => 'permission:document-categories.edit',
                 'destroy' => 'permission:document-categories.delete',
             ]);
-        Route::apiResource('documents', DocumentController::class)
-            ->middleware([
-                'index' => 'permission:documents.view',
-                'store' => 'permission:documents.create',
-                'show' => 'permission:documents.view',
-                'update' => 'permission:documents.edit',
-                'destroy' => 'permission:documents.delete',
-            ]);
+Route::apiResource('documents', DocumentController::class)
+    ->middlewareFor('index', 'permission:documents.view')
+    ->middlewareFor('store', 'permission:documents.create')
+    ->middlewareFor('show', 'permission:documents.view')
+    ->middlewareFor('update', 'permission:documents.edit')
+    ->middlewareFor('destroy', 'permission:documents.delete');
         Route::get('documents/{document}/download', [DocumentController::class, 'download'])
             ->name('documents.download')
             ->middleware('permission:documents.view');

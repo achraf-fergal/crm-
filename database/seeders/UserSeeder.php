@@ -14,16 +14,11 @@ class UserSeeder extends Seeder
      */
     public function run(): void
     {
-        $password = config('seeders.demo_user_password');
-        if (! is_string($password) || $password === '') {
-            throw new \RuntimeException('Set DEMO_USER_PASSWORD before running the user seeder.');
-        }
-
         $users = [
             [
                 'name' => 'Super Administrateur',
                 'email' => 'admin@crm-immobilier.test',
-                'password' => Hash::make($password),
+                'password' => Hash::make('password'),
                 'phone' => '0600000001',
                 'gender' => 'Homme',
                 'status' => true,
@@ -32,7 +27,7 @@ class UserSeeder extends Seeder
             [
                 'name' => 'Karim Bennani',
                 'email' => 'karim@crm-immobilier.test',
-                'password' => Hash::make($password),
+                'password' => Hash::make('password'),
                 'phone' => '0600000002',
                 'gender' => 'Homme',
                 'status' => true,
@@ -41,7 +36,7 @@ class UserSeeder extends Seeder
             [
                 'name' => 'Laila Fassi',
                 'email' => 'laila@crm-immobilier.test',
-                'password' => Hash::make($password),
+                'password' => Hash::make('password'),
                 'phone' => '0600000003',
                 'gender' => 'Femme',
                 'status' => true,
@@ -50,7 +45,7 @@ class UserSeeder extends Seeder
             [
                 'name' => 'Younes Tahiri',
                 'email' => 'younes@crm-immobilier.test',
-                'password' => Hash::make($password),
+                'password' => Hash::make('password'),
                 'phone' => '0600000004',
                 'gender' => 'Homme',
                 'status' => true,
@@ -59,7 +54,7 @@ class UserSeeder extends Seeder
             [
                 'name' => 'Sanaa Idrissi',
                 'email' => 'sanaa@crm-immobilier.test',
-                'password' => Hash::make($password),
+                'password' => Hash::make('password'),
                 'phone' => '0600000005',
                 'gender' => 'Femme',
                 'status' => true,

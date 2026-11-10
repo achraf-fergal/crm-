@@ -16,14 +16,9 @@
 /public/build
 /public/hot
 /public/storage
-/public.css
-/storage/**
 /storage/*.key
 /storage/pail
 /vendor
-/database/*.sqlite
-/cookies.txt
-/admin_cookies.txt
 Homestead.json
 Homestead.yaml
 Thumbs.db

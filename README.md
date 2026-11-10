@@ -83,12 +83,7 @@ DB_PASSWORD=votre_mot_de_passe
 
 ```bash
 php artisan migrate
-```
-
-Pour créer les comptes de démonstration, définissez d'abord `DEMO_USER_PASSWORD` dans `.env`, puis lancez :
-
-```bash
-php artisan db:seed
+php artisan db:seed   # optionnel, si des seeders sont définis
 ```
 
 ### 5. Compiler les assets
