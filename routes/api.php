@@ -31,9 +31,11 @@ use Illuminate\Support\Facades\Route;
 
 Route::name('api.')->group(function () {
 
-    Route::post('/login', [AuthController::class, 'login']);
-    Route::post('/mfa/verify', [AuthController::class, 'verifyMfa']);
+    Route::post('/login', [AuthController::class, 'login'])
+    ->middleware('throttle:api-login');
 
+Route::post('/mfa/verify', [AuthController::class, 'verifyMfa'])
+    ->middleware('throttle:api-mfa');
     Route::middleware('auth:sanctum')->group(function () {
 
         Route::post('/logout', [AuthController::class, 'logout']);

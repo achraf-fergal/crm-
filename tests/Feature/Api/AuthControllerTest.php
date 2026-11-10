@@ -48,6 +48,7 @@ class AuthControllerTest extends TestCase
         $secret = $google2fa->generateSecretKey();
 
         $user = User::factory()->create([
+            'two_factor_confirmed_at' => now(),
             'password' => Hash::make('password'),
             'mfa_enabled' => true,
             'two_factor_secret' => encrypt($secret),
@@ -68,7 +69,68 @@ class AuthControllerTest extends TestCase
             'action' => AuditLog::MFA_REQUIRED,
         ]);
     }
+public function test_inactive_user_cannot_login(): void
+{
+    $user = User::factory()->create([
+        'status' => false,
+        'password' => Hash::make('password'),
+    ]);
 
+    $response = $this->postJson('/api/login', [
+        'email' => $user->email,
+        'password' => 'password',
+    ]);
+
+    $response->assertUnprocessable();
+
+    $this->assertCount(0, $user->fresh()->tokens);
+}
+
+public function test_required_mfa_without_configuration_does_not_issue_token(): void
+{
+    $user = User::factory()->create([
+        'status' => true,
+        'mfa_enabled' => true,
+        'two_factor_secret' => null,
+        'two_factor_confirmed_at' => null,
+        'password' => Hash::make('password'),
+    ]);
+
+    $response = $this->postJson('/api/login', [
+        'email' => $user->email,
+        'password' => 'password',
+    ]);
+
+    $response->assertForbidden()
+        ->assertJsonPath('code', 'mfa_setup_required')
+        ->assertJsonPath('mfa_setup_required', true);
+
+    $this->assertCount(0, $user->fresh()->tokens);
+}
+
+public function test_user_configured_mfa_is_required_for_api_login(): void
+{
+    $google2fa = new Google2FA;
+    $secret = $google2fa->generateSecretKey();
+
+    $user = User::factory()->create([
+        'mfa_enabled' => false,
+        'two_factor_secret' => encrypt($secret),
+        'two_factor_confirmed_at' => now(),
+        'password' => Hash::make('password'),
+    ]);
+
+    $response = $this->postJson('/api/login', [
+        'email' => $user->email,
+        'password' => 'password',
+    ]);
+
+    $response->assertOk()
+        ->assertJsonPath('mfa_required', true)
+        ->assertJsonStructure(['login_token']);
+
+    $this->assertCount(0, $user->fresh()->tokens);
+}
     public function test_mfa_verify_with_valid_code_returns_token(): void
     {
         $google2fa = new Google2FA;
@@ -76,6 +138,7 @@ class AuthControllerTest extends TestCase
         $code = $google2fa->getCurrentOtp($secret);
 
         $user = User::factory()->create([
+            'two_factor_confirmed_at' => now(),
             'password' => Hash::make('password'),
             'mfa_enabled' => true,
             'two_factor_secret' => encrypt($secret),
@@ -207,4 +270,5 @@ class AuthControllerTest extends TestCase
             ->assertJsonPath('success', true)
             ->assertJsonPath('data.email', $user->email);
     }
+    
 }

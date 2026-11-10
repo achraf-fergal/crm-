@@ -16,7 +16,21 @@ class AuthenticationTest extends TestCase
 
         $response->assertStatus(200);
     }
+public function test_inactive_users_cannot_authenticate(): void
+{
+    $user = User::factory()->create([
+        'status' => false,
+    ]);
 
+    $response = $this->post('/login', [
+        'email' => $user->email,
+        'password' => 'password',
+    ]);
+
+    $this->assertGuest();
+
+    $response->assertSessionHasErrors('email');
+}
     public function test_users_can_authenticate_using_the_login_screen(): void
     {
         $user = User::factory()->create();

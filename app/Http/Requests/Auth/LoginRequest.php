@@ -43,17 +43,21 @@ class LoginRequest extends FormRequest
     {
         $this->ensureIsNotRateLimited();
 
-        if (! Auth::attempt(
-            $this->only(Fortify::username(), 'password'),
-            $this->boolean('remember')
-        )) {
+$credentials = $this->only(Fortify::username(), 'password');
 
-            RateLimiter::hit($this->throttleKey());
+// Seuls les comptes actifs peuvent s'authentifier.
+$credentials['status'] = true;
 
-            throw ValidationException::withMessages([
-                Fortify::username() => trans('auth.failed'),
-            ]);
-        }
+if (! Auth::attempt(
+    $credentials,
+    $this->boolean('remember')
+)) {
+    RateLimiter::hit($this->throttleKey());
+
+    throw ValidationException::withMessages([
+        Fortify::username() => trans('auth.failed'),
+    ]);
+}
 
         RateLimiter::clear($this->throttleKey());
     }

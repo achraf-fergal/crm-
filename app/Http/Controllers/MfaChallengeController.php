@@ -6,7 +6,7 @@ use App\Models\AuditLog;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use PragmaRX\Google2FA\Google2FA;
-
+use Illuminate\Contracts\Encryption\DecryptException;
 class MfaChallengeController extends Controller
 {
     public function index()
@@ -21,11 +21,30 @@ class MfaChallengeController extends Controller
         ]);
 
         $user = Auth::user();
+if (
+    ! $user ||
+    blank($user->two_factor_secret) ||
+    ! $user->two_factor_confirmed_at
+) {
+    return redirect()
+        ->route('security.index')
+        ->with(
+            'warning',
+            'Veuillez configurer et confirmer votre MFA avant de continuer.'
+        );
+}
+    try {
+    $secret = decrypt($user->two_factor_secret);
+} catch (DecryptException $exception) {
+    report($exception);
 
-        $google2fa = new Google2FA;
+    abort(
+        403,
+        'La configuration MFA est invalide. Contactez l’administrateur.'
+    );
+}
 
-        $secret = decrypt($user->two_factor_secret);
-
+$google2fa = new Google2FA;
         $valid = $google2fa->verifyKey(
             $secret,
             $request->code

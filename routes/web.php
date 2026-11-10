@@ -432,7 +432,9 @@ Route::middleware(['auth', 'maintenance'])->group(function () {
 
     Route::post('/mfa-challenge', [MfaChallengeController::class, 'verify'])
         ->name('mfa.verify');
-
+Route::post('/mfa-challenge', [MfaChallengeController::class, 'verify'])
+    ->middleware('throttle:mfa-challenge')
+    ->name('mfa.verify');
 });
 
 require __DIR__.'/auth.php';
