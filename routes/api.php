@@ -36,8 +36,7 @@ Route::name('api.')->group(function () {
 
 Route::post('/mfa/verify', [AuthController::class, 'verifyMfa'])
     ->middleware('throttle:api-mfa');
-    Route::middleware('auth:sanctum')->group(function () {
-
+Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
         Route::post('/logout', [AuthController::class, 'logout']);
 
         Route::get('/me', [AuthController::class, 'me']);

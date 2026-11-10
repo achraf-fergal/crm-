@@ -172,11 +172,12 @@ public function test_user_configured_mfa_is_required_for_api_login(): void
         $google2fa = new Google2FA;
         $secret = $google2fa->generateSecretKey();
 
-        $user = User::factory()->create([
-            'password' => Hash::make('password'),
-            'mfa_enabled' => true,
-            'two_factor_secret' => encrypt($secret),
-        ]);
+$user = User::factory()->create([
+    'password' => Hash::make('password'),
+    'mfa_enabled' => true,
+    'two_factor_secret' => encrypt($secret),
+    'two_factor_confirmed_at' => now(),
+]);
 
         $loginToken = 'test-login-token';
         Cache::put("mfa_login_{$loginToken}", $user->id, now()->addMinutes(5));

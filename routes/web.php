@@ -75,11 +75,11 @@ Route::post('/demande-visite', [PublicInquiryController::class, 'store'])
 */
 
 Route::get('/dashboard', [DashboardController::class, 'index'])
-    ->middleware(['auth', 'verified', 'mfa', 'maintenance'])
+->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance'])
     ->name('dashboard');
 
 Route::get('/search', SearchController::class)
-    ->middleware(['auth', 'mfa', 'maintenance'])
+    ->middleware(['auth', 'account.active', 'mfa', 'maintenance'])
     ->name('search');
 
 /*
@@ -88,8 +88,7 @@ Route::get('/search', SearchController::class)
 |--------------------------------------------------------------------------
 */
 
-Route::middleware(['auth', 'mfa', 'maintenance'])->group(function () {
-
+Route::middleware(['auth', 'account.active', 'mfa', 'maintenance'])->group(function () {
     /*
     |--------------------------------------------------------------------------
     | Audit Logs
@@ -425,16 +424,18 @@ Route::middleware(['auth', 'mfa', 'maintenance'])->group(function () {
 |--------------------------------------------------------------------------
 */
 
-Route::middleware(['auth', 'maintenance'])->group(function () {
 
+Route::middleware(['auth', 'account.active', 'maintenance'])->group(function () {
+    // Afficher la page de vérification MFA.
     Route::get('/mfa-challenge', [MfaChallengeController::class, 'index'])
         ->name('mfa.challenge');
 
+    // Vérifier le code MFA avec limitation des tentatives.
     Route::post('/mfa-challenge', [MfaChallengeController::class, 'verify'])
+        ->middleware('throttle:mfa-challenge')
         ->name('mfa.verify');
-Route::post('/mfa-challenge', [MfaChallengeController::class, 'verify'])
-    ->middleware('throttle:mfa-challenge')
-    ->name('mfa.verify');
+
 });
 
 require __DIR__.'/auth.php';
+
