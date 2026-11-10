@@ -13,7 +13,8 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Routing\Controllers\Middleware;
 use Illuminate\Support\Facades\DB;
-
+use Illuminate\Database\Eloquent\Builder;
+use App\Models\User;
 class ClientController extends Controller implements HasMiddleware
 {
     public static function middleware(): array
@@ -39,11 +40,12 @@ class ClientController extends Controller implements HasMiddleware
         $city = $request->city;
         $sort = $request->sort;
 
-        $clients = Client::with([
-            'propertyType',
-            'campaign',
-            'fieldValues.clientField',
-        ])
+$clients = $this->clientsVisibleTo($request->user())
+    ->with([
+        'propertyType',
+        'campaign',
+        'fieldValues.clientField',
+    ])
 
             // Recherche
             ->when($search, function ($query) use ($search) {
@@ -137,36 +139,45 @@ class ClientController extends Controller implements HasMiddleware
     /**
      * Statistiques des clients/prospects
      */
-    public function statistics(): JsonResponse
-    {
-        try {
+public function statistics(Request $request): JsonResponse
+{
+    try {
+        $visibleClients = $this->clientsVisibleTo($request->user());
 
-            $total = Client::count();
-            $prospects = Client::where('status', 'prospect')->count();
-            $clients = Client::where('status', 'client')->count();
-            $cities = Client::whereNotNull('city')->distinct('city')->count('city');
+        $total = (clone $visibleClients)->count();
 
-            return response()->json([
-                'success' => true,
-                'data' => [
-                    'total' => $total,
-                    'prospects' => $prospects,
-                    'clients' => $clients,
-                    'cities' => $cities,
-                ],
-            ]);
+        $prospects = (clone $visibleClients)
+            ->where('status', 'prospect')
+            ->count();
 
-        } catch (\Throwable $e) {
+        $clients = (clone $visibleClients)
+            ->where('status', 'client')
+            ->count();
 
-            report($e);
+        $cities = (clone $visibleClients)
+            ->whereNotNull('city')
+            ->distinct()
+            ->count('city');
 
-            return response()->json([
-                'success' => false,
-                'message' => 'Une erreur est survenue lors du calcul des statistiques.',
-            ], 500);
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'total' => $total,
+                'prospects' => $prospects,
+                'clients' => $clients,
+                'cities' => $cities,
+            ],
+        ]);
 
-        }
+    } catch (\Throwable $e) {
+        report($e);
+
+        return response()->json([
+            'success' => false,
+            'message' => 'Une erreur est survenue lors du calcul des statistiques.',
+        ], 500);
     }
+}
 
     /**
      * Créer un client
@@ -242,7 +253,7 @@ class ClientController extends Controller implements HasMiddleware
      * Afficher un client
      */
     public function show(Client $client): JsonResponse
-    {
+    {$this->authorize('view', $client);
         $client->load([
             'propertyType',
             'campaign',
@@ -261,18 +272,20 @@ class ClientController extends Controller implements HasMiddleware
      * Modifier un client
      */
     public function update(ClientRequest $request, Client $client): JsonResponse
-    {
+    {$this->authorize('update', $client);
         try {
 
             $client = DB::transaction(function () use ($request, $client) {
 
                 $user = $request->user();
                 $original = $client->getOriginal();
+$client->update($request->validated());
 
-                $client->update($request->validated());
-                $client->fieldValues()->delete();
-
-                $this->syncCustomFields($client, $request);
+// لا نحذف الحقول المخصصة إلا إذا أرسل الطلب custom_fields صراحةً.
+if ($request->exists('custom_fields')) {
+    $client->fieldValues()->delete();
+    $this->syncCustomFields($client, $request);
+}
 
                 $risk = AuditLog::riskLevel(AuditLog::CLIENT_UPDATED);
 
@@ -340,7 +353,7 @@ class ClientController extends Controller implements HasMiddleware
      * Supprimer un client
      */
     public function destroy(Request $request, Client $client): JsonResponse
-    {
+    {$this->authorize('delete', $client);
         try {
 
             DB::transaction(function () use ($request, $client) {
@@ -393,7 +406,22 @@ class ClientController extends Controller implements HasMiddleware
 
     /**
      * Synchronise les champs personnalisés (custom_fields) d'un client.
-     */
+     */protected function clientsVisibleTo(User $user): Builder
+{
+    $query = Client::query();
+
+    if ($user->hasAnyRole([
+        'Super Administrateur',
+        'Administrateur',
+    ])) {
+        return $query;
+    }
+
+    return $query->where(function (Builder $q) use ($user) {
+        $q->where('assigned_to', $user->getKey())
+            ->orWhere('created_by', $user->getKey());
+    });
+}
     protected function syncCustomFields(Client $client, Request $request): void
     {
         if (! $request->filled('custom_fields')) {

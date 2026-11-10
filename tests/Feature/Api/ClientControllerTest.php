@@ -37,7 +37,26 @@ class ClientControllerTest extends TestCase
 
         return ['Authorization' => "Bearer {$token}"];
     }
+private function apiUserWithPermissions(array $permissions): array
+{
+    $role = Role::findOrCreate('API Restricted User', 'web');
 
+    $permissionModels = collect($permissions)
+        ->map(fn ($name) => Permission::findOrCreate($name, 'web'))
+        ->all();
+
+    $role->syncPermissions($permissionModels);
+
+    $user = User::factory()->create();
+    $user->assignRole($role);
+
+    $token = $user->createToken('crm-api')->plainTextToken;
+
+    return [
+        $user,
+        ['Authorization' => "Bearer {$token}"],
+    ];
+}
     public function test_index_paginates_clients(): void
     {
         PropertyType::factory()->create();
@@ -264,4 +283,82 @@ class ClientControllerTest extends TestCase
             'id' => $client->id,
         ]);
     }
+    public function test_index_only_returns_clients_visible_to_user(): void
+{
+    PropertyType::factory()->create();
+
+    [$user, $headers] = $this->apiUserWithPermissions([
+        'clients.view',
+    ]);
+
+    $otherUser = User::factory()->create();
+
+    $visibleClient = Client::factory()->create([
+        'assigned_to' => $user->id,
+        'created_by' => $otherUser->id,
+    ]);
+
+    Client::factory()->create([
+        'assigned_to' => $otherUser->id,
+        'created_by' => $otherUser->id,
+    ]);
+
+    $response = $this->withHeaders($headers)
+        ->getJson('/api/clients');
+
+    $response->assertOk()
+        ->assertJsonPath('meta.total', 1)
+        ->assertJsonPath('data.0.id', $visibleClient->id);
+}
+
+public function test_statistics_only_count_visible_clients(): void
+{
+    PropertyType::factory()->create();
+
+    [$user, $headers] = $this->apiUserWithPermissions([
+        'clients.view',
+    ]);
+
+    Client::factory()->create([
+        'assigned_to' => $user->id,
+        'status' => 'prospect',
+    ]);
+
+    $otherUser = User::factory()->create();
+
+    Client::factory()->create([
+        'assigned_to' => $otherUser->id,
+        'created_by' => $otherUser->id,
+        'status' => 'client',
+    ]);
+
+    $response = $this->withHeaders($headers)
+        ->getJson('/api/clients-statistics');
+
+    $response->assertOk()
+        ->assertJsonPath('data.total', 1)
+        ->assertJsonPath('data.prospects', 1)
+        ->assertJsonPath('data.clients', 0);
+}
+
+public function test_user_cannot_view_another_users_client(): void
+{
+    PropertyType::factory()->create();
+
+    [$user, $headers] = $this->apiUserWithPermissions([
+        'clients.view',
+    ]);
+
+    $otherUser = User::factory()->create();
+
+    $client = Client::factory()->create([
+        'assigned_to' => $otherUser->id,
+        'created_by' => $otherUser->id,
+    ]);
+
+    $response = $this->withHeaders($headers)
+        ->getJson("/api/clients/{$client->id}");
+
+    $response->assertForbidden();
+}
 }

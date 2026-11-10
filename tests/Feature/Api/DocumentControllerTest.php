@@ -10,7 +10,9 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
-
+use App\Models\User;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
 class DocumentControllerTest extends TestCase
 {
     use RefreshDatabase;
@@ -20,7 +22,120 @@ class DocumentControllerTest extends TestCase
         parent::setUp();
         Storage::fake('local');
     }
+private function apiUserWithPermissions(array $permissions): array
+{
+    $role = Role::findOrCreate('API Restricted User', 'web');
 
+    $permissionModels = collect($permissions)
+        ->map(fn ($name) => Permission::findOrCreate($name, 'web'))
+        ->all();
+
+    $role->syncPermissions($permissionModels);
+
+    $user = User::factory()->create();
+    $user->assignRole($role);
+
+    $token = $user->createToken('crm-api')->plainTextToken;
+
+    return [
+        $user,
+        ['Authorization' => "Bearer {$token}"],
+    ];
+}
+public function test_user_cannot_view_document_linked_to_another_users_client(): void
+{
+    [$user, $headers] = $this->apiUserWithPermissions([
+        'documents.view',
+    ]);
+
+    $otherUser = User::factory()->create();
+
+    $client = Client::factory()->create([
+        'assigned_to' => $otherUser->id,
+        'created_by' => $otherUser->id,
+    ]);
+
+    $document = Document::factory()
+        ->forModel($client)
+        ->create([
+            'uploaded_by' => $otherUser->id,
+        ]);
+
+    $response = $this->withHeaders($headers)
+        ->getJson("/api/documents/{$document->id}");
+
+    $response->assertForbidden();
+}
+
+public function test_document_index_only_returns_visible_documents(): void
+{
+    [$user, $headers] = $this->apiUserWithPermissions([
+        'documents.view',
+    ]);
+
+    $otherUser = User::factory()->create();
+
+    $visibleClient = Client::factory()->create([
+        'assigned_to' => $user->id,
+    ]);
+
+    $foreignClient = Client::factory()->create([
+        'assigned_to' => $otherUser->id,
+        'created_by' => $otherUser->id,
+    ]);
+
+    $visibleDocument = Document::factory()
+        ->forModel($visibleClient)
+        ->create([
+            'uploaded_by' => $otherUser->id,
+        ]);
+
+    Document::factory()
+        ->forModel($foreignClient)
+        ->create([
+            'uploaded_by' => $otherUser->id,
+        ]);
+
+    $response = $this->withHeaders($headers)
+        ->getJson('/api/documents');
+
+    $response->assertOk()
+        ->assertJsonPath('meta.total', 1)
+        ->assertJsonPath('data.0.id', $visibleDocument->id);
+}
+
+public function test_user_cannot_attach_document_to_another_users_client(): void
+{
+    [$user, $headers] = $this->apiUserWithPermissions([
+        'documents.create',
+    ]);
+
+    $otherUser = User::factory()->create();
+
+    $client = Client::factory()->create([
+        'assigned_to' => $otherUser->id,
+        'created_by' => $otherUser->id,
+    ]);
+
+    $category = DocumentCategory::factory()->create();
+
+    $response = $this->withHeaders($headers)
+        ->postJson('/api/documents', [
+            'documentable_type' => Client::class,
+            'documentable_id' => $client->id,
+            'document_category_id' => $category->id,
+            'title' => 'Document non autorisé',
+            'file' => UploadedFile::fake()->create('secret.pdf', 100),
+        ]);
+
+    $response->assertForbidden();
+
+    $this->assertDatabaseMissing('documents', [
+        'documentable_type' => Client::class,
+        'documentable_id' => $client->id,
+        'title' => 'Document non autorisé',
+    ]);
+}
     private function documentPayload(array $overrides = []): array
     {
         $client = Client::factory()->create();
