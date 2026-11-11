@@ -7,7 +7,7 @@ namespace App\Services;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 use UnexpectedValueException;
-
+use App\Models\Setting;
 class MaquetteApiService
 {
 
@@ -17,10 +17,20 @@ public function getApartment(string $apartmentId): ?array
         throw new UnexpectedValueException('Invalid apartment ID.');
     }
 
-    $baseUrl = rtrim(
-        (string) config('services.maquette.base_url'),
-        '/'
+$baseUrl = Setting::getValue('maquette_api_base_url');
+
+// Fallback to .env if no database value exists.
+if (blank($baseUrl)) {
+    $baseUrl = config('services.maquette.base_url', '');
+}
+
+$baseUrl = rtrim((string) $baseUrl, '/');
+
+if ($baseUrl === '') {
+    throw new RuntimeException(
+        'Maquette API URL is not configured.'
     );
+}
 
     if ($baseUrl === '') {
         throw new RuntimeException(

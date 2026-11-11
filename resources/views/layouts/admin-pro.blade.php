@@ -1020,6 +1020,15 @@ $isDark = $currentTheme === 'dark';
                     <i class="ri-settings-3-line"></i> Paramètres généraux
                 </a>
             </li>
+            <li>
+    <a class="{{ request()->routeIs('maquette-api.*') ? 'active' : '' }}"
+       href="{{ route('maquette-api.index') }}">
+
+        <i class="ri-box-3-line"></i>
+        <span>Maquette API</span>
+
+    </a>
+</li>
             @endif
 
             @can('dashboard-widgets.view')
@@ -1216,8 +1225,7 @@ $isDark = $currentTheme === 'dark';
                     <li><hr class="dropdown-divider"></li>
                     @forelse(Auth::user()->notifications->take(8) as $notification)
                         <li>
-                            <a href="{{ route('notifications.read', $notification->id) }}" class="dropdown-item" style="white-space:normal; {{ $notification->read_at ? 'opacity:.55;' : '' }}">
-                                @if($notification->data['type'] === 'appointment_reminder')
+<a href="{{ route('notifications.read', $notification->id) }}" class="dropdown-item {{ $notification->read_at ? 'opacity-50' : '' }}" style="white-space:normal;">                                @if($notification->data['type'] === 'appointment_reminder')
                                     <i class="ri-calendar-event-line" style="color:var(--primary);"></i>
                                     <span><strong>RDV {{ $notification->data['timing'] === '1h' ? 'dans 1h' : 'demain' }}</strong> — {{ $notification->data['client_name'] }}</span>
                                 @elseif($notification->data['type'] === 'follow_up_reminder')
@@ -1372,7 +1380,7 @@ $isDark = $currentTheme === 'dark';
 
                 var token = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
                 if (token) {
-                    fetch('{{ route('settings.theme.toggle') }}', {
+                    fetch('{{ route("settings.theme.toggle") }}', {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/json',

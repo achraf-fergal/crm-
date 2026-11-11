@@ -44,6 +44,7 @@ use App\Http\Controllers\UserController;
 use App\Http\Controllers\VisitReportController;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Public\MaquetteController as PublicMaquetteController;
+use App\Http\Controllers\MaquetteApiSettingsController;
 Route::get('/', [PublicHomeController::class, 'index'])
     ->name('public.home');
 
@@ -107,7 +108,20 @@ Route::middleware(['auth', 'account.active', 'mfa', 'maintenance'])->group(funct
     | Audit Logs
     |--------------------------------------------------------------------------
     */
+Route::get('/maquette-api', [
+    MaquetteApiSettingsController::class,
+    'index'
+])
+    ->middleware('permission:settings.view')
+    ->name('maquette-api.index');
 
+Route::put('/maquette-api', [
+    MaquetteApiSettingsController::class,
+    'update'
+])
+    ->middleware('permission:settings.edit')
+    ->name('maquette-api.update');
+    
     Route::get('users/logs', [AuditLogController::class, 'index'])
         ->name('users.logs');
 
