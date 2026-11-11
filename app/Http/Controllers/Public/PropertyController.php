@@ -135,7 +135,24 @@ class PropertyController extends Controller
             ->where('reference', $reference)
             ->with(['phase.project', 'propertyType', 'propertyStatus', 'images', 'coverImage'])
             ->firstOrFail();
+$maquetteData = session()->pull('maquetteData');
 
-        return view('public.properties.show', compact('property'));
+if (is_array($maquetteData)) {
+
+    $property->loadMissing('phase.project');
+
+    $expectedProjectReference = $property->phase?->project?->reference;
+
+    $isValidMaquetteData =
+        ($maquetteData['id_apartment'] ?? null) === $property->reference
+        && ($maquetteData['project_reference'] ?? null) === $expectedProjectReference;
+
+    if (!$isValidMaquetteData) {
+        $maquetteData = null;
     }
+}
+return view('public.properties.show', compact(
+    'property',
+    'maquetteData'
+));    }
 }

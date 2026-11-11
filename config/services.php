@@ -35,4 +35,8 @@ return [
         ],
     ],
 
+'maquette' => [
+    'base_url' => env('MAQUETTE_API_BASE_URL'),
+],
+
 ];

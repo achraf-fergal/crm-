@@ -8,4 +8,9 @@ export default defineConfig({
             refresh: true,
         }),
     ],
+    server: {
+        host: true, // listen on all network interfaces (including IPv6 ::1)
+        port: 5173,
+        strictPort: true,
+    },
 });

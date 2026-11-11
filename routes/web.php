@@ -43,7 +43,7 @@ use App\Http\Controllers\TwoFactorController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\VisitReportController;
 use Illuminate\Support\Facades\Route;
-
+use App\Http\Controllers\Public\MaquetteController as PublicMaquetteController;
 Route::get('/', [PublicHomeController::class, 'index'])
     ->name('public.home');
 
@@ -58,7 +58,20 @@ Route::get('/biens', [PublicPropertyController::class, 'index'])
 
 Route::get('/biens/{reference}', [PublicPropertyController::class, 'show'])
     ->name('public.properties.show');
+/*
+|--------------------------------------------------------------------------
+| Maquette Integration
+|--------------------------------------------------------------------------
+*/
 
+Route::get('/maquette/apartments/{apartmentId}', [
+    PublicMaquetteController::class,
+    'show'
+])
+    ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
+    ->middleware('throttle:30,1')
+    ->name('public.maquette.apartments.show');
+    
 Route::get('/a-propos', [PublicAboutController::class, 'index'])
     ->name('public.about');
 

@@ -5,7 +5,7 @@
 @section('content')
 
 {{-- Hero --}}
-<section class="detail-hero" style="background-image:linear-gradient(180deg, rgba(11,31,51,0.3) 0%, rgba(11,31,51,0.85) 100%), url('{{ $property->coverImage?->url ?? 'https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?auto=format&fit=crop&w=1920&q=80' }}'); min-height:45vh;">
+<section class="detail-hero" style="background-image: linear-gradient(180deg, rgba(11,31,51,0.3) 0%, rgba(11,31,51,0.85) 100%), url('{{ $property->coverImage?->url ?? 'https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?auto=format&fit=crop&w=1920&q=80' }}'); min-height:45vh;">
     <div class="container py-5">
         <div class="row align-items-end">
             <div class="col-lg-8">
@@ -157,6 +157,67 @@
                         <dt>Ville</dt>
                         <dd>{{ $property->phase?->project?->city ?? 'Non précisée' }}</dd>
                     </dl>
+                    <!-- @if(!empty($maquetteData))
+
+                        <div class="detail-panel mt-4">
+
+                            <h2 class="panel-title">
+                                Informations techniques de la maquette
+                            </h2>
+
+                            <div class="row g-3">
+
+                                @php
+                                    $features = [
+                                        'Étage' => $maquetteData['floor'] ?? null,
+                                        'Pièces' => $maquetteData['rooms'] ?? null,
+                                        'Chambres' => $maquetteData['bedrooms'] ?? null,
+                                        'Salles de bain' => $maquetteData['bathrooms'] ?? null,
+                                        'Orientation' => $maquetteData['orientation'] ?? null,
+                                        'Vue' => $maquetteData['view'] ?? null,
+                                    ];
+
+                                    $features = array_filter(
+                                        $features,
+                                        fn($value) => is_scalar($value)
+                                            && (string) $value !== ''
+                                    );
+                                @endphp
+
+                                @foreach($features as $label => $value)
+
+                                    <div class="col-md-4">
+
+                                        <div class="feature-item">
+
+                                            <div class="feature-label">
+                                                {{ $label }}
+                                            </div>
+
+                                            <div class="feature-value">
+                                                {{ $value }}
+                                            </div>
+
+                                        </div>
+
+                                    </div>
+
+                                @endforeach
+
+                            </div>
+
+                            @if(!empty($maquetteData['element_id']))
+
+                                <small class="text-muted-custom d-block mt-3">
+                                    BIM Element:
+                                    {{ $maquetteData['element_id'] }}
+                                </small>
+
+                            @endif
+
+                        </div>
+
+                    @endif -->
                     <div class="d-grid gap-2 mt-4">
                         <a href="#contact-form" class="btn btn-gold">
                             <i class="ri-calendar-check-line"></i>Demander une visite

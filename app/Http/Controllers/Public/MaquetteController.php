@@ -6,48 +6,117 @@ use App\Http\Controllers\Controller;
 use App\Models\Property;
 use App\Services\MaquetteApiService;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\RedirectResponse;
 use RuntimeException;
 use UnexpectedValueException;
 
 class MaquetteController extends Controller
 {
-    /**
-     * Resolve a Maquette apartment ID to an existing, published CRM property
-     * and render the existing Bien detail page.
-     */
-    public function show(string $apartmentId, MaquetteApiService $maquetteApi)
-    {
+    public function show(
+        string $apartmentId,
+        MaquetteApiService $maquetteApi
+    ): RedirectResponse {
+
         try {
+            // 1. Retrieve apartment information using Maquette ID.
             $maquetteData = $maquetteApi->getApartment($apartmentId);
+
         } catch (ConnectionException $exception) {
+
             report($exception);
 
-            abort(503, 'Le service de la maquette est momentanément indisponible.');
+            abort(503, 'Le service Maquette est indisponible.');
+
         } catch (UnexpectedValueException $exception) {
+
             report($exception);
 
-            abort(502, 'Le service de la maquette a retourné des données invalides.');
+            abort(502, 'Les données Maquette sont invalides.');
+
         } catch (RuntimeException $exception) {
+
             report($exception);
 
-            abort(503, 'Impossible de récupérer les informations de la maquette.');
+            abort(503, 'Impossible de récupérer les données Maquette.');
         }
 
         if ($maquetteData === null) {
-            abort(404, 'Aucun appartement correspondant à cet identifiant n’existe dans la maquette.');
+            abort(404, 'Appartement introuvable dans la Maquette.');
         }
 
-        // The provider's reference must match the CRM's unique properties.reference.
-        // We deliberately do not create or update a property here.
-        $property = Property::published()
-            ->where('reference', $maquetteData['reference'])
-            ->with(['phase.project', 'propertyType', 'propertyStatus', 'images', 'coverImage'])
-            ->first();
+        // 2. Find the existing CRM property using:
+        //    - Exact apartment title
+        //    - Exact project reference
 
-        if (! $property) {
-            abort(404, 'Cet appartement existe dans la maquette, mais il n’est pas associé à un Bien publié dans le CRM.');
-        }
+$properties = Property::published()
+    ->where('title', $maquetteData['unit_label'])
+    ->whereHas('phase.project', function ($query) use ($maquetteData) {
+        $query->where(
+            'projects.reference',
+            $maquetteData['project_reference']
+        );
+    })
+    ->limit(2)
+    ->get(['properties.id', 'properties.reference']);
 
-        return view('public.properties.show', compact('property', 'maquetteData'));
+if ($properties->isEmpty()) {
+    abort(404, 'Appartement introuvable dans le CRM.');
+}
+
+if ($properties->count() > 1) {
+    abort(409, 'Plusieurs appartements correspondent.');
+}
+
+$property = $properties->first();
+
+$properties = Property::published()
+    ->where('reference', $maquetteData['id_apartment'])
+    ->whereHas('phase.project', function ($query) use ($maquetteData) {
+        $query->where(
+            'projects.reference',
+            $maquetteData['project_reference']
+        );
+    })
+    ->limit(2)
+    ->get(['properties.id', 'properties.reference']);
+
+if ($properties->isEmpty()) {
+    abort(404, 'Appartement introuvable dans ce projet.');
+}
+
+if ($properties->count() > 1) {
+    abort(409, 'Plusieurs appartements correspondent.');
+}
+
+$property = $properties->first();
+$maquetteViewData = [];
+
+$allowedFields = [
+    'id_apartment',
+    'project_reference',
+    'element_id',
+    'floor',
+    'rooms',
+    'bedrooms',
+    'bathrooms',
+    'orientation',
+    'view',
+];
+
+foreach ($allowedFields as $field) {
+    if (
+        isset($maquetteData[$field])
+        && is_scalar($maquetteData[$field])
+    ) {
+        $maquetteViewData[$field] = $maquetteData[$field];
+    }
+}
+return redirect()
+    ->route('public.properties.show', [
+        'reference' => $property->reference
+    ])
+    ->with('maquetteData', $maquetteViewData);
+
+
     }
 }
