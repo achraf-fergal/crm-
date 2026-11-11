@@ -42,14 +42,13 @@ class MaquetteController extends Controller
 
         if ($maquetteData === null) {
             abort(404, 'Appartement introuvable dans la Maquette.');
-        }
+            }
 
         // 2. Find the existing CRM property using:
         //    - Exact apartment title
         //    - Exact project reference
-
 $properties = Property::published()
-    ->where('title', $maquetteData['unit_label'])
+    ->where('reference', $maquetteData['id_apartment'])
     ->whereHas('phase.project', function ($query) use ($maquetteData) {
         $query->where(
             'projects.reference',
@@ -60,7 +59,7 @@ $properties = Property::published()
     ->get(['properties.id', 'properties.reference']);
 
 if ($properties->isEmpty()) {
-    abort(404, 'Appartement introuvable dans le CRM.');
+    abort(404, 'Appartement introuvable dans ce projet.');
 }
 
 if ($properties->count() > 1) {

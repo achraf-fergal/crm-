@@ -32,11 +32,7 @@ if ($baseUrl === '') {
     );
 }
 
-    if ($baseUrl === '') {
-        throw new RuntimeException(
-            'MAQUETTE_API_BASE_URL is not configured.'
-        );
-    }
+
 
     $response = Http::acceptJson()
         ->connectTimeout(3)

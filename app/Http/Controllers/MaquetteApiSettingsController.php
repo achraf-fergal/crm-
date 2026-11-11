@@ -1,10 +1,12 @@
-<?php declare(strict_types=1);
+<?php
+
+declare(strict_types=1);
 
 namespace App\Http\Controllers;
+
 use App\Models\AuditLog;
 use App\Models\Setting;
 use Illuminate\Http\Request;
-use RuntimeException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 
@@ -17,7 +19,6 @@ class MaquetteApiSettingsController extends Controller
     {
         $baseUrl = Setting::getValue('maquette_api_base_url');
 
-        // Use .env as fallback before the first database save.
         if (blank($baseUrl)) {
             $baseUrl = config('services.maquette.base_url', '');
         }
@@ -39,20 +40,8 @@ class MaquetteApiSettingsController extends Controller
             ],
         ]);
 
-$baseUrl = Setting::getValue('maquette_api_base_url');
+        $baseUrl = rtrim(trim($validated['base_url']), '/');
 
-// Fallback to .env if no database value exists.
-if (blank($baseUrl)) {
-    $baseUrl = config('services.maquette.base_url', '');
-}
-
-$baseUrl = rtrim((string) $baseUrl, '/');
-
-if ($baseUrl === '') {
-    throw new RuntimeException(
-        'Maquette API URL is not configured.'
-    );
-}
         $parts = parse_url($baseUrl);
 
         if (!is_array($parts) || empty($parts['host'])) {
@@ -64,7 +53,7 @@ if ($baseUrl === '') {
         $scheme = strtolower($parts['scheme'] ?? '');
         $host = strtolower($parts['host']);
 
-        // HTTP is allowed only for local development.
+        // Allow HTTP only for local development.
         $localHttp = app()->environment(['local', 'testing'])
             && $scheme === 'http'
             && in_array($host, [
@@ -100,7 +89,7 @@ if ($baseUrl === '') {
             ]
         );
 
-        // Record configuration change without logging sensitive values.
+        // Audit configuration change without logging URL values.
         $risk = AuditLog::riskLevel('settings_updated');
 
         AuditLog::create([
