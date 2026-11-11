@@ -250,7 +250,10 @@ class DocumentController extends Controller implements HasMiddleware
 
         $this->logAction(auth()->user(), AuditLog::DOCUMENT_DOWNLOADED, 'Téléchargement du document : '.$document->reference, $document);
 
-        return Storage::disk('local')->download($document->path, $document->original_name);
+        /** @var \Illuminate\Filesystem\FilesystemAdapter $disk */
+        $disk = Storage::disk('local');
+
+        return $disk->download($document->path, $document->original_name);
     }
 
     protected function resolveDocumentable(Request $request): object

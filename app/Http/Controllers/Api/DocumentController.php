@@ -20,6 +20,7 @@ use App\Models\Transaction;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\UploadedFile;
 class DocumentController extends Controller implements HasMiddleware
 {
     public static function middleware(): array
@@ -307,7 +308,10 @@ public function update(
             abort(404, 'Fichier introuvable.');
         }
 
-        return Storage::disk('local')->download($document->path, $document->original_name);
+        /** @var \Illuminate\Filesystem\FilesystemAdapter $disk */
+        $disk = Storage::disk('local');
+
+        return $disk->download($document->path, $document->original_name);
     }
 protected function documentsVisibleTo(User $user): Builder
 {
@@ -403,7 +407,7 @@ protected function resolveDocumentable(Request $request): Model
     /**
      * Stocke le fichier et retourne le chemin.
      */
-    protected function storeFile($file, object $documentable): string
+    protected function storeFile(UploadedFile $file, object $documentable): string
     {
         $folder = 'documents/'.strtolower(class_basename($documentable)).'s/'.$documentable->id;
 

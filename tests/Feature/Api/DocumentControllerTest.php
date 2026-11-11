@@ -257,7 +257,7 @@ public function test_user_cannot_attach_document_to_another_users_client(): void
             ->assertJsonPath('success', true);
 
         $document->refresh();
-        Storage::disk('local')->assertExists($document->path);
+        Storage::assertExists($document->path);
     }
 
     public function test_can_delete_document(): void
@@ -275,7 +275,7 @@ public function test_user_cannot_attach_document_to_another_users_client(): void
             'id' => $document->id,
         ]);
 
-        Storage::disk('local')->assertMissing($path);
+        Storage::assertMissing($path);
     }
 
     public function test_can_download_document(): void
