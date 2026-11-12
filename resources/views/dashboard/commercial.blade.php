@@ -21,18 +21,19 @@
     </div>
 
     <div class="row g-3 mb-4">
-        @foreach([
-            ['label' => 'Mes clients', 'count' => $clientCount, 'icon' => 'ri-contacts-line', 'color' => '#2563EB'],
-            ['label' => 'Mes rendez-vous à venir', 'count' => $appointmentCount, 'icon' => 'ri-calendar-check-line', 'color' => '#7C3AED'],
-            ['label' => 'Mes tâches ouvertes', 'count' => $taskCount, 'icon' => 'ri-task-line', 'color' => '#D97706'],
-            ['label' => 'Mes biens attribués', 'count' => $propertyCount, 'icon' => 'ri-home-4-line', 'color' => '#059669'],
-            ['label' => 'Mes demandes', 'count' => $inquiryCount, 'icon' => 'ri-mail-send-line', 'color' => '#0891B2'],
-        ] as $stat)
+@foreach([
+    ['label' => 'Mes clients', 'count' => $clientCount, 'icon' => 'ri-contacts-line', 'theme' => 'blue'],
+    ['label' => 'Mes rendez-vous à venir', 'count' => $appointmentCount, 'icon' => 'ri-calendar-check-line', 'theme' => 'purple'],
+    ['label' => 'Mes tâches ouvertes', 'count' => $taskCount, 'icon' => 'ri-task-line', 'theme' => 'amber'],
+    ['label' => 'Mes biens attribués', 'count' => $propertyCount, 'icon' => 'ri-home-4-line', 'theme' => 'green'],
+    ['label' => 'Mes demandes', 'count' => $inquiryCount, 'icon' => 'ri-mail-send-line', 'theme' => 'cyan'],
+] as $stat)
             <div class="col-6 col-xl">
                 <div class="card border-0 shadow-sm h-100">
                     <div class="card-body d-flex align-items-center gap-3">
-                        <span class="rounded-3 d-inline-flex align-items-center justify-content-center" style="width:46px;height:46px;color:{{ $stat['color'] }};background:{{ $stat['color'] }}18">
-                            <i class="{{ $stat['icon'] }} fs-4"></i>
+<span class="stat-icon stat-icon-{{ $stat['theme'] }}">
+    <i class="{{ $stat['icon'] }} fs-4"></i>
+</span>                            <i class="{{ $stat['icon'] }} fs-4"></i>
                         </span>
                         <div><div class="text-muted small">{{ $stat['label'] }}</div><div class="fs-4 fw-bold">{{ $stat['count'] }}</div></div>
                     </div>
