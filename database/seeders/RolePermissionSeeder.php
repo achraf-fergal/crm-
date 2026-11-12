@@ -20,5 +20,6 @@ class RolePermissionSeeder extends Seeder
         Role::findOrCreate('Administrateur', 'web');
         Role::findOrCreate('Commercial', 'web');
         Role::findOrCreate('Comptable', 'web');
+        Role::findOrCreate('Client', 'web');
     }
 }

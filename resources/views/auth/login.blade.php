@@ -159,6 +159,11 @@
 
             </div>
 
+            <div class="text-center mt-3">
+                <span class="text-muted">Pas encore de compte ?</span>
+                <a href="{{ route('register') }}" class="text-decoration-none">Créer un compte client</a>
+            </div>
+
             <div class="text-center mt-4 text-muted">
 
                 © {{ date('Y') }} CRM Immobilier

@@ -70,7 +70,7 @@ Route::get('/maquette/{apartmentId}', [
     'show'
 ])
     ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
-    ->middleware('throttle:30,1')
+    ->middleware(['throttle:30,1', 'auth'])
     ->name('public.maquette.apartments.show');
     
 Route::get('/a-propos', [PublicAboutController::class, 'index'])
