@@ -34,10 +34,12 @@ class RolePolicy
 
     public function update(User $user, Role $role): bool
     {
-        // Prevent updates to protected roles
-        if (in_array($role->name, self::PROTECTED_ROLES, true)) {
-            return false;
+        // Keep the highest-privilege role editable only by Super Administrators.
+        if ($role->name === 'Super Administrateur') {
+            return $user->hasRole('Super Administrateur')
+                && $user->hasPermissionTo('roles.edit');
         }
+
         return $user->hasPermissionTo('roles.edit');
     }
 
@@ -66,10 +68,11 @@ class RolePolicy
      */
     public function assignRole(User $user, Role $role): bool
     {
-        if (in_array($role->name, self::PROTECTED_ROLES, true)) {
-            return $user->hasRole('Super Administrateur');
+        if ($role->name === 'Super Administrateur') {
+            return $user->hasRole('Super Administrateur')
+                && $user->hasAnyPermission(['users.create', 'users.edit']);
         }
 
-        return $user->hasPermissionTo('roles.edit');
+        return $user->hasAnyPermission(['users.create', 'users.edit']);
     }
 }

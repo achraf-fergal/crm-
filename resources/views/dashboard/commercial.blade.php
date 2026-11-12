@@ -4,6 +4,21 @@
 @section('page-title', 'Mon activité')
 
 @section('content')
+<style>
+    .stat-icon {
+        width: 46px;
+        height: 46px;
+        border-radius: .75rem;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+    .stat-icon-blue { color: #2563EB; background: #DBEAFE; }
+    .stat-icon-purple { color: #7C3AED; background: #EDE9FE; }
+    .stat-icon-amber { color: #D97706; background: #FEF3C7; }
+    .stat-icon-green { color: #059669; background: #D1FAE5; }
+    .stat-icon-cyan { color: #0891B2; background: #CFFAFE; }
+</style>
 <div class="container-fluid py-4">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
         <div>
@@ -31,9 +46,8 @@
             <div class="col-6 col-xl">
                 <div class="card border-0 shadow-sm h-100">
                     <div class="card-body d-flex align-items-center gap-3">
-<span class="stat-icon stat-icon-{{ $stat['theme'] }}">
-    <i class="{{ $stat['icon'] }} fs-4"></i>
-</span>                            <i class="{{ $stat['icon'] }} fs-4"></i>
+                        <span class="stat-icon stat-icon-{{ $stat['theme'] }}">
+                            <i class="{{ $stat['icon'] }} fs-4"></i>
                         </span>
                         <div><div class="text-muted small">{{ $stat['label'] }}</div><div class="fs-4 fw-bold">{{ $stat['count'] }}</div></div>
                     </div>

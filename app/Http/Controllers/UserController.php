@@ -215,10 +215,10 @@ class UserController extends Controller implements HasMiddleware
             $data['password'] = Hash::make($request->password);
         }
 
-        $user->update($data);
-
         $newRoleModel = Role::where('name', $request->role)->where('guard_name', 'web')->firstOrFail();
         $this->authorize('assignRole', $newRoleModel);
+
+        $user->update($data);
         $user->syncRoles([$newRoleModel]);
 
         $risk = AuditLog::riskLevel('user_updated');

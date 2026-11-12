@@ -23,6 +23,7 @@ use App\Policies\InquiryPolicy;
 use App\Policies\PhasePolicy;
 use App\Policies\ProjectPolicy;
 use App\Policies\PropertyPolicy;
+use App\Policies\RolePolicy;
 use App\Policies\TaskPolicy;
 use App\Policies\TransactionPolicy;
 use App\Policies\UserPolicy;
@@ -34,6 +35,7 @@ use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\ServiceProvider;
+use Spatie\Permission\Models\Role;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -72,6 +74,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(Phase::class, PhasePolicy::class);
         Gate::policy(Project::class, ProjectPolicy::class);
         Gate::policy(Property::class, PropertyPolicy::class);
+        Gate::policy(Role::class, RolePolicy::class);
         Gate::policy(Task::class, TaskPolicy::class);
         Gate::policy(Transaction::class, TransactionPolicy::class);
         Gate::policy(User::class, UserPolicy::class);

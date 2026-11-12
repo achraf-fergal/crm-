@@ -17,7 +17,7 @@ class UserSeeder extends Seeder
         $users = [
             [
                 'name' => 'Super Administrateur',
-                'email' => 'admin@crm-immobilier.test',
+                'email' => 'adminsup@crm-immobilier.test',
                 'password' => Hash::make('password'),
                 'phone' => '0600000001',
                 'gender' => 'Homme',
