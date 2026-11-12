@@ -5,6 +5,44 @@
 
 @section('content')
 
+@if($clientDashboard ?? false)
+    <div class="container-fluid py-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+            <div>
+                <div class="text-muted small">Espace client</div>
+                <h3 class="mb-1">Bienvenue, {{ $user->name }}</h3>
+                <p class="text-muted mb-0">Découvrez les biens actuellement disponibles.</p>
+            </div>
+            <a href="{{ route('public.properties.index') }}" class="btn btn-primary">Voir tous les biens</a>
+        </div>
+
+        <div class="row g-4">
+            @forelse($properties as $property)
+                <div class="col-md-6 col-xl-4">
+                    <div class="card border-0 shadow-sm h-100 overflow-hidden">
+                        @if($property->coverImage)
+                            <img src="{{ $property->coverImage->url }}" alt="{{ $property->title }}" style="height:210px;object-fit:cover">
+                        @else
+                            <div class="d-flex align-items-center justify-content-center bg-light" style="height:210px"><i class="ri-home-4-line fs-1 text-muted"></i></div>
+                        @endif
+                        <div class="card-body">
+                            <div class="small text-muted mb-2">{{ $property->phase?->project?->label }} · {{ $property->propertyType?->name }}</div>
+                            <h5>{{ $property->title }}</h5>
+                            <div class="d-flex justify-content-between align-items-center mt-3">
+                                <strong>{{ format_money($property->price, 0) }}</strong>
+                                <span class="small text-muted">{{ number_format((float) $property->surface, 0, ',', ' ') }} m²</span>
+                            </div>
+                            <a href="{{ route('public.properties.show', $property->reference) }}" class="btn btn-outline-primary w-100 mt-3">Détails et demande de visite</a>
+                        </div>
+                    </div>
+                </div>
+            @empty
+                <div class="col-12"><div class="card border-0 shadow-sm"><div class="card-body text-center py-5 text-muted">Aucun bien publié pour le moment.</div></div></div>
+            @endforelse
+        </div>
+    </div>
+@else
+
 @php
 if (! function_exists('dashboard_statusBadge')) {
 function dashboard_statusBadge($value, $type) {
@@ -472,4 +510,5 @@ function dashboard_inquiryStatusBadge($status): string {
     .table-hover tbody tr:hover { background-color: rgba(37, 99, 235, 0.03) !important; transition: background-color .15s ease; }
     .mono { font-family: 'JetBrains Mono', monospace; }
 </style>
+@endif
 @endsection

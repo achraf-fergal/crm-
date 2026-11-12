@@ -1,0 +1,146 @@
+@extends('layouts.admin-pro')
+
+@section('page-eyebrow', 'Espace commercial')
+@section('page-title', 'Mon activité')
+
+@section('content')
+<div class="container-fluid py-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+        <div>
+            <h4 class="mb-1">Bonjour {{ $user->name }}</h4>
+            <p class="text-muted mb-0">Voici vos clients, rendez-vous, tâches et biens attribués.</p>
+        </div>
+        <div class="d-flex gap-2">
+            @can('clients.create')
+                <a href="{{ route('clients.create') }}" class="btn btn-primary"><i class="ri-user-add-line me-1"></i>Nouveau client</a>
+            @endcan
+            @can('appointments.create')
+                <a href="{{ route('appointments.create') }}" class="btn btn-outline-primary"><i class="ri-calendar-event-line me-1"></i>Nouveau rendez-vous</a>
+            @endcan
+        </div>
+    </div>
+
+    <div class="row g-3 mb-4">
+        @foreach([
+            ['label' => 'Mes clients', 'count' => $clientCount, 'icon' => 'ri-contacts-line', 'color' => '#2563EB'],
+            ['label' => 'Mes rendez-vous à venir', 'count' => $appointmentCount, 'icon' => 'ri-calendar-check-line', 'color' => '#7C3AED'],
+            ['label' => 'Mes tâches ouvertes', 'count' => $taskCount, 'icon' => 'ri-task-line', 'color' => '#D97706'],
+            ['label' => 'Mes biens attribués', 'count' => $propertyCount, 'icon' => 'ri-home-4-line', 'color' => '#059669'],
+            ['label' => 'Mes demandes', 'count' => $inquiryCount, 'icon' => 'ri-mail-send-line', 'color' => '#0891B2'],
+        ] as $stat)
+            <div class="col-6 col-xl">
+                <div class="card border-0 shadow-sm h-100">
+                    <div class="card-body d-flex align-items-center gap-3">
+                        <span class="rounded-3 d-inline-flex align-items-center justify-content-center" style="width:46px;height:46px;color:{{ $stat['color'] }};background:{{ $stat['color'] }}18">
+                            <i class="{{ $stat['icon'] }} fs-4"></i>
+                        </span>
+                        <div><div class="text-muted small">{{ $stat['label'] }}</div><div class="fs-4 fw-bold">{{ $stat['count'] }}</div></div>
+                    </div>
+                </div>
+            </div>
+        @endforeach
+    </div>
+
+    <div class="row g-4">
+        <div class="col-xl-6">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-header bg-white d-flex justify-content-between align-items-center py-3">
+                    <h5 class="mb-0">Mes prochains rendez-vous</h5>
+                    @can('appointments.view')<a href="{{ route('appointments.index') }}" class="btn btn-sm btn-outline-primary">Voir tout</a>@endcan
+                </div>
+                <div class="table-responsive">
+                    <table class="table align-middle mb-0">
+                        <thead><tr><th>Date</th><th>Client</th><th>Bien</th></tr></thead>
+                        <tbody>
+                        @forelse($appointments as $appointment)
+                            <tr>
+                                <td>{{ $appointment->appointment_date?->format('d/m/Y') }}<div class="small text-muted">{{ $appointment->start_time }}</div></td>
+                                <td>{{ $appointment->client?->full_name ?? '—' }}</td>
+                                <td>{{ $appointment->property?->reference ?? '—' }}</td>
+                            </tr>
+                        @empty
+                            <tr><td colspan="3" class="text-center text-muted py-4">Aucun rendez-vous à venir.</td></tr>
+                        @endforelse
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-xl-6">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-header bg-white d-flex justify-content-between align-items-center py-3">
+                    <h5 class="mb-0">Mes tâches</h5>
+                    @can('tasks.view')<a href="{{ route('tasks.index') }}" class="btn btn-sm btn-outline-primary">Voir tout</a>@endcan
+                </div>
+                <div class="list-group list-group-flush">
+                    @forelse($tasks as $task)
+                        <div class="list-group-item d-flex justify-content-between align-items-center gap-3 py-3">
+                            <div><div class="fw-semibold">{{ $task->title }}</div><div class="small text-muted">{{ $task->due_date?->format('d/m/Y H:i') ?? 'Sans échéance' }}</div></div>
+                            <span class="badge text-bg-light">{{ ucfirst($task->status) }}</span>
+                        </div>
+                    @empty
+                        <div class="text-center text-muted py-4">Aucune tâche ouverte.</div>
+                    @endforelse
+                </div>
+            </div>
+        </div>
+
+        <div class="col-xl-6">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-header bg-white d-flex justify-content-between align-items-center py-3">
+                    <h5 class="mb-0">Mes clients récents</h5>
+                    @can('clients.view')<a href="{{ route('clients.index') }}" class="btn btn-sm btn-outline-primary">Voir tout</a>@endcan
+                </div>
+                <div class="list-group list-group-flush">
+                    @forelse($clients as $client)
+                        <a href="{{ route('clients.show', $client) }}" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center py-3">
+                            <span class="fw-semibold">{{ $client->full_name }}</span><span class="text-muted small">{{ $client->phone }}</span>
+                        </a>
+                    @empty
+                        <div class="text-center text-muted py-4">Aucun client attribué pour le moment.</div>
+                    @endforelse
+                </div>
+            </div>
+        </div>
+
+        <div class="col-xl-6">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-header bg-white d-flex justify-content-between align-items-center py-3">
+                    <h5 class="mb-0">Biens de mes projets</h5>
+                    @can('properties.view')<a href="{{ route('properties.index') }}" class="btn btn-sm btn-outline-primary">Voir tout</a>@endcan
+                </div>
+                <div class="list-group list-group-flush">
+                    @forelse($properties as $property)
+                        <div class="list-group-item d-flex justify-content-between align-items-center gap-3 py-3">
+                            <div><div class="fw-semibold">{{ $property->title }}</div><div class="small text-muted">{{ $property->reference }} · {{ $property->phase?->project?->label }}</div></div>
+                            <span class="badge text-bg-light">{{ $property->propertyStatus?->name ?? '—' }}</span>
+                        </div>
+                    @empty
+                        <div class="text-center text-muted py-4">Aucun bien attribué à vos projets.</div>
+                    @endforelse
+                </div>
+            </div>
+        </div>
+
+        <div class="col-xl-6">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-header bg-white d-flex justify-content-between align-items-center py-3">
+                    <h5 class="mb-0">Demandes qui me sont attribuées</h5>
+                    @can('inquiries.view')<a href="{{ route('inquiries.index') }}" class="btn btn-sm btn-outline-primary">Voir tout</a>@endcan
+                </div>
+                <div class="list-group list-group-flush">
+                    @forelse($inquiries as $inquiry)
+                        <div class="list-group-item d-flex justify-content-between align-items-center gap-3 py-3">
+                            <div><div class="fw-semibold">{{ $inquiry->subject }}</div><div class="small text-muted">{{ $inquiry->client?->full_name ?? '—' }} · {{ $inquiry->reference }}</div></div>
+                            <span class="badge text-bg-light">{{ ucfirst($inquiry->status) }}</span>
+                        </div>
+                    @empty
+                        <div class="text-center text-muted py-4">Aucune demande attribuée pour le moment.</div>
+                    @endforelse
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+@endsection
