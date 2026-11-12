@@ -34,6 +34,10 @@ class RolePolicy
 
     public function update(User $user, Role $role): bool
     {
+        // Prevent updates to protected roles
+        if (in_array($role->name, self::PROTECTED_ROLES, true)) {
+            return false;
+        }
         return $user->hasPermissionTo('roles.edit');
     }
 
@@ -54,5 +58,18 @@ class RolePolicy
     public function forceDelete(User $user, Role $role): bool
     {
         return $this->delete($user, $role);
+    }
+
+    /**
+     * Determine whether the user can assign this role to another user.
+     * Prevents assigning protected roles by non-Super Administrateur users.
+     */
+    public function assignRole(User $user, Role $role): bool
+    {
+        if (in_array($role->name, self::PROTECTED_ROLES, true)) {
+            return $user->hasRole('Super Administrateur');
+        }
+
+        return $user->hasPermissionTo('roles.edit');
     }
 }

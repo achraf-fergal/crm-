@@ -99,6 +99,8 @@ class RoleController extends Controller implements HasMiddleware
     {
         $role = Role::findOrFail($id);
 
+        $this->authorize('update', $role);
+
         $request->validate([
             'name' => 'required|unique:roles,name,'.$role->id,
         ]);

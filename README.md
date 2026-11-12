@@ -200,3 +200,18 @@ Les contributions sont les bienvenues. Pour proposer une modification :
 ## Licence
 
 Ce projet est sous licence [MIT](https://opensource.org/licenses/MIT).
+
+
+
+
+
+
+
+
+
+http://127.0.0.1:8000/maquette/apartments/BIEN-001
+
+
+
+new 
+http://127.0.0.1:8000/maquette/BIEN-001

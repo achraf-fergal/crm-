@@ -65,7 +65,7 @@ Route::get('/biens/{reference}', [PublicPropertyController::class, 'show'])
 |--------------------------------------------------------------------------
 */
 
-Route::get('/maquette/apartments/{apartmentId}', [
+Route::get('/maquette/{apartmentId}', [
     PublicMaquetteController::class,
     'show'
 ])

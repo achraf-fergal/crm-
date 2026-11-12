@@ -86,6 +86,10 @@ class UserController extends Controller implements HasMiddleware
             $avatar = $request->file('avatar')->store('avatars', 'public');
         }
 
+        $roleName = $request->role;
+        $roleModel = Role::where('name', $roleName)->where('guard_name', 'web')->firstOrFail();
+        $this->authorize('assignRole', $roleModel);
+        
         $user = User::create([
             'name' => $request->name,
             'email' => $request->email,
@@ -98,7 +102,7 @@ class UserController extends Controller implements HasMiddleware
             'password' => Hash::make($request->password),
         ]);
 
-        $user->assignRole($request->role);
+        $user->assignRole($roleModel);
 
         $risk = AuditLog::riskLevel('user_created');
 
@@ -213,7 +217,9 @@ class UserController extends Controller implements HasMiddleware
 
         $user->update($data);
 
-        $user->syncRoles([$request->role]);
+        $newRoleModel = Role::where('name', $request->role)->where('guard_name', 'web')->firstOrFail();
+        $this->authorize('assignRole', $newRoleModel);
+        $user->syncRoles([$newRoleModel]);
 
         $risk = AuditLog::riskLevel('user_updated');
 
