@@ -8,6 +8,7 @@ use App\Models\Inquiry;
 use App\Models\Property;
 use App\Models\Task;
 use App\Models\Transaction;
+use App\Models\User;
 use App\Services\DashboardService;
 use App\Services\DashboardWidgetService;
 use Illuminate\Http\Request;
@@ -25,6 +26,7 @@ class DashboardController extends Controller
      */
     public function index(Request $request)
     {
+        /** @var User $user Authenticated by the dashboard route middleware. */
         $user = Auth::user();
 
         // Preserve the existing dashboard and its widgets for administrators.
@@ -138,9 +140,13 @@ class DashboardController extends Controller
         }
 
         $widgets = $this->widgetService->getVisibleWidgets();
+        $chartWidgets = collect($widgets)
+            ->whereIn('type', ['bar_chart', 'line_chart', 'doughnut_chart'])
+            ->values();
 
         $data = [
             'widgets' => $widgets,
+            'chartWidgets' => $chartWidgets,
             'hasConfiguredWidgets' => count($widgets) > 0,
             'kpis' => $this->dashboardService->getKpis(),
             'todayAppointments' => $this->dashboardService->getTodayAppointments(),

@@ -144,7 +144,7 @@ function dashboard_inquiryStatusBadge($status): string {
                 <a href="{{ $card['route'] }}" class="text-decoration-none">
                     <div class="card border-0 shadow-sm h-100 dashboard-kpi" style="border-radius:var(--radius-lg); background:var(--surface);">
                         <div class="card-body d-flex align-items-center gap-3">
-                            <div class="dashboard-kpi-icon flex-shrink-0" style="color:{{ $card['color'] }}; background:{{ $card['color'] }}15;">
+                            <div class="dashboard-kpi-icon flex-shrink-0" @style(['color' => $card['color'], 'background-color' => $card['color'].'15'])>
                                 <i class="{{ $card['icon'] }} fs-4"></i>
                             </div>
                             <div class="min-width-0">
@@ -440,12 +440,11 @@ function dashboard_inquiryStatusBadge($status): string {
 </div>
 
 @if($hasConfiguredWidgets)
+<script type="application/json" id="dashboard-chart-widgets">@json($chartWidgets)</script>
 <script>
     document.addEventListener('DOMContentLoaded', function () {
-        @php
-        $chartWidgets = collect($widgets)->whereIn('type', ['bar_chart', 'line_chart', 'doughnut_chart'])->values();
-        @endphp
-        const chartWidgets = @json($chartWidgets);
+        const chartWidgetData = document.getElementById('dashboard-chart-widgets');
+        const chartWidgets = JSON.parse(chartWidgetData?.textContent ?? '[]');
 
         chartWidgets.forEach(widget => {
             const ctx = document.getElementById('chart-widget-' + widget.id);

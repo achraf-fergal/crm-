@@ -10,6 +10,7 @@ use App\Models\Document;
 use App\Models\DocumentCategory;
 use App\Models\Property;
 use App\Models\Transaction;
+use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Routing\Controllers\Middleware;
@@ -34,7 +35,7 @@ class DocumentController extends Controller implements HasMiddleware
         $documentableType = $request->documentable_type;
         $documentableId = $request->documentable_id;
 
-        $user = auth()->user();
+        $user = $this->currentUser();
 
         $documents = Document::with(['category', 'uploader', 'documentable'])
             ->when(! $user->hasAnyRole(['Super Administrateur', 'Administrateur']), function ($query) use ($user) {
@@ -124,10 +125,10 @@ class DocumentController extends Controller implements HasMiddleware
                 'mime_type' => $file->getMimeType(),
                 'size' => $file->getSize(),
                 'notes' => $request->notes,
-                'uploaded_by' => auth()->id(),
+                'uploaded_by' => $this->currentUser()->getKey(),
             ]);
 
-            $this->logAction(auth()->user(), AuditLog::DOCUMENT_CREATED, 'Création du document : '.$document->reference, $document);
+            $this->logAction($this->currentUser(), AuditLog::DOCUMENT_CREATED, 'Création du document : '.$document->reference, $document);
 
             return redirect()
                 ->route('documents.index')
@@ -198,7 +199,7 @@ class DocumentController extends Controller implements HasMiddleware
 
             $document->update($data);
 
-            $this->logAction(auth()->user(), AuditLog::DOCUMENT_UPDATED, 'Modification du document : '.$document->reference, $document);
+            $this->logAction($this->currentUser(), AuditLog::DOCUMENT_UPDATED, 'Modification du document : '.$document->reference, $document);
 
             return redirect()
                 ->route('documents.index')
@@ -223,14 +224,16 @@ class DocumentController extends Controller implements HasMiddleware
 
         $risk = AuditLog::riskLevel(AuditLog::DOCUMENT_DELETED);
 
+        $user = $this->currentUser();
+
         AuditLog::create([
-            'user_id' => auth()->id(),
+            'user_id' => $user->getKey(),
             'action' => AuditLog::DOCUMENT_DELETED,
             'description' => 'Suppression du document : '.$reference,
             'ip_address' => request()->ip(),
             'risk_score' => $risk['score'],
             'details' => [
-                'deleted_by' => auth()->user()->name,
+                'deleted_by' => $user->name,
                 'document_id' => $document->id,
                 'reference' => $reference,
                 'risk_label' => $risk['label'],
@@ -248,7 +251,7 @@ class DocumentController extends Controller implements HasMiddleware
             abort(404, 'Fichier introuvable.');
         }
 
-        $this->logAction(auth()->user(), AuditLog::DOCUMENT_DOWNLOADED, 'Téléchargement du document : '.$document->reference, $document);
+        $this->logAction($this->currentUser(), AuditLog::DOCUMENT_DOWNLOADED, 'Téléchargement du document : '.$document->reference, $document);
 
         /** @var \Illuminate\Filesystem\FilesystemAdapter $disk */
         $disk = Storage::disk('local');
@@ -281,7 +284,7 @@ class DocumentController extends Controller implements HasMiddleware
         }
     }
 
-    protected function logAction($user, string $action, string $description, Document $document): void
+    protected function logAction(User $user, string $action, string $description, Document $document): void
     {
         $risk = AuditLog::riskLevel($action);
 
@@ -330,5 +333,13 @@ class DocumentController extends Controller implements HasMiddleware
             'id' => $id,
             'label' => $label,
         ];
+    }
+
+    protected function currentUser(): User
+    {
+        /** @var User $user */
+        $user = request()->user();
+
+        return $user;
     }
 }

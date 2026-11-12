@@ -315,7 +315,7 @@ class UserController extends Controller implements HasMiddleware
             $risk = AuditLog::riskLevel(AuditLog::MFA_REQUIRED);
 
             AuditLog::create([
-                'user_id' => auth()->id(),
+                'user_id' => $this->currentUser()->getKey(),
                 'action' => AuditLog::MFA_REQUIRED,
                 'risk_score' => $risk['score'],
                 'details' => [
@@ -356,7 +356,7 @@ class UserController extends Controller implements HasMiddleware
             $risk = AuditLog::riskLevel(AuditLog::MFA_DISABLED);
 
             AuditLog::create([
-                'user_id' => auth()->id(),
+                'user_id' => $this->currentUser()->getKey(),
                 'action' => AuditLog::MFA_DISABLED,
                 'risk_score' => $risk['score'],
                 'details' => [
@@ -378,5 +378,13 @@ class UserController extends Controller implements HasMiddleware
                 'message' => 'Une erreur est survenue lors de la désactivation du MFA.',
             ], 500);
         }
+    }
+
+    private function currentUser(): User
+    {
+        /** @var User $user */
+        $user = request()->user();
+
+        return $user;
     }
 }

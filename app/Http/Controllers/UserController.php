@@ -107,14 +107,14 @@ class UserController extends Controller implements HasMiddleware
         $risk = AuditLog::riskLevel('user_created');
 
         AuditLog::create([
-            'user_id' => auth()->id(),
+            'user_id' => $this->currentUser()->getKey(),
             'action' => 'user_created',
             'description' => 'Création de l\'utilisateur : '.$user->email,
             'ip_address' => $request->ip(),
             'user_agent' => $request->userAgent(),
             'risk_score' => $risk['score'],
             'details' => [
-                'created_by' => auth()->user()->name,
+                'created_by' => $this->currentUser()->name,
                 'target_user' => $user->email,
                 'role' => $request->role,
                 'risk_label' => $risk['label'],
@@ -224,14 +224,14 @@ class UserController extends Controller implements HasMiddleware
         $risk = AuditLog::riskLevel('user_updated');
 
         AuditLog::create([
-            'user_id' => auth()->id(),
+            'user_id' => $this->currentUser()->getKey(),
             'action' => 'user_updated',
             'description' => 'Modification de l\'utilisateur : '.$user->email,
             'ip_address' => $request->ip(),
             'user_agent' => $request->userAgent(),
             'risk_score' => $risk['score'],
             'details' => [
-                'modified_by' => auth()->user()->name,
+                'modified_by' => $this->currentUser()->name,
                 'target_user' => $user->email,
                 'role' => $request->role,
                 'risk_label' => $risk['label'],
@@ -247,12 +247,12 @@ class UserController extends Controller implements HasMiddleware
                 'email' => $user->email,
                 'action' => 'password_changed',
                 'status' => 'success',
-                'reason' => 'Modifié par un administrateur ('.auth()->user()->name.')',
+                'reason' => 'Modifié par un administrateur ('.$this->currentUser()->name.')',
                 'ip_address' => $request->ip(),
                 'user_agent' => $request->userAgent(),
                 'risk_score' => $riskPassword['score'],
                 'details' => [
-                    'modified_by' => auth()->user()->name,
+                    'modified_by' => $this->currentUser()->name,
                     'target_user' => $user->email,
                     'risk_label' => $riskPassword['label'],
                 ],
@@ -277,14 +277,14 @@ class UserController extends Controller implements HasMiddleware
         $risk = AuditLog::riskLevel('user_deleted');
 
         AuditLog::create([
-            'user_id' => auth()->id(),
+            'user_id' => $this->currentUser()->getKey(),
             'action' => 'user_deleted',
             'description' => 'Suppression de l\'utilisateur : '.$email,
             'ip_address' => request()->ip(),
             'user_agent' => request()->userAgent(),
             'risk_score' => $risk['score'],
             'details' => [
-                'deleted_by' => auth()->user()->name,
+                'deleted_by' => $this->currentUser()->name,
                 'target_user' => $email,
                 'target_name' => $name,
                 'risk_label' => $risk['label'],
@@ -415,7 +415,7 @@ class UserController extends Controller implements HasMiddleware
         $risk = AuditLog::riskLevel('mfa_required');
 
         AuditLog::create([
-            'user_id' => auth()->id(),
+            'user_id' => $this->currentUser()->getKey(),
             'action' => 'mfa_required',
             'risk_score' => $risk['score'],
             'details' => [
@@ -443,7 +443,7 @@ class UserController extends Controller implements HasMiddleware
         $risk = AuditLog::riskLevel('mfa_disabled');
 
         AuditLog::create([
-            'user_id' => auth()->id(),
+            'user_id' => $this->currentUser()->getKey(),
             'action' => 'mfa_disabled',
             'risk_score' => $risk['score'],
             'details' => [
@@ -456,5 +456,13 @@ class UserController extends Controller implements HasMiddleware
             'success',
             'MFA désactivé avec succès'
         );
+    }
+
+    private function currentUser(): User
+    {
+        /** @var User $user */
+        $user = request()->user();
+
+        return $user;
     }
 }
