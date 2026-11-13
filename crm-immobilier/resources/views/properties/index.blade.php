@@ -40,7 +40,9 @@
         align-items:center;
         gap:8px;
     }
-
+.property-index-page .property-status-badge {
+    color: #fff;
+}
     .property-index-page .btn-add-new:hover{
         background:var(--gold-light);
         color:var(--emerald);
@@ -402,12 +404,37 @@
                             <td>{{ number_format($property->price, 2, ',', ' ') }} DH</td>
                             <td>
                                 @if($property->propertyStatus)
-                                    <span class="badge" style="background-color:{{ $property->propertyStatus->color }}; color:#fff;">
-                                        {{ $property->propertyStatus->name }}
-                                    </span>
+<span
+    class="badge property-status-badge"
+    data-status-color="{{ $property->propertyStatus->color }}"
+>
+    {{ $property->propertyStatus->name }}
+</span>
                                 @else
                                     <span class="badge bg-secondary">—</span>
                                 @endif
+
+                                @can('update', $property)
+                                    <form action="{{ route('properties.status.update', $property) }}" method="POST" class="mt-2">
+                                        @csrf
+                                        @method('PATCH')
+                                        <label class="visually-hidden" for="property-status-{{ $property->id }}">
+                                            Nouveau statut pour {{ $property->reference }}
+                                        </label>
+                                        <div class="d-flex gap-1">
+                                            <select id="property-status-{{ $property->id }}" name="property_status_id" class="form-select form-select-sm" aria-label="Nouveau statut">
+                                                @foreach($propertyStatuses as $status)
+                                                    <option value="{{ $status->id }}" @selected((int) $property->property_status_id === (int) $status->id)>
+                                                        {{ $status->name }}
+                                                    </option>
+                                                @endforeach
+                                            </select>
+                                            <button type="submit" class="btn btn-outline-success btn-sm" title="Enregistrer le statut">
+                                                Enregistrer
+                                            </button>
+                                        </div>
+                                    </form>
+                                @endcan
                             </td>
                             <td class="text-center">
                                 <div class="d-inline-flex gap-1">
@@ -510,6 +537,14 @@
 
 <script>
 document.addEventListener('DOMContentLoaded', function () {
+    // Apply dynamic property status colors
+    document.querySelectorAll('.property-status-badge').forEach(function (badge) {
+        const color = badge.dataset.statusColor;
+
+        if (color && CSS.supports('color', color)) {
+            badge.style.backgroundColor = color;
+        }
+    });
     const projectFilter = document.getElementById('projectFilter');
     const phaseFilter = document.getElementById('phaseFilter');
 

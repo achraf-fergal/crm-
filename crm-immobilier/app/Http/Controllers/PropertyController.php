@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\PropertyRequest;
+use App\Http\Requests\UpdatePropertyStatusRequest;
 use App\Models\AuditLog;
 use App\Models\Phase;
 use App\Models\Project;
@@ -17,6 +18,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Routing\Controllers\Middleware;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 
 class PropertyController extends Controller implements HasMiddleware
@@ -28,6 +30,7 @@ class PropertyController extends Controller implements HasMiddleware
             new Middleware('permission:properties.view', only: ['index', 'show']),
             new Middleware('permission:properties.create', only: ['create', 'store']),
             new Middleware('permission:properties.edit', only: ['edit', 'update']),
+            new Middleware('permission:properties.edit', only: ['updateStatus']),
             new Middleware('permission:properties.delete', only: ['destroy']),
             new Middleware('permission:property-images.delete', only: ['destroyImage']),
 
@@ -355,6 +358,73 @@ class PropertyController extends Controller implements HasMiddleware
         return redirect()
             ->route('properties.index')
             ->with('success', 'Bien immobilier modifié avec succès.');
+    }
+
+    public function updateStatus(UpdatePropertyStatusRequest $request, Property $property)
+    {
+        $this->authorize('update', $property);
+
+        $validated = $request->validated();
+
+        try {
+            DB::transaction(function () use ($request, $property, $validated): void {
+                $lockedProperty = Property::query()
+                    ->with('propertyStatus')
+                    ->lockForUpdate()
+                    ->findOrFail($property->getKey());
+
+                $newStatus = PropertyStatus::active()
+                    ->findOrFail($validated['property_status_id']);
+
+                $oldStatus = $lockedProperty->propertyStatus;
+
+                if ((int) $lockedProperty->property_status_id === (int) $newStatus->id) {
+                    return;
+                }
+
+                // This focused operation intentionally updates no other property column.
+                DB::table('properties')
+                    ->where('id', $lockedProperty->getKey())
+                    ->update(['property_status_id' => $newStatus->id]);
+
+                $risk = AuditLog::riskLevel(AuditLog::PROPERTY_STATUS_CHANGED);
+
+                AuditLog::create([
+                    'user_id' => $request->user()->id,
+                    'action' => AuditLog::PROPERTY_STATUS_CHANGED,
+                    'description' => 'Changement du statut du bien : '.$lockedProperty->reference,
+                    'ip_address' => $request->ip(),
+                    'user_agent' => $request->userAgent(),
+                    'risk_score' => $risk['score'],
+                    'details' => [
+                        'property_id' => $lockedProperty->id,
+                        'reference' => $lockedProperty->reference,
+                        'old_status' => [
+                            'id' => $oldStatus?->id,
+                            'code' => $oldStatus?->code,
+                            'name' => $oldStatus?->name,
+                        ],
+                        'new_status' => [
+                            'id' => $newStatus->id,
+                            'code' => $newStatus->code,
+                            'name' => $newStatus->name,
+                        ],
+                        'changed_at' => now()->toIso8601String(),
+                        'risk_label' => $risk['label'],
+                    ],
+                ]);
+            });
+        } catch (\Throwable $exception) {
+            report($exception);
+
+            return back()
+                ->withInput()
+                ->with('error', 'Le statut du bien n’a pas pu être modifié. Veuillez réessayer.');
+        }
+
+        return redirect()
+            ->route('properties.index')
+            ->with('success', 'Le statut du bien a été modifié avec succès.');
     }
 
     public function destroy(Property $property)

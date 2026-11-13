@@ -82,6 +82,8 @@ class AuditLog extends Model
 
     public const PROPERTY_UPDATED = 'property_updated';
 
+    public const PROPERTY_STATUS_CHANGED = 'property_status_changed';
+
     public const PROPERTY_DELETED = 'property_deleted';
 
     // Clients
@@ -253,6 +255,8 @@ class AuditLog extends Model
             self::PROPERTY_UPDATED => 'Modification d’un bien',
             self::PROPERTY_DELETED => 'Suppression d’un bien',
 
+            self::PROPERTY_STATUS_CHANGED => "Changement du statut d'un bien",
+
             // Clients
             self::CLIENT_CREATED => 'Création d’un client',
             self::CLIENT_UPDATED => 'Modification d’un client',
@@ -332,7 +336,7 @@ class AuditLog extends Model
             self::LOGOUT => ['score' => 0,  'label' => 'Aucun'],
 
             self::PHASE_CREATED, self::PROJECT_CREATED, self::PROPERTY_TYPE_CREATED, self::PROPERTY_CREATED => ['score' => 15, 'label' => 'Faible'],
-            self::PHASE_UPDATED, self::PROJECT_UPDATED, self::PROPERTY_TYPE_UPDATED, self::PROPERTY_UPDATED => ['score' => 30, 'label' => 'Moyen'],
+            self::PHASE_UPDATED, self::PROJECT_UPDATED, self::PROPERTY_TYPE_UPDATED, self::PROPERTY_UPDATED, self::PROPERTY_STATUS_CHANGED => ['score' => 30, 'label' => 'Moyen'],
             self::PHASE_DELETED, self::PROJECT_DELETED, self::PROPERTY_TYPE_DELETED, self::PROPERTY_DELETED => ['score' => 60, 'label' => 'Moyen-élevé'],
 
             self::PERMISSION_CREATED => ['score' => 70, 'label' => 'Élevé'],

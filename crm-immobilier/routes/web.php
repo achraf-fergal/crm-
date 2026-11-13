@@ -301,6 +301,8 @@ Route::middleware(['auth', 'mfa', 'maintenance'])->group(function () {
     Route::resource('property-statuses', PropertyStatusController::class);
     Route::resource('projects', ProjectController::class);
     Route::resource('phases', PhaseController::class);
+    Route::patch('/properties/{property}/status', [PropertyController::class, 'updateStatus'])
+        ->name('properties.status.update');
     Route::resource('properties', PropertyController::class);
     Route::get('/properties/export/{format}', [PropertyController::class, 'export'])
         ->where('format', 'csv|xlsx')
