@@ -9,6 +9,7 @@ use App\Models\AuditLog;
 use App\Models\Property;
 use App\Models\PropertyImage;
 use App\Models\VisitReport;
+use App\Services\MaquettePropertyLookupService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controllers\HasMiddleware;
@@ -104,6 +105,13 @@ class PropertyController extends Controller implements HasMiddleware
                 return $property;
             });
 
+            // Si le statut a été modifié, synchroniser vers la Maquette Interactive
+            try {
+                app(\App\Services\MaquetteApiService::class)->syncPropertyStatus($property);
+            } catch (\Throwable $syncEx) {
+                report($syncEx);
+            }
+
             return response()->json([
                 'success' => true,
                 'message' => 'Bien immobilier ajouté avec succès.',
@@ -145,6 +153,24 @@ class PropertyController extends Controller implements HasMiddleware
                 (new PropertyResource($property))->toArray(request()),
                 ['visit_reports' => $visitReports]
             ),
+        ]);
+    }
+
+    /** Return the latest CRM status for a Maquette CodeBien. */
+    public function showByCodeBien(
+        Request $request,
+        string $codeBien,
+        MaquettePropertyLookupService $lookup
+    ): JsonResponse {
+        $user = $request->user();
+
+        abort_unless($user, 401);
+
+        $property = $lookup->findForUser($codeBien, $user);
+
+        return response()->json([
+            'success' => true,
+            'data' => $lookup->toMaquetteData($property),
         ]);
     }
 
@@ -209,6 +235,13 @@ class PropertyController extends Controller implements HasMiddleware
 
                 return $property;
             });
+
+            // Si le statut a été modifié, synchroniser vers la Maquette Interactive
+            try {
+                app(\App\Services\MaquetteApiService::class)->syncPropertyStatus($property);
+            } catch (\Throwable $syncEx) {
+                report($syncEx);
+            }
 
             return response()->json([
                 'success' => true,

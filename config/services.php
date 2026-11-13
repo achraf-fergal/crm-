@@ -35,8 +35,9 @@ return [
         ],
     ],
 
-'maquette' => [
-    'base_url' => env('MAQUETTE_API_BASE_URL'),
-],
+    'maquette' => [
+        'base_url' => env('MAQUETTE_API_BASE_URL', 'http://127.0.0.1:8000'),
+        'secret_token' => env('MAQUETTE_API_SECRET_TOKEN', 'MouzouneSecretSyncKey2026'),
+    ],
 
 ];

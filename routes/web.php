@@ -42,6 +42,7 @@ use App\Http\Controllers\TransactionController;
 use App\Http\Controllers\TwoFactorController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\VisitReportController;
+use App\Http\Controllers\MockMaquetteController;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Public\MaquetteController as PublicMaquetteController;
 use App\Http\Controllers\MaquetteApiSettingsController;
@@ -103,6 +104,10 @@ Route::get('/search', SearchController::class)
 */
 
 Route::middleware(['auth', 'account.active', 'mfa', 'maintenance'])->group(function () {
+    Route::get('/maquette-mock', [MockMaquetteController::class, 'index'])
+        ->middleware('permission:properties.view')
+        ->name('maquette-mock.index');
+
     /*
     |--------------------------------------------------------------------------
     | Audit Logs
@@ -327,6 +332,8 @@ Route::put('/maquette-api', [
     Route::resource('property-statuses', PropertyStatusController::class);
     Route::resource('projects', ProjectController::class);
     Route::resource('phases', PhaseController::class);
+    Route::patch('/properties/{property}/status', [PropertyController::class, 'updateStatus'])
+        ->name('properties.status.update');
     Route::resource('properties', PropertyController::class);
     Route::get('/properties/export/{format}', [PropertyController::class, 'export'])
         ->where('format', 'csv|xlsx')

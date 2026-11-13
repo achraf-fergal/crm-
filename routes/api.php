@@ -81,6 +81,9 @@ Route::apiResource('clients', ClientController::class)
                 'update' => 'permission:properties.edit',
                 'destroy' => 'permission:properties.delete',
             ]);
+        Route::get('maquette/biens/{codeBien}', [PropertyController::class, 'showByCodeBien'])
+            ->middleware('permission:properties.view')
+            ->name('maquette.properties.show-by-codebien');
         Route::delete('property-images/{image}', [PropertyController::class, 'destroyImage'])
             ->name('property-images.destroy')
             ->middleware('permission:property-images.delete');
