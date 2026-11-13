@@ -41,6 +41,14 @@ class PropertyRequest extends FormRequest
                 Rule::unique('properties', 'reference')->ignore($property),
             ],
 
+            'maquette_reference' => [
+                'nullable',
+                'string',
+                'max:100',
+                'regex:/\A[A-Za-z0-9_-]+\z/',
+                Rule::unique('properties', 'maquette_reference')->ignore($property),
+            ],
+
             'title' => [
                 'required',
                 'string',

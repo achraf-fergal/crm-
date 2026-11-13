@@ -11,9 +11,11 @@ use App\Models\Property;
 use App\Models\PropertyImage;
 use App\Models\PropertyStatus;
 use App\Models\PropertyType;
+use App\Models\User;
 use App\Models\VisitReport;
 use App\Services\ExportService;
 use App\Services\ImportService;
+use App\Services\PropertyStatusSyncManager;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Routing\Controllers\Middleware;
@@ -39,6 +41,7 @@ class PropertyController extends Controller implements HasMiddleware
 
     public function index(Request $request)
     {
+        $user = $this->authenticatedUser($request);
         $search = $request->search;
         $projectId = $request->project_id;
         $phaseId = $request->phase_id;
@@ -66,8 +69,9 @@ class PropertyController extends Controller implements HasMiddleware
             'propertyType',
             'propertyStatus',
             'coverImage',
+            'latestMaquetteStatusSync',
         ])
-            ->forUser(auth()->user())
+            ->forUser($user)
             ->when($search, function ($query) use ($search) {
                 $query->where(function ($q) use ($search) {
                     $q->where('reference', 'like', "%{$search}%")
@@ -159,6 +163,7 @@ class PropertyController extends Controller implements HasMiddleware
 
     public function store(PropertyRequest $request)
     {
+        $user = $this->authenticatedUser($request);
         $data = $request->validated();
 
         $dynamicFields = [];
@@ -187,7 +192,7 @@ class PropertyController extends Controller implements HasMiddleware
 
         AuditLog::create([
 
-            'user_id' => auth()->id(),
+            'user_id' => (int) $user->getAuthIdentifier(),
 
             'action' => 'property_created',
 
@@ -198,7 +203,7 @@ class PropertyController extends Controller implements HasMiddleware
             'risk_score' => $risk['score'],
 
             'details' => [
-                'created_by' => auth()->user()->name,
+                'created_by' => $user->name,
                 'property_id' => $property->id,
                 'reference' => $property->reference,
                 'risk_label' => $risk['label'],
@@ -227,6 +232,7 @@ class PropertyController extends Controller implements HasMiddleware
             'propertyStatus',
 
             'images',
+            'latestMaquetteStatusSync',
 
         ]);
 
@@ -272,6 +278,7 @@ class PropertyController extends Controller implements HasMiddleware
     public function update(PropertyRequest $request, Property $property)
     {
         $this->authorize('update', $property);
+        $user = $this->authenticatedUser($request);
 
         $original = $property->getOriginal();
 
@@ -295,7 +302,13 @@ class PropertyController extends Controller implements HasMiddleware
 
         $data['dynamic_fields'] = $dynamicFields;
 
+        $oldStatusId = $property->property_status_id;
         $property->update($data);
+        $statusSync = null;
+        if ((int) $oldStatusId !== (int) $property->property_status_id) {
+            $property->load('propertyStatus');
+            $statusSync = $this->createStatusSyncRecord($property, PropertyStatus::find($oldStatusId), $property->propertyStatus, (int) $user->getAuthIdentifier(), $request->ip());
+        }
 
         if ($request->filled('delete_images')) {
 
@@ -329,7 +342,7 @@ class PropertyController extends Controller implements HasMiddleware
 
         AuditLog::create([
 
-            'user_id' => auth()->id(),
+            'user_id' => (int) $user->getAuthIdentifier(),
 
             'action' => 'property_updated',
 
@@ -340,7 +353,7 @@ class PropertyController extends Controller implements HasMiddleware
             'risk_score' => $risk['score'],
 
             'details' => [
-                'updated_by' => auth()->user()->name,
+                'updated_by' => $user->name,
                 'property_id' => $property->id,
                 'before' => [
                     'reference' => $original['reference'] ?? null,
@@ -356,12 +369,8 @@ class PropertyController extends Controller implements HasMiddleware
         ]);
 
         // Si le statut a changé, synchroniser vers la Maquette Interactive
-        if ($property->wasChanged('property_status_id')) {
-            try {
-                app(\App\Services\MaquetteApiService::class)->syncPropertyStatus($property);
-            } catch (\Throwable $syncEx) {
-                report($syncEx);
-            }
+        if ($statusSync !== null && $statusSync->status === 'pending') {
+            app(PropertyStatusSyncManager::class)->dispatch($statusSync);
         }
 
         return redirect()
@@ -372,11 +381,13 @@ class PropertyController extends Controller implements HasMiddleware
     public function updateStatus(UpdatePropertyStatusRequest $request, Property $property)
     {
         $this->authorize('update', $property);
+        $user = $this->authenticatedUser($request);
 
         $validated = $request->validated();
 
+        $statusSync = null;
         try {
-            DB::transaction(function () use ($request, $property, $validated): void {
+            DB::transaction(function () use ($request, $property, $validated, $user, &$statusSync): void {
                 $lockedProperty = Property::query()
                     ->with('propertyStatus')
                     ->lockForUpdate()
@@ -396,10 +407,13 @@ class PropertyController extends Controller implements HasMiddleware
                     ->where('id', $lockedProperty->getKey())
                     ->update(['property_status_id' => $newStatus->id]);
 
+                $lockedProperty->property_status_id = $newStatus->id;
+                $statusSync = $this->createStatusSyncRecord($lockedProperty, $oldStatus, $newStatus, (int) $user->getAuthIdentifier(), $request->ip());
+
                 $risk = AuditLog::riskLevel(AuditLog::PROPERTY_STATUS_CHANGED);
 
                 AuditLog::create([
-                    'user_id' => $request->user()->id,
+                    'user_id' => (int) $user->getAuthIdentifier(),
                     'action' => AuditLog::PROPERTY_STATUS_CHANGED,
                     'description' => 'Changement du statut du bien : '.$lockedProperty->reference,
                     'ip_address' => $request->ip(),
@@ -432,10 +446,8 @@ class PropertyController extends Controller implements HasMiddleware
         }
 
         // Synchronisation non-bloquante vers la Maquette Interactive
-        try {
-            app(\App\Services\MaquetteApiService::class)->syncPropertyStatus($property);
-        } catch (\Throwable $syncEx) {
-            report($syncEx);
+        if ($statusSync !== null && $statusSync->status === 'pending') {
+            app(PropertyStatusSyncManager::class)->dispatch($statusSync);
         }
 
         return redirect()
@@ -443,9 +455,23 @@ class PropertyController extends Controller implements HasMiddleware
             ->with('success', 'Le statut du bien a été modifié avec succès.');
     }
 
-    public function destroy(Property $property)
+    private function authenticatedUser(Request $request): User
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+
+        return $user;
+    }
+
+    private function createStatusSyncRecord(Property $property, ?PropertyStatus $oldStatus, PropertyStatus $newStatus, ?int $userId, ?string $ipAddress): \App\Models\MaquetteStatusSync
+    {
+        return app(PropertyStatusSyncManager::class)->record($property, $oldStatus, $newStatus, $userId, $ipAddress);
+    }
+
+    public function destroy(Request $request, Property $property)
     {
         $this->authorize('delete', $property);
+        $user = $this->authenticatedUser($request);
 
         $reference = $property->reference;
         $propertyId = $property->id;
@@ -462,7 +488,7 @@ class PropertyController extends Controller implements HasMiddleware
 
         AuditLog::create([
 
-            'user_id' => auth()->id(),
+            'user_id' => (int) $user->getAuthIdentifier(),
 
             'action' => 'property_deleted',
 
@@ -473,7 +499,7 @@ class PropertyController extends Controller implements HasMiddleware
             'risk_score' => $risk['score'],
 
             'details' => [
-                'deleted_by' => auth()->user()->name,
+                'deleted_by' => $user->name,
                 'property_id' => $propertyId,
                 'reference' => $reference,
                 'risk_label' => $risk['label'],
@@ -489,9 +515,10 @@ class PropertyController extends Controller implements HasMiddleware
     public function export(Request $request, ExportService $exportService, string $format)
     {
         $this->authorize('viewAny', Property::class);
+        $user = $this->authenticatedUser($request);
 
         $properties = Property::with(['phase.project', 'propertyType', 'propertyStatus'])
-            ->forUser(auth()->user())
+            ->forUser($user)
             ->get();
 
         $headers = ['Référence', 'Titre', 'Description', 'Projet', 'Tranche', 'Type', 'Statut', 'Surface', 'Prix'];

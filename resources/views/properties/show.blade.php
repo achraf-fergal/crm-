@@ -555,6 +555,28 @@
 
                 </div>
 
+                <div class="col-md-6 mb-4">
+                    <label class="fw-bold">Référence Maquette</label>
+                    <div class="form-control">{{ $property->maquette_reference ?: 'Non associée' }}</div>
+                </div>
+
+                <div class="col-md-6 mb-4">
+                    <label class="fw-bold">Synchronisation Maquette</label>
+                    <div class="form-control">
+                        @if($property->latestMaquetteStatusSync)
+                            {{ $property->latestMaquetteStatusSync->status }}
+                            @if($property->latestMaquetteStatusSync->last_attempt_at)
+                                · {{ $property->latestMaquetteStatusSync->last_attempt_at->format('d/m/Y H:i') }}
+                            @endif
+                            @if($property->latestMaquetteStatusSync->failure_message)
+                                <div class="small text-muted">{{ $property->latestMaquetteStatusSync->failure_message }}</div>
+                            @endif
+                        @else
+                            —
+                        @endif
+                    </div>
+                </div>
+
                 <div class="col-md-12 mb-4">
 
                     <label class="fw-bold">

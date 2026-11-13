@@ -18,6 +18,7 @@ class Property extends Model
         'property_type_id',
         'property_status_id',
         'reference',
+        'maquette_reference',
         'title',
         'description',
         'surface',
@@ -48,6 +49,16 @@ class Property extends Model
     public function propertyStatus()
     {
         return $this->belongsTo(PropertyStatus::class);
+    }
+
+    public function maquetteStatusSyncs(): HasMany
+    {
+        return $this->hasMany(MaquetteStatusSync::class)->latest();
+    }
+
+    public function latestMaquetteStatusSync()
+    {
+        return $this->hasOne(MaquetteStatusSync::class)->latestOfMany();
     }
 
     public function images()
