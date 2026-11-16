@@ -246,6 +246,9 @@
         {{-- PAGE HEADER --}}
 
         <div class="page-heading">
+            <a href="{{ route('public.properties.show', ['reference' => $property->reference]) }}" class="btn btn-sm btn-outline-secondary mb-3">
+                <i class="ri-arrow-left-line me-1"></i>Retour à la fiche du bien
+            </a>
             <div class="section-label">Votre projet immobilier</div>
 
             <h1 class="section-title">
