@@ -46,6 +46,8 @@ use App\Http\Controllers\MockMaquetteController;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Public\MaquetteController as PublicMaquetteController;
 use App\Http\Controllers\MaquetteApiSettingsController;
+use App\Http\Controllers\Public\AcquisitionRequestController
+    as PublicAcquisitionRequestController;
 Route::get('/', [PublicHomeController::class, 'index'])
     ->name('public.home');
 
@@ -82,7 +84,13 @@ Route::post('/contact', [PublicInquiryController::class, 'store'])
 
 Route::post('/demande-visite', [PublicInquiryController::class, 'store'])
     ->name('public.inquiry.store');
-
+Route::post('/maquette/{apartmentId}/acquisition-request', [
+    PublicAcquisitionRequestController::class,
+    'store',
+])
+    ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
+    ->middleware(['throttle:5,1', 'auth'])
+    ->name('public.acquisition-requests.store');
 /*
 |--------------------------------------------------------------------------
 | Dashboard

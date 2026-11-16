@@ -26,7 +26,13 @@ class AuthenticatedSessionController extends Controller
     {
         $request->authenticate();
 
+        $intended = session('url.intended');
+
         $request->session()->regenerate();
+
+        if ($intended) {
+            session()->put('url.intended', $intended);
+        }
 
         return redirect()->intended(route('dashboard', absolute: false));
     }

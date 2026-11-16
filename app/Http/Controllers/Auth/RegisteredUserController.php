@@ -37,8 +37,14 @@ class RegisteredUserController extends Controller
 
         event(new Registered($user));
 
+        $intended = session('url.intended');
+
         Auth::login($user);
         $request->session()->regenerate();
+
+        if ($intended) {
+            session()->put('url.intended', $intended);
+        }
 
         return redirect()->intended(route('dashboard', absolute: false));
     }

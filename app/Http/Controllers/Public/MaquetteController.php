@@ -3,98 +3,45 @@
 namespace App\Http\Controllers\Public;
 
 use App\Http\Controllers\Controller;
-use App\Models\Property;
-use App\Services\MaquetteApiService;
-use Illuminate\Http\Client\ConnectionException;
+use App\Services\MaquettePropertyResolver;
 use Illuminate\Http\RedirectResponse;
-use RuntimeException;
-use UnexpectedValueException;
+use Illuminate\Http\Request;
 
 class MaquetteController extends Controller
 {
+    /**
+     * Resolve the apartment from Maquette & CRM, flash maquette data to session,
+     * and redirect to the public property detail page.
+     */
     public function show(
+        Request $request,
         string $apartmentId,
-        MaquetteApiService $maquetteApi
+        MaquettePropertyResolver $resolver
     ): RedirectResponse {
+        $user = $request->user();
 
-        try {
-            // 1. Retrieve apartment information using Maquette ID.
-            $maquetteData = $maquetteApi->getApartment($apartmentId);
+        abort_unless(
+            $user !== null,
+            401
+        );
 
-        } catch (ConnectionException $exception) {
+        abort_unless(
+            (bool) $user->status,
+            403,
+            'Votre compte est désactivé.'
+        );
 
-            report($exception);
+        /*
+        |--------------------------------------------------------------------------
+        | Resolve apartment from Maquette and CRM
+        |--------------------------------------------------------------------------
+        */
+        $resolved = $resolver->resolve($apartmentId);
 
-            abort(503, 'Le service Maquette est indisponible.');
+        session()->put('maquetteData', $resolved['maquetteViewData']);
 
-        } catch (UnexpectedValueException $exception) {
-
-            report($exception);
-
-            abort(502, 'Les données Maquette sont invalides.');
-
-        } catch (RuntimeException $exception) {
-
-            report($exception);
-
-            abort(503, 'Impossible de récupérer les données Maquette.');
-        }
-
-        if ($maquetteData === null) {
-            abort(404, 'Appartement introuvable dans la Maquette.');
-            }
-
-        // 2. Find the existing CRM property using:
-        //    - Exact apartment title
-        //    - Exact project reference
-        $query = Property::published()
-            ->where('reference', $maquetteData['id_apartment']);
-
-        if (! empty($maquetteData['project_reference'])) {
-            $query->whereHas('phase.project', function ($q) use ($maquetteData) {
-                $q->where('projects.reference', $maquetteData['project_reference']);
-            });
-        }
-
-        $properties = $query->limit(2)->get(['properties.id', 'properties.reference']);
-
-        if ($properties->isEmpty()) {
-            abort(404, 'Appartement introuvable dans ce projet.');
-        }
-
-        if ($properties->count() > 1) {
-            abort(409, 'Plusieurs appartements correspondent.');
-        }
-
-        $property = $properties->first();
-$maquetteViewData = [];
-
-$allowedFields = [
-    'id_apartment',
-    'project_reference',
-    'element_id',
-    'floor',
-    'rooms',
-    'bedrooms',
-    'bathrooms',
-    'orientation',
-    'view',
-];
-
-foreach ($allowedFields as $field) {
-    if (
-        isset($maquetteData[$field])
-        && is_scalar($maquetteData[$field])
-    ) {
-        $maquetteViewData[$field] = $maquetteData[$field];
-    }
-}
-return redirect()
-    ->route('public.properties.show', [
-        'reference' => $property->reference
-    ])
-    ->with('maquetteData', $maquetteViewData);
-
-
+        return redirect()->route('public.properties.show', [
+            'reference' => $resolved['property']->reference,
+        ]);
     }
 }

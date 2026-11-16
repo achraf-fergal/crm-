@@ -42,7 +42,14 @@ class AcquisitionRequestRequest extends FormRequest
             | Informations personnelles
             |--------------------------------------------------------------------------
             */
-
+            'financing_status' => [
+    'nullable',
+    Rule::in([
+        'not_started',
+        'in_progress',
+        'pre_approved',
+    ]),
+],
             'first_name' => [
                 'required',
                 'string',

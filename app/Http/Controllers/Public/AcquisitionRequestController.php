@@ -1,0 +1,378 @@
+<?php
+
+namespace App\Http\Controllers\Public;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\Public\AcquisitionRequestRequest;
+use App\Models\Client;
+use App\Models\Inquiry;
+use App\Models\Property;
+use App\Models\User;
+use App\Services\MaquettePropertyResolver;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Support\Facades\DB;
+
+class AcquisitionRequestController extends Controller
+{
+    /**
+     * Store an authenticated client's purchase/reservation request.
+     */
+    public function store(
+        AcquisitionRequestRequest $request,
+        string $apartmentId,
+        MaquettePropertyResolver $resolver
+    ): RedirectResponse {
+
+        $user = $request->user();
+
+        abort_unless(
+            $user && $user->hasRole('Client') && (bool) $user->status,
+            403,
+            'Accès réservé aux clients actifs.'
+        );
+
+        $data = $request->validated();
+
+        /*
+        |--------------------------------------------------------------------------
+        | Resolve the apartment again on submission
+        |--------------------------------------------------------------------------
+        |
+        | Never trust property_id or project_id from the browser.
+        |
+        */
+
+        $resolved = $resolver->resolve($apartmentId);
+
+        $property = $resolved['property'];
+        $project = $resolved['project'];
+
+        /*
+        |--------------------------------------------------------------------------
+        | Assign to a commercial linked to the project
+        |--------------------------------------------------------------------------
+        */
+
+        $assignedTo = $project->agents()
+            ->orderBy('users.id')
+            ->value('users.id');
+
+        /*
+        |--------------------------------------------------------------------------
+        | Save everything atomically
+        |--------------------------------------------------------------------------
+        */
+
+        $inquiry = DB::transaction(function () use (
+            $data,
+            $user,
+            $property,
+            $project,
+            $assignedTo,
+            $resolved
+        ) {
+
+            /*
+             * Serialize requests from the same account to prevent
+             * two simultaneous Client profile creations.
+             */
+            $lockedUser = User::query()
+                ->lockForUpdate()
+                ->findOrFail($user->id);
+
+            abort_unless(
+                $lockedUser->hasRole('Client') && (bool) $lockedUser->status,
+                403,
+                'Votre compte ne permet pas cette opération.'
+            );
+
+            /*
+             * Recheck availability inside the transaction.
+             */
+            $availableProperty = Property::query()
+                ->published()
+                ->available()
+                ->whereKey($property->id)
+                ->with('propertyStatus')
+                ->lockForUpdate()
+                ->first();
+
+            abort_unless(
+                $availableProperty,
+                409,
+                'Cet appartement n’est plus disponible.'
+            );
+
+            /*
+            |--------------------------------------------------------------------------
+            | Resolve CRM client profile
+            |--------------------------------------------------------------------------
+            */
+
+            $client = $lockedUser->client()->first();
+
+            $clientLinkage = [
+                'status' => null,
+                'candidate_references' => [],
+            ];
+
+            if ($client) {
+
+                $clientLinkage['status'] = 'existing_linked_profile';
+
+            } else {
+
+                $email = mb_strtolower(
+                    trim((string) $lockedUser->email)
+                );
+
+                $candidates = collect();
+
+                if ($email !== '') {
+                    $candidates = Client::query()
+                        ->whereNull('user_id')
+                        ->whereNotNull('email')
+                        ->whereRaw(
+                            'LOWER(TRIM(email)) = ?',
+                            [$email]
+                        )
+                        ->lockForUpdate()
+                        ->get();
+                }
+
+                /*
+                 * Only associate an old CRM profile when the email
+                 * is verified and both email and name match uniquely.
+                 */
+
+                $exactMatches = $candidates->filter(function ($candidate) use ($data) {
+                    return mb_strtolower(trim($candidate->first_name))
+                            === mb_strtolower(trim($data['first_name']))
+                        && mb_strtolower(trim($candidate->last_name))
+                            === mb_strtolower(trim($data['last_name']));
+                });
+
+                if (
+                    $lockedUser->email_verified_at
+                    && $candidates->count() === 1
+                    && $exactMatches->count() === 1
+                ) {
+                    $client = $candidates->first();
+
+                    $client->user()->associate($lockedUser);
+                    $client->save();
+
+                    $clientLinkage['status'] = 'matched_verified_profile';
+
+                } elseif ($candidates->isNotEmpty()) {
+
+                    /*
+                     * Existing records are possible matches, but
+                     * automatic association is not safe.
+                     *
+                     * Keep the Inquiry client_id null and preserve
+                     * the candidate references for CRM review.
+                     */
+
+                    $clientLinkage['status'] = 'manual_review';
+
+                    $clientLinkage['candidate_references'] =
+                        $candidates->pluck('reference')->filter()->values()->all();
+
+                } else {
+
+                    /*
+                     * No existing matching profile:
+                     * create one for this authenticated account.
+                     */
+
+                    $client = Client::create([
+                        'first_name' => $data['first_name'],
+                        'last_name' => $data['last_name'],
+                        'phone' => $data['phone'],
+                        'email' => $lockedUser->email,
+
+                        'budget' => $data['estimated_budget'] ?? 0,
+
+                        'property_type_id' => $property->property_type_id,
+
+                        'city' => $data['city'] ?? null,
+                        'address' => $data['address'] ?? null,
+
+                        'status' => 'prospect',
+                        'is_active' => true,
+
+                        'source' => 'Maquette',
+                        'assigned_to' => $assignedTo,
+                        'created_by' => $lockedUser->id,
+                    ]);
+
+                    $client->update([
+                        'reference' => 'CLI-'.str_pad(
+                            $client->id,
+                            6,
+                            '0',
+                            STR_PAD_LEFT
+                        ),
+                    ]);
+
+                    /*
+                     * user_id is intentionally not mass-assigned.
+                     */
+                    $client->user()->associate($lockedUser);
+                    $client->save();
+
+                    $clientLinkage['status'] = 'created_from_maquette';
+                }
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Update an already linked CRM profile
+            |--------------------------------------------------------------------------
+            */
+
+            if ($client) {
+
+                $client->first_name = $data['first_name'];
+                $client->last_name = $data['last_name'];
+                $client->phone = $data['phone'];
+                $client->email = $lockedUser->email;
+
+                if (array_key_exists('estimated_budget', $data)
+                    && $data['estimated_budget'] !== null) {
+                    $client->budget = $data['estimated_budget'];
+                }
+
+                $client->property_type_id ??= $property->property_type_id;
+
+                $client->city = $data['city'] ?? $client->city;
+                $client->address = $data['address'] ?? $client->address;
+                $client->assigned_to ??= $assignedTo;
+
+                $client->save();
+            }
+
+            /*
+            |--------------------------------------------------------------------------
+            | Prepare structured acquisition details
+            |--------------------------------------------------------------------------
+            */
+
+            $details = [
+
+                'account' => [
+                    'user_id' => $lockedUser->id,
+                    'email' => $lockedUser->email,
+                ],
+
+                'requester' => [
+                    'first_name' => $data['first_name'],
+                    'last_name' => $data['last_name'],
+                    'phone' => $data['phone'],
+                    'country_of_residence' => $data['country_of_residence'] ?? null,
+                    'city' => $data['city'] ?? null,
+                    'address' => $data['address'] ?? null,
+                ],
+
+                'client_linkage' => $clientLinkage,
+
+                'buyer' => [
+                    'type' => $data['buyer_type'],
+                    'company_name' => $data['company_name'] ?? null,
+                    'representative_name' => $data['representative_name'] ?? null,
+                    'representative_function' => $data['representative_function'] ?? null,
+                ],
+
+                'financing' => [
+                    'mode' => $data['financing_mode'],
+                    'status' => $data['financing_status'] ?? null,
+                    'bank_name' => $data['bank_name'] ?? null,
+                    'estimated_budget' => $data['estimated_budget'] ?? null,
+                    'personal_contribution' => $data['personal_contribution'] ?? null,
+                    'estimated_credit' => $data['estimated_credit'] ?? null,
+                ],
+
+                'acquisition' => [
+                    'type' => $data['acquisition_type'],
+                    'timeline' => $data['acquisition_timeline'],
+                ],
+
+                'co_acquirer' => !empty($data['has_co_acquirer'])
+                    ? ($data['co_acquirer'] ?? null)
+                    : null,
+
+                'contact' => [
+                    'preferred_method' => $data['preferred_contact_method'],
+                    'preferred_time' => $data['preferred_contact_time'] ?? 'anytime',
+                ],
+
+                'consent' => [
+                    'privacy' => true,
+                    'privacy_recorded_at' => now()->toIso8601String(),
+                    'marketing' => (bool) ($data['marketing_consent'] ?? false),
+                ],
+
+                'source' => 'Maquette',
+
+                'maquette' => $resolved['maquetteViewData'],
+            ];
+
+            /*
+            |--------------------------------------------------------------------------
+            | Create Inquiry
+            |--------------------------------------------------------------------------
+            */
+
+            $typeLabel = $data['acquisition_type'] === 'purchase'
+                ? "Demande d'achat"
+                : 'Demande de réservation';
+
+            $message = trim((string) ($data['message'] ?? ''));
+
+            if ($message === '') {
+                $message = $typeLabel.' pour '.$property->reference.'.';
+            }
+
+            $inquiry = Inquiry::create([
+                'client_id' => $client?->id,
+                'assigned_to' => $assignedTo,
+
+                'inquiry_type' => $data['acquisition_type'],
+
+                'project_id' => $project->id,
+                'property_id' => $property->id,
+
+                'subject' => $typeLabel.' — '.$property->reference,
+                'message' => $message,
+
+                'details' => $details,
+
+                'status' => 'new',
+            ]);
+
+            $inquiry->recordActivity(
+                'created_from_maquette',
+                $typeLabel.' — '.$property->reference,
+                $lockedUser->id
+            );
+
+            return $inquiry;
+        });
+
+        /*
+        |--------------------------------------------------------------------------
+        | Confirmation
+        |--------------------------------------------------------------------------
+        */
+
+        return redirect()
+            ->route('public.maquette.apartments.show', [
+                'apartmentId' => $apartmentId,
+            ])
+            ->with(
+                'success',
+                'Votre demande '.$inquiry->reference.' a été envoyée avec succès. Notre équipe commerciale vous contactera.'
+            );
+    }
+}
