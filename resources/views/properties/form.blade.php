@@ -416,10 +416,19 @@
     Paramètres spécifiques
 </h5>
 
-<div id="dynamic-fields">
-
+<div
+    id="dynamic-fields"
+    data-property-types="{{ json_encode(
+        $propertyTypes->map(function ($type) {
+            return [
+                'id' => $type->id,
+                'fields' => $type->fields,
+            ];
+        })->values()
+    ) }}"
+    data-old-values="{{ json_encode(old('dynamic_fields', $property->dynamic_fields ?? [])) }}"
+>
     {{-- Les champs du type de bien seront ajoutés ici avec JavaScript --}}
-
 </div>
 
 <hr>
@@ -439,20 +448,7 @@
 </div>
 <script>
 
-const propertyTypes = @json(
-    $propertyTypes->map(function($type){
 
-        return [
-            'id' => $type->id,
-            'fields' => $type->fields,
-        ];
-
-    })
-);
-
-const oldValues = @json(
-    old('dynamic_fields', $property->dynamic_fields ?? [])
-);
 
 const select = document.getElementById('property_type_id');
 

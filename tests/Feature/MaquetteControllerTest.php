@@ -7,6 +7,7 @@ use App\Models\Project;
 use App\Models\Property;
 use App\Models\PropertyStatus;
 use App\Models\PropertyType;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -46,6 +47,9 @@ class MaquetteControllerTest extends TestCase
             'name' => 'Appartement',
             'status' => true,
         ]);
+
+        $user = User::factory()->create(['status' => true]);
+        $this->actingAs($user);
     }
 
     private function createProperty(
@@ -78,6 +82,21 @@ class MaquetteControllerTest extends TestCase
                 'bathrooms' => 2,
             ],
         ];
+    }
+
+    public function test_guest_is_redirected_to_login_and_intended_url_is_preserved(): void
+    {
+        auth()->logout();
+
+        $response = $this->get(
+            route('public.maquette.apartments.show', 'APT-102')
+        );
+
+        $response->assertRedirect(route('login'));
+        $this->assertSame(
+            route('public.maquette.apartments.show', 'APT-102'),
+            session('url.intended')
+        );
     }
 
     public function test_it_redirects_to_existing_bien_page(): void

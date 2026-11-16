@@ -122,7 +122,20 @@ class MaquetteApiService
             throw new RuntimeException('Maquette API URL is not configured.');
         }
 
-        $response = Http::acceptJson()->connectTimeout(3)->timeout(8)->get($baseUrl.'/apartments/'.rawurlencode($apartmentId));
+        $response = null;
+        try {
+            $apiResponse = Http::acceptJson()->connectTimeout(3)->timeout(8)->get($baseUrl . '/admin/api.php?id=' . rawurlencode($apartmentId));
+            if (is_array($apiResponse->json())) {
+                $response = $apiResponse;
+            }
+        } catch (\Throwable) {
+            $response = null;
+        }
+
+        if (! $response) {
+            $response = Http::acceptJson()->connectTimeout(3)->timeout(8)->get($baseUrl . '/apartments/' . rawurlencode($apartmentId));
+        }
+
         if ($response->notFound()) {
             return null;
         }
@@ -136,8 +149,8 @@ class MaquetteApiService
         }
 
         $data = $payload['data'];
-        if (($data['id_apartment'] ?? null) !== $apartmentId || ! is_string($data['project_reference'] ?? null) || trim($data['project_reference']) === '') {
-            throw new UnexpectedValueException('Invalid apartment or project identifier.');
+        if (($data['id_apartment'] ?? null) !== $apartmentId) {
+            throw new UnexpectedValueException('Invalid apartment identifier.');
         }
 
         return $data;

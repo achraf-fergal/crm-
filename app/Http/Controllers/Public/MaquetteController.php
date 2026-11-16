@@ -47,47 +47,26 @@ class MaquetteController extends Controller
         // 2. Find the existing CRM property using:
         //    - Exact apartment title
         //    - Exact project reference
-$properties = Property::published()
-    ->where('reference', $maquetteData['id_apartment'])
-    ->whereHas('phase.project', function ($query) use ($maquetteData) {
-        $query->where(
-            'projects.reference',
-            $maquetteData['project_reference']
-        );
-    })
-    ->limit(2)
-    ->get(['properties.id', 'properties.reference']);
+        $query = Property::published()
+            ->where('reference', $maquetteData['id_apartment']);
 
-if ($properties->isEmpty()) {
-    abort(404, 'Appartement introuvable dans ce projet.');
-}
+        if (! empty($maquetteData['project_reference'])) {
+            $query->whereHas('phase.project', function ($q) use ($maquetteData) {
+                $q->where('projects.reference', $maquetteData['project_reference']);
+            });
+        }
 
-if ($properties->count() > 1) {
-    abort(409, 'Plusieurs appartements correspondent.');
-}
+        $properties = $query->limit(2)->get(['properties.id', 'properties.reference']);
 
-$property = $properties->first();
+        if ($properties->isEmpty()) {
+            abort(404, 'Appartement introuvable dans ce projet.');
+        }
 
-$properties = Property::published()
-    ->where('reference', $maquetteData['id_apartment'])
-    ->whereHas('phase.project', function ($query) use ($maquetteData) {
-        $query->where(
-            'projects.reference',
-            $maquetteData['project_reference']
-        );
-    })
-    ->limit(2)
-    ->get(['properties.id', 'properties.reference']);
+        if ($properties->count() > 1) {
+            abort(409, 'Plusieurs appartements correspondent.');
+        }
 
-if ($properties->isEmpty()) {
-    abort(404, 'Appartement introuvable dans ce projet.');
-}
-
-if ($properties->count() > 1) {
-    abort(409, 'Plusieurs appartements correspondent.');
-}
-
-$property = $properties->first();
+        $property = $properties->first();
 $maquetteViewData = [];
 
 $allowedFields = [

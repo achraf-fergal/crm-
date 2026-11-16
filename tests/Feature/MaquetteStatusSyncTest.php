@@ -47,7 +47,7 @@ class MaquetteStatusSyncTest extends TestCase
         $this->actingAsSuperAdmin(['status' => true]);
         $available = PropertyStatus::factory()->available()->create();
         $reserved = PropertyStatus::factory()->reserved()->create();
-        $unsupported = PropertyStatus::factory()->create(['code' => 'to_renovate', 'name' => 'À rénover']);
+        $unsupported = PropertyStatus::factory()->create(['code' => 'archived', 'name' => 'Archivé']);
         $unmappedProperty = Property::factory()->create(['property_status_id' => $available->id]);
 
         $this->patch(route('properties.status.update', $unmappedProperty), ['property_status_id' => $reserved->id])->assertRedirect();
