@@ -30,13 +30,16 @@ class Inquiry extends Model
         'notes',
         'processed_at',
         'reference',
+'reference',
+'details',
     ];
 
-    protected $casts = [
-        'processed_at' => 'datetime',
-        'preferred_date' => 'date',
-        'proposed_date' => 'date',
-    ];
+protected $casts = [
+    'processed_at' => 'datetime',
+    'preferred_date' => 'date',
+    'proposed_date' => 'date',
+    'details' => 'array',
+];
 
     protected static function booted(): void
     {
