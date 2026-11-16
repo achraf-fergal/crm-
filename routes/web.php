@@ -62,6 +62,18 @@ Route::get('/biens', [PublicPropertyController::class, 'index'])
 
 Route::get('/biens/{reference}', [PublicPropertyController::class, 'show'])
     ->name('public.properties.show');
+
+Route::get('/biens/{reference}/reserver', [
+    PublicAcquisitionRequestController::class,
+    'create'
+])
+    ->where('reference', '[A-Za-z0-9_-]{1,64}')
+    ->middleware(['throttle:30,1', 'auth'])
+    ->name('public.acquisition-requests.create');
+
+Route::get('/maquette/{apartmentId}/reserver', function (string $apartmentId) {
+    return redirect()->route('public.acquisition-requests.create', ['reference' => $apartmentId]);
+})->middleware('auth');
 /*
 |--------------------------------------------------------------------------
 | Maquette Integration

@@ -123,17 +123,21 @@ class MaquetteApiService
         }
 
         $response = null;
-        try {
-            $apiResponse = Http::acceptJson()->connectTimeout(3)->timeout(8)->get($baseUrl . '/admin/api.php?id=' . rawurlencode($apartmentId));
-            if (is_array($apiResponse->json())) {
-                $response = $apiResponse;
-            }
-        } catch (\Throwable) {
-            $response = null;
-        }
-
-        if (! $response) {
+        if (str_ends_with($baseUrl, '/api')) {
             $response = Http::acceptJson()->connectTimeout(3)->timeout(8)->get($baseUrl . '/apartments/' . rawurlencode($apartmentId));
+        } else {
+            try {
+                $apiResponse = Http::acceptJson()->connectTimeout(3)->timeout(8)->get($baseUrl . '/admin/api.php?id=' . rawurlencode($apartmentId));
+                if ($apiResponse->successful() && is_array($apiResponse->json())) {
+                    $response = $apiResponse;
+                }
+            } catch (\Throwable) {
+                $response = null;
+            }
+
+            if (! $response) {
+                $response = Http::acceptJson()->connectTimeout(3)->timeout(8)->get($baseUrl . '/apartments/' . rawurlencode($apartmentId));
+            }
         }
 
         if ($response->notFound()) {

@@ -9,11 +9,56 @@ use App\Models\Inquiry;
 use App\Models\Property;
 use App\Models\User;
 use App\Services\MaquettePropertyResolver;
+use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class AcquisitionRequestController extends Controller
 {
+    /**
+     * Display the dedicated acquisition / reservation form for a property.
+     */
+    public function create(
+        Request $request,
+        string $reference,
+        MaquettePropertyResolver $resolver
+    ): View {
+        $user = $request->user();
+
+        abort_unless($user !== null, 401);
+
+        abort_unless(
+            (bool) $user->status,
+            403,
+            'Votre compte est désactivé.'
+        );
+
+        if (! $user->hasRole('Client') && ! $user->hasRole('Super Administrateur') && ! $user->hasRole('Agent')) {
+            $user->assignRole('Client');
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Resolve apartment using the exact same verification codes
+        |--------------------------------------------------------------------------
+        */
+        $resolved = $resolver->resolve($reference);
+
+        $property = $resolved['property'];
+        $project = $resolved['project'];
+        $client = $user->client;
+
+        return view('public.acquisition-requests.create', [
+            'user' => $user,
+            'client' => $client,
+            'property' => $property,
+            'project' => $project,
+            'maquetteData' => $resolved['maquetteViewData'],
+            'apartmentId' => $property->reference,
+        ]);
+    }
+
     /**
      * Store an authenticated client's purchase/reservation request.
      */
@@ -367,8 +412,8 @@ class AcquisitionRequestController extends Controller
         */
 
         return redirect()
-            ->route('public.maquette.apartments.show', [
-                'apartmentId' => $apartmentId,
+            ->route('public.properties.show', [
+                'reference' => $property->reference,
             ])
             ->with(
                 'success',

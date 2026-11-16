@@ -163,16 +163,13 @@
                         <dt>Ville</dt>
                         <dd>{{ $property->phase?->project?->city ?? 'Non précisée' }}</dd>
                     </dl>
-                    <!-- @if(!empty($maquetteData))
-
+                    @if(!empty($maquetteData))
                         <div class="detail-panel mt-4">
-
                             <h2 class="panel-title">
                                 Informations techniques de la maquette
                             </h2>
 
                             <div class="row g-3">
-
                                 @php
                                     $features = [
                                         'Étage' => $maquetteData['floor'] ?? null,
@@ -191,89 +188,39 @@
                                 @endphp
 
                                 @foreach($features as $label => $value)
-
                                     <div class="col-md-4">
-
                                         <div class="feature-item">
-
                                             <div class="feature-label">
                                                 {{ $label }}
                                             </div>
-
                                             <div class="feature-value">
                                                 {{ $value }}
                                             </div>
-
                                         </div>
-
                                     </div>
-
                                 @endforeach
-
                             </div>
 
                             @if(!empty($maquetteData['element_id']))
-
                                 <small class="text-muted-custom d-block mt-3">
                                     BIM Element:
                                     {{ $maquetteData['element_id'] }}
                                 </small>
-
-                            @endif
-
-                        </div>
-
-                    @endif -->
-                    {{--
-                    Maquette technical info (disabled).
-                    To re-enable, remove this Blade comment wrapper.
-
-                    @if(!empty($maquetteData))
-                        <div class="detail-panel mt-4">
-                            <h2 class="panel-title">Informations techniques de la maquette</h2>
-
-                            <div class="row g-3">
-                                @php
-                                    $features = [
-                                        'Étage' => $maquetteData['floor'] ?? null,
-                                        'Pièces' => $maquetteData['rooms'] ?? null,
-                                        'Chambres' => $maquetteData['bedrooms'] ?? null,
-                                        'Salles de bain' => $maquetteData['bathrooms'] ?? null,
-                                        'Orientation' => $maquetteData['orientation'] ?? null,
-                                        'Vue' => $maquetteData['view'] ?? null,
-                                    ];
-
-                                    $features = array_filter(
-                                        $features,
-                                        fn($value) => is_scalar($value) && (string) $value !== ''
-                                    );
-                                @endphp
-
-                                @foreach($features as $label => $value)
-                                    <div class="col-md-4">
-                                        <div class="feature-item">
-                                            <div class="feature-label">{{ $label }}</div>
-                                            <div class="feature-value">{{ $value }}</div>
-                                        </div>
-                                    </div>
-                                @endforeach
-                            </div>
-
-                            @if(!empty($maquetteData['element_id']))
-                                <small class="text-muted-custom d-block mt-3">
-                                    BIM Element: {{ $maquetteData['element_id'] }}
-                                </small>
                             @endif
                         </div>
                     @endif
-                    --}}
 
                     <div class="d-grid gap-2 mt-4">
-                        <a href="#contact-form" class="btn btn-gold">
-                            <i class="ri-calendar-check-line"></i>Demander une visite
+                        @if($property->propertyStatus?->code === 'available')
+                            <a href="{{ route('public.acquisition-requests.create', ['reference' => $property->reference]) }}" class="btn btn-gold btn-lg shadow-sm">
+                                <i class="ri-shopping-cart-2-line me-1"></i> Acheter / Réserver ce bien
+                            </a>
+                        @endif
+                        <a href="#contact-form" class="btn btn-outline-navy">
+                            <i class="ri-calendar-check-line me-1"></i> Demander une visite
                         </a>
-                        <a href="{{ route('public.home') }}#contact" class="btn btn-outline-navy">
-                            <i class="ri-phone-line"></i>Autre demande
+                        <a href="{{ route('public.home') }}#contact" class="btn btn-outline-secondary">
+                            <i class="ri-phone-line me-1"></i> Autre demande
                         </a>
                     </div>
                 </div>

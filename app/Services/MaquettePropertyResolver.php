@@ -58,21 +58,17 @@ class MaquettePropertyResolver
 
         $projectReference = $maquetteData['project_reference'] ?? null;
 
-        if (! is_string($projectReference) || trim($projectReference) === '') {
-            abort(502, 'La référence du projet est absente ou invalide.');
-        }
-
         /*
         |--------------------------------------------------------------------------
         | Exact CRM matching
         |--------------------------------------------------------------------------
         |
         | id_apartment     -> properties.reference
-        | project_reference -> projects.reference
+        | project_reference -> projects.reference (if provided)
         |
         */
 
-        $properties = Property::query()
+        $query = Property::query()
             ->with([
                 'propertyType',
                 'propertyStatus',
@@ -83,15 +79,18 @@ class MaquettePropertyResolver
                 'phase.project.agents',
             ])
             ->published()
-            ->where('properties.reference', $apartmentId)
-            ->whereHas('phase.project', function ($query) use ($projectReference) {
+            ->where('properties.reference', $apartmentId);
+
+        if (is_string($projectReference) && trim($projectReference) !== '') {
+            $query->whereHas('phase.project', function ($query) use ($projectReference) {
                 $query->where(
                     'projects.reference',
                     $projectReference
                 );
-            })
-            ->limit(2)
-            ->get();
+            });
+        }
+
+        $properties = $query->limit(2)->get();
 
         if ($properties->isEmpty()) {
             abort(404, 'Appartement introuvable dans ce projet.');
