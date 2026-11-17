@@ -22,6 +22,122 @@ class DashboardController extends Controller
     ) {}
 
     /**
+     * Page "Mes biens" — espace client.
+     * Shows acquisition inquiries (purchase / reservation) belonging
+     * to the authenticated user's linked Client.
+     */
+    public function myProperties(Request $request)
+    {
+        /** @var \App\Models\User $user */
+        $user = Auth::user();
+
+        $client = $user->client;
+
+        $acquisitionTypes = ['purchase', 'reservation'];
+
+        $filter = $request->query('type', 'all');
+
+        // Match inquiries linked to the user either via client_id OR via details->account->user_id
+        $baseQuery = Inquiry::query()
+            ->with([
+                'property.coverImage',
+                'property.propertyType',
+                'property.phase.project',
+                'property.propertyStatus',
+            ])
+            ->whereIn('inquiry_type', $acquisitionTypes)
+            ->whereNotNull('property_id')
+            ->where(function ($q) use ($user, $client) {
+                if ($client) {
+                    $q->where('client_id', $client->id);
+                }
+                $q->orWhere('details->account->user_id', $user->id);
+            })
+            ->latest();
+
+        $query = clone $baseQuery;
+
+        if ($filter !== 'all' && in_array($filter, $acquisitionTypes, true)) {
+            $query->where('inquiry_type', $filter);
+        }
+
+        $inquiries = $query->paginate(12)->withQueryString();
+
+        // Counts for summary cards (all, ignoring current filter)
+        $allInquiries = $baseQuery->get();
+
+        $summary = [
+            'total'        => $allInquiries->count(),
+            'achats'       => $allInquiries->where('inquiry_type', 'purchase')->count(),
+            'reservations' => $allInquiries->where('inquiry_type', 'reservation')->count(),
+        ];
+
+        return view('dashboard.my-properties', [
+            'clientDashboard' => true,
+            'user'            => $user,
+            'client'          => $client,
+            'inquiries'       => $inquiries,
+            'summary'         => $summary,
+            'filter'          => $filter,
+        ]);
+    }
+
+    /**
+     * Téléchargement de la fiche PDF Cartouche du bien associé.
+     */
+    public function downloadCartoushPdf(Request $request, Property $property)
+    {
+        /** @var \App\Models\User $user */
+        $user = Auth::user();
+        $client = $user->client;
+
+        // Vérifier que l'utilisateur a bien une relation (achat ou réservation) avec cette propriété
+        $hasInquiry = Inquiry::query()
+            ->whereIn('inquiry_type', ['purchase', 'reservation'])
+            ->where('property_id', $property->id)
+            ->where(function ($q) use ($user, $client) {
+                if ($client) {
+                    $q->where('client_id', $client->id);
+                }
+                $q->orWhere('details->account->user_id', $user->id);
+            })
+            ->exists();
+
+        if (! $hasInquiry && ! $user->hasAnyRole(['Super Administrateur', 'Administrateur', 'Commercial'])) {
+            abort(403, 'Accès non autorisé à ce document.');
+        }
+
+        $cartoushDir = base_path('CARTOUSH');
+
+        // Chercher le fichier PDF par référence ou maquette_reference
+        $candidateNames = array_unique(array_filter([
+            $property->reference,
+            $property->maquette_reference,
+            strtoupper($property->reference),
+            strtolower($property->reference),
+        ]));
+
+        $foundFilePath = null;
+        foreach ($candidateNames as $name) {
+            $path = $cartoushDir . DIRECTORY_SEPARATOR . $name . '.pdf';
+            if (file_exists($path)) {
+                $foundFilePath = $path;
+                break;
+            }
+        }
+
+        if (! $foundFilePath) {
+            return back()->with('error', 'La fiche descriptive (PDF) pour ce bien n\'est pas disponible actuellement.');
+        }
+
+        $downloadFilename = 'Fiche_' . ($property->reference ?: 'Bien_' . $property->id) . '.pdf';
+
+        return response()->download($foundFilePath, $downloadFilename, [
+            'Content-Type' => 'application/pdf',
+        ]);
+    }
+
+    /**
      * Affiche le tableau de bord opérationnel.
      */
     public function index(Request $request)

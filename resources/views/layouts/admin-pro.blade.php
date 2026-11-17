@@ -945,6 +945,14 @@ $isDark = $currentTheme === 'dark';
             </li>
             @endif
 
+            @if(auth()->user()->hasRole('Client'))
+            <li>
+                <a class="{{ request()->routeIs('dashboard.my-properties') ? 'active' : '' }}" href="{{ route('dashboard.my-properties') }}">
+                    <i class="ri-building-2-line"></i> Mes biens
+                </a>
+            </li>
+            @endif
+
             @if(auth()->user()->can('appointments.view') || auth()->user()->can('visit_reports.view'))
             <li class="has-submenu {{ request()->routeIs('appointments.*','visit-reports.*') ? 'open' : '' }}">
                 <button type="button" onclick="toggleSubmenu(this)">

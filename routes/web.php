@@ -144,6 +144,14 @@ Route::post('/demande-visite', [PublicInquiryController::class, 'store'])
 |--------------------------------------------------------------------------
 */
 
+Route::get('/dashboard/mes-biens', [DashboardController::class, 'myProperties'])
+    ->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance'])
+    ->name('dashboard.my-properties');
+
+Route::get('/dashboard/mes-biens/{property}/download-pdf', [DashboardController::class, 'downloadCartoushPdf'])
+    ->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance'])
+    ->name('dashboard.my-properties.download-pdf');
+
 Route::get('/dashboard', [DashboardController::class, 'index'])
 ->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance'])
     ->name('dashboard');
