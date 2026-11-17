@@ -71,9 +71,19 @@ Route::get('/biens/{reference}/reserver', [
     ->middleware(['throttle:30,1', 'auth'])
     ->name('public.acquisition-requests.create');
 
-Route::get('/maquette/{apartmentId}/reserver', function (string $apartmentId) {
-    return redirect()->route('public.acquisition-requests.create', ['reference' => $apartmentId]);
-})->middleware('auth');
+Route::get('/maquette/{apartmentId}/reserver', function (
+    string $apartmentId,
+    \App\Services\MaquettePropertyResolver $resolver
+) {
+    $resolved = $resolver->resolve($apartmentId);
+
+    return redirect()->route('public.acquisition-requests.create', [
+        'reference' => $resolved['property']->reference,
+    ]);
+})
+    ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
+    ->middleware(['throttle:30,1', 'auth'])
+    ->name('public.maquette.reserver');
 /*
 |--------------------------------------------------------------------------
 | Maquette Integration

@@ -7,8 +7,10 @@ use App\Http\Requests\Public\AcquisitionRequestRequest;
 use App\Models\Client;
 use App\Models\Inquiry;
 use App\Models\Property;
+use App\Models\PropertyStatus;
 use App\Models\User;
 use App\Services\MaquettePropertyResolver;
+use App\Services\PropertyStatusSyncManager;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -108,13 +110,18 @@ class AcquisitionRequestController extends Controller
         |--------------------------------------------------------------------------
         */
 
+        $statusSync = null;
+
         $inquiry = DB::transaction(function () use (
             $data,
             $user,
             $property,
             $project,
             $assignedTo,
-            $resolved
+            $resolved,
+            $apartmentId,
+            $request,
+            &$statusSync
         ) {
 
             /*
@@ -402,8 +409,54 @@ class AcquisitionRequestController extends Controller
                 $lockedUser->id
             );
 
+            /*
+            |--------------------------------------------------------------------------
+            | Update property status to reserved in CRM and sync to Maquette
+            |--------------------------------------------------------------------------
+            */
+            if (in_array($data['acquisition_type'], ['purchase', 'reservation'], true)) {
+                $reservedStatus = PropertyStatus::query()
+                    ->where('code', 'reserved')
+                    ->first();
+
+                if ($reservedStatus && (int) $availableProperty->property_status_id !== (int) $reservedStatus->id) {
+                    $oldStatus = $availableProperty->propertyStatus;
+
+                    $updateData = [
+                        'property_status_id' => $reservedStatus->id,
+                    ];
+                    if (blank($availableProperty->maquette_reference)) {
+                        $updateData['maquette_reference'] = $apartmentId;
+                        $availableProperty->maquette_reference = $apartmentId;
+                    }
+
+                    $availableProperty->update($updateData);
+
+                    $statusSync = app(PropertyStatusSyncManager::class)->record(
+                        $availableProperty,
+                        $oldStatus,
+                        $reservedStatus,
+                        $lockedUser->id,
+                        $request->ip()
+                    );
+                }
+            }
+
             return $inquiry;
         });
+
+        /*
+        |--------------------------------------------------------------------------
+        | Dispatch status synchronization to Maquette (sets ETAT to 'R')
+        |--------------------------------------------------------------------------
+        */
+        if ($statusSync !== null && $statusSync->status === 'pending') {
+            try {
+                app(PropertyStatusSyncManager::class)->dispatch($statusSync);
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        }
 
         /*
         |--------------------------------------------------------------------------

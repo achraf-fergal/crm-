@@ -135,7 +135,51 @@ class AcquisitionRequestRouteTest extends TestCase
 
     public function test_maquette_reserver_redirects_to_dedicated_form(): void
     {
+        $property = $this->createProperty('APT-200');
+
+        Http::fake([
+            'https://maquette.test/api/apartments/APT-200' => Http::response($this->apartmentPayload('APT-200'), 200),
+        ]);
+
         $response = $this->get('/maquette/APT-200/reserver');
         $response->assertRedirect(route('public.acquisition-requests.create', 'APT-200'));
+    }
+
+    public function test_submitting_purchase_form_updates_property_status_to_reserved_and_syncs_to_maquette(): void
+    {
+        $reservedStatus = PropertyStatus::factory()->reserved()->create();
+        $property = $this->createProperty('APT-200');
+        $this->user->assignRole(\Spatie\Permission\Models\Role::findOrCreate('Client', 'web'));
+
+        Http::fake([
+            'https://maquette.test/api/apartments/APT-200' => Http::response($this->apartmentPayload('APT-200'), 200),
+            'https://maquette.test/admin/api_status.php' => Http::response([
+                'success' => true,
+                'new_etat' => 'R',
+                'reference_input' => 'APT-200',
+            ], 200),
+        ]);
+
+        config([
+            'services.maquette.token' => 'test-token',
+        ]);
+
+        $response = $this->post(route('public.acquisition-requests.store', 'APT-200'), [
+            'acquisition_type' => 'purchase',
+            'first_name' => 'John',
+            'last_name' => 'Doe',
+            'phone' => '+212600000000',
+            'buyer_type' => 'individual',
+            'financing_mode' => 'cash',
+            'acquisition_timeline' => 'asap',
+            'preferred_contact_method' => 'phone',
+            'privacy_consent' => 1,
+        ]);
+
+        $response->assertRedirect(route('public.properties.show', 'APT-200'));
+
+        $property->refresh();
+        $this->assertSame((int) $reservedStatus->id, (int) $property->property_status_id);
+        $this->assertSame('reserved', $property->propertyStatus->code);
     }
 }
