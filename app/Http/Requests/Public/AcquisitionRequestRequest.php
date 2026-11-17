@@ -8,7 +8,7 @@ use Illuminate\Validation\Rule;
 class AcquisitionRequestRequest extends FormRequest
 {
     /**
-     * Seuls les clients authentifiés peuvent envoyer
+     * Seuls les utilisateurs authentifiés et actifs peuvent envoyer
      * une demande d'achat ou de réservation.
      */
     public function authorize(): bool
@@ -24,13 +24,17 @@ class AcquisitionRequestRequest extends FormRequest
      */
     public function rules(): array
     {
+        $isPurchase = $this->input('acquisition_type') === 'purchase';
+        $isReservation = $this->input('acquisition_type') === 'reservation';
+        $hasCoAcquirer = (bool) $this->input('has_co_acquirer');
+        $needsCreditStatus = in_array($this->input('financing_mode'), ['bank_credit', 'mixed'], true);
+
         return [
             /*
             |--------------------------------------------------------------------------
-            | Type de demande
+            | Type de démarche
             |--------------------------------------------------------------------------
             */
-
             'acquisition_type' => [
                 'required',
                 Rule::in(['purchase', 'reservation']),
@@ -38,17 +42,9 @@ class AcquisitionRequestRequest extends FormRequest
 
             /*
             |--------------------------------------------------------------------------
-            | Informations personnelles
+            | Informations personnelles (Communes)
             |--------------------------------------------------------------------------
             */
-            'financing_status' => [
-    'nullable',
-    Rule::in([
-        'not_started',
-        'in_progress',
-        'pre_approved',
-    ]),
-],
             'first_name' => [
                 'required',
                 'string',
@@ -65,6 +61,14 @@ class AcquisitionRequestRequest extends FormRequest
 
             'phone' => [
                 'required',
+                'string',
+                'min:7',
+                'max:30',
+                'regex:/^[0-9+\s().-]+$/',
+            ],
+
+            'secondary_phone' => [
+                'nullable',
                 'string',
                 'min:7',
                 'max:30',
@@ -89,12 +93,16 @@ class AcquisitionRequestRequest extends FormRequest
                 'max:500',
             ],
 
+            'communication_language' => [
+                'nullable',
+                Rule::in(['fr', 'ar', 'en']),
+            ],
+
             /*
             |--------------------------------------------------------------------------
-            | Profil de l'acquéreur
+            | Profil de l'acquéreur (Particulier ou Société)
             |--------------------------------------------------------------------------
             */
-
             'buyer_type' => [
                 'required',
                 Rule::in(['individual', 'company']),
@@ -125,7 +133,6 @@ class AcquisitionRequestRequest extends FormRequest
             | Financement
             |--------------------------------------------------------------------------
             */
-
             'financing_mode' => [
                 'required',
                 Rule::in([
@@ -142,66 +149,158 @@ class AcquisitionRequestRequest extends FormRequest
                 'max:190',
             ],
 
-            'estimated_budget' => [
-                'nullable',
-                'numeric',
-                'min:0',
-                'max:999999999999',
-            ],
-
             'personal_contribution' => [
                 'nullable',
                 'numeric',
                 'min:0',
-                'max:999999999999',
+                'max:999999999999.99',
             ],
 
             'estimated_credit' => [
                 'nullable',
                 'numeric',
                 'min:0',
-                'max:999999999999',
+                'max:999999999999.99',
             ],
 
-            /*
-            |--------------------------------------------------------------------------
-            | Délais du projet
-            |--------------------------------------------------------------------------
-            */
-
-            'acquisition_timeline' => [
-                'required',
-                Rule::in([
-                    'asap',
-                    '1_3_months',
-                    '3_6_months',
-                    'later',
-                ]),
-            ],
-
-            /*
-            |--------------------------------------------------------------------------
-            | Préférences de contact
-            |--------------------------------------------------------------------------
-            */
-
-            'preferred_contact_method' => [
-                'required',
-                Rule::in([
-                    'phone',
-                    'email',
-                    'whatsapp',
-                ]),
-            ],
-
-            'preferred_contact_time' => [
+            'financing_status' => [
+                Rule::requiredIf($needsCreditStatus),
                 'nullable',
                 Rule::in([
-                    'morning',
-                    'afternoon',
-                    'evening',
-                    'anytime',
+                    'not_started',
+                    'in_progress',
+                    'pre_approved',
+                    'approved',
                 ]),
+            ],
+
+            'estimated_budget' => [
+                'nullable',
+                'numeric',
+                'min:0',
+                'max:999999999999.99',
+            ],
+
+            /*
+            |--------------------------------------------------------------------------
+            | Champs spécifiques ACHAT (acquisition_type = purchase)
+            |--------------------------------------------------------------------------
+            */
+            'purchase_purpose' => [
+                Rule::requiredIf($isPurchase),
+                'nullable',
+                Rule::in([
+                    'primary_residence',
+                    'secondary_residence',
+                    'rental_investment',
+                    'professional_investment',
+                    'other',
+                ]),
+            ],
+
+            'purchase_purpose_other' => [
+                'nullable',
+                Rule::requiredIf($isPurchase && $this->input('purchase_purpose') === 'other'),
+                'string',
+                'max:190',
+            ],
+
+            'purchase_timeline' => [
+                Rule::requiredIf($isPurchase),
+                'nullable',
+                Rule::in([
+                    'immediately',
+                    'within_1_month',
+                    '1_3_months',
+                    '3_6_months',
+                    'over_6_months',
+                    'flexible',
+                ]),
+            ],
+
+            'current_property_to_sell' => [
+                Rule::requiredIf($isPurchase),
+                'nullable',
+                Rule::in(['yes', 'no', 'not_applicable']),
+            ],
+
+            'needs_financing_assistance' => [
+                Rule::requiredIf($isPurchase),
+                'nullable',
+                Rule::in(['yes', 'no']),
+            ],
+
+            'purchase_readiness' => [
+                Rule::requiredIf($isPurchase),
+                'nullable',
+                Rule::in([
+                    'ready_to_proceed',
+                    'financing_in_progress',
+                    'comparing_options',
+                    'needs_advice',
+                ]),
+            ],
+
+            /*
+            |--------------------------------------------------------------------------
+            | Champs spécifiques RÉSERVATION (acquisition_type = reservation)
+            |--------------------------------------------------------------------------
+            */
+            'reservation_timeline' => [
+                Rule::requiredIf($isReservation),
+                'nullable',
+                Rule::in([
+                    'immediately',
+                    'within_7_days',
+                    'within_30_days',
+                    'later',
+                    'not_decided',
+                ]),
+            ],
+
+            'reservation_information_requested' => [
+                'nullable',
+                'array',
+            ],
+
+            'reservation_information_requested.*' => [
+                'string',
+                Rule::in([
+                    'reservation_conditions',
+                    'reservation_amount',
+                    'payment_modalities',
+                    'required_documents',
+                    'availability_confirmation',
+                ]),
+            ],
+
+            'reservation_readiness' => [
+                Rule::requiredIf($isReservation),
+                'nullable',
+                Rule::in([
+                    'ready_to_reserve',
+                    'needs_reservation_details',
+                    'needs_financing_confirmation',
+                    'wants_commercial_appointment',
+                ]),
+            ],
+
+            'desired_reservation_date' => [
+                'nullable',
+                'date',
+                'after_or_equal:today',
+            ],
+
+            'reservation_appointment_requested' => [
+                Rule::requiredIf($isReservation),
+                'nullable',
+                Rule::in(['yes', 'no']),
+            ],
+
+            'reservation_message' => [
+                'nullable',
+                'string',
+                'max:3000',
             ],
 
             /*
@@ -209,7 +308,6 @@ class AcquisitionRequestRequest extends FormRequest
             | Co-acquéreur
             |--------------------------------------------------------------------------
             */
-
             'has_co_acquirer' => [
                 'nullable',
                 'boolean',
@@ -249,11 +347,35 @@ class AcquisitionRequestRequest extends FormRequest
                 'max:190',
             ],
 
+            'co_acquirer_consent' => [
+                'nullable',
+                Rule::requiredIf($hasCoAcquirer),
+                'accepted_if:has_co_acquirer,1',
+            ],
+
             /*
             |--------------------------------------------------------------------------
-            | Message complémentaire
+            | Préférences de contact & Message
             |--------------------------------------------------------------------------
             */
+            'preferred_contact_method' => [
+                'required',
+                Rule::in([
+                    'phone',
+                    'email',
+                    'whatsapp',
+                ]),
+            ],
+
+            'preferred_contact_time' => [
+                'nullable',
+                Rule::in([
+                    'morning',
+                    'afternoon',
+                    'evening',
+                    'anytime',
+                ]),
+            ],
 
             'message' => [
                 'nullable',
@@ -263,10 +385,9 @@ class AcquisitionRequestRequest extends FormRequest
 
             /*
             |--------------------------------------------------------------------------
-            | Confidentialité
+            | Consentement
             |--------------------------------------------------------------------------
             */
-
             'privacy_consent' => [
                 'required',
                 'accepted',
@@ -280,78 +401,100 @@ class AcquisitionRequestRequest extends FormRequest
     }
 
     /**
-     * Messages de validation.
+     * Messages de validation personnalisés.
      */
     public function messages(): array
     {
         return [
-            'acquisition_type.required' =>
-                'Veuillez choisir entre un achat et une réservation.',
+            'acquisition_type.required' => 'Veuillez choisir entre un achat et une réservation.',
+            'acquisition_type.in' => 'Le type de démarche sélectionné est invalide.',
 
-            'acquisition_type.in' =>
-                'Le type de demande sélectionné est invalide.',
+            'first_name.required' => 'Veuillez renseigner votre prénom.',
+            'last_name.required' => 'Veuillez renseigner votre nom.',
+            'phone.required' => 'Votre numéro de téléphone principal est obligatoire.',
+            'phone.regex' => 'Le numéro de téléphone principal contient des caractères invalides.',
+            'secondary_phone.regex' => 'Le numéro de téléphone secondaire contient des caractères invalides.',
 
-            'first_name.required' =>
-                'Veuillez renseigner votre prénom.',
+            'buyer_type.required' => 'Veuillez sélectionner votre profil d’acquéreur.',
+            'company_name.required_if' => 'La raison sociale est obligatoire pour une société.',
+            'representative_name.required_if' => 'Le nom du représentant est obligatoire.',
 
-            'last_name.required' =>
-                'Veuillez renseigner votre nom.',
+            'financing_mode.required' => 'Veuillez choisir votre mode de financement.',
+            'financing_status.required' => 'Veuillez préciser l’état d’avancement de vos démarches bancaires.',
 
-            'phone.required' =>
-                'Votre numéro de téléphone est obligatoire.',
+            // Achat
+            'purchase_purpose.required' => 'Veuillez préciser l’objectif de votre achat.',
+            'purchase_purpose_other.required' => 'Veuillez préciser votre objectif d’achat.',
+            'purchase_purpose_other.required_if' => 'Veuillez préciser votre objectif d’achat.',
+            'purchase_timeline.required' => 'Veuillez indiquer le délai envisagé pour l’achat.',
+            'current_property_to_sell.required' => 'Veuillez indiquer si vous avez un bien à vendre.',
+            'needs_financing_assistance.required' => 'Veuillez indiquer si vous souhaitez une aide pour le financement.',
+            'purchase_readiness.required' => 'Veuillez indiquer l’état d’avancement de votre projet d’achat.',
 
-            'phone.regex' =>
-                'Le numéro de téléphone contient des caractères invalides.',
+            // Réservation
+            'reservation_timeline.required' => 'Veuillez indiquer l’échéance souhaitée pour votre réservation.',
+            'reservation_information_requested.*.in' => 'Une information demandée est invalide.',
+            'reservation_readiness.required' => 'Veuillez indiquer votre niveau d’avancement pour la réservation.',
+            'desired_reservation_date.date' => 'La date souhaitée est invalide.',
+            'desired_reservation_date.after_or_equal' => 'La date souhaitée ne peut pas être dans le passé.',
+            'reservation_appointment_requested.required' => 'Veuillez indiquer si vous souhaitez un rendez-vous.',
 
-            'buyer_type.required' =>
-                'Veuillez sélectionner votre profil d’acquéreur.',
+            // Co-acquéreur
+            'co_acquirer.first_name.required_if' => 'Le prénom du co-acquéreur est obligatoire.',
+            'co_acquirer.last_name.required_if' => 'Le nom du co-acquéreur est obligatoire.',
+            'co_acquirer.phone.required_if' => 'Le téléphone du co-acquéreur est obligatoire.',
+            'co_acquirer.phone.regex' => 'Le téléphone du co-acquéreur contient des caractères invalides.',
+            'co_acquirer_consent.required' => 'Vous devez confirmer l’accord du co-acquéreur.',
+            'co_acquirer_consent.accepted' => 'Vous devez confirmer l’accord du co-acquéreur.',
 
-            'company_name.required_if' =>
-                'La raison sociale est obligatoire pour une société.',
-
-            'representative_name.required_if' =>
-                'Le nom du représentant est obligatoire.',
-
-            'financing_mode.required' =>
-                'Veuillez choisir votre mode de financement.',
-
-            'acquisition_timeline.required' =>
-                'Veuillez indiquer le délai envisagé pour votre acquisition.',
-
-            'preferred_contact_method.required' =>
-                'Veuillez sélectionner votre moyen de contact préféré.',
-
-            'co_acquirer.first_name.required_if' =>
-                'Veuillez renseigner le prénom du co-acquéreur.',
-
-            'co_acquirer.last_name.required_if' =>
-                'Veuillez renseigner le nom du co-acquéreur.',
-
-            'co_acquirer.phone.required_if' =>
-                'Veuillez renseigner le téléphone du co-acquéreur.',
-
-            'privacy_consent.accepted' =>
-                'Vous devez accepter la politique de confidentialité pour envoyer votre demande.',
+            // Consentements
+            'privacy_consent.required' => 'Vous devez accepter la politique de confidentialité pour envoyer votre demande.',
+            'privacy_consent.accepted' => 'Vous devez accepter la politique de confidentialité pour envoyer votre demande.',
         ];
     }
 
     /**
-     * Noms lisibles des champs.
+     * Noms lisibles des attributs.
      */
     public function attributes(): array
     {
         return [
             'first_name' => 'prénom',
             'last_name' => 'nom',
-            'phone' => 'téléphone',
+            'phone' => 'téléphone principal',
+            'secondary_phone' => 'téléphone secondaire',
+            'country_of_residence' => 'pays de résidence',
             'city' => 'ville',
             'address' => 'adresse',
+            'communication_language' => 'langue de communication',
             'company_name' => 'raison sociale',
-            'representative_name' => 'représentant',
+            'representative_name' => 'nom du représentant',
+            'representative_function' => 'fonction du représentant',
+            'financing_mode' => 'mode de financement',
             'estimated_budget' => 'budget estimé',
             'personal_contribution' => 'apport personnel',
             'estimated_credit' => 'montant du crédit',
+            'purchase_purpose' => 'objectif de l’achat',
+            'purchase_purpose_other' => 'précision de l’objectif',
+            'purchase_timeline' => 'délai de concrétisation',
+            'current_property_to_sell' => 'bien à vendre',
+            'needs_financing_assistance' => 'assistance financière',
+            'purchase_readiness' => 'état d’avancement de l’achat',
+            'reservation_timeline' => 'délai de réservation',
+            'reservation_readiness' => 'état de préparation de la réservation',
+            'desired_reservation_date' => 'date souhaitée de réservation',
+            'reservation_appointment_requested' => 'demande de rendez-vous',
+            'reservation_message' => 'remarques sur la réservation',
+            'co_acquirer.first_name' => 'prénom du co-acquéreur',
+            'co_acquirer.last_name' => 'nom du co-acquéreur',
+            'co_acquirer.phone' => 'téléphone du co-acquéreur',
+            'co_acquirer.email' => 'e-mail du co-acquéreur',
+            'co_acquirer_consent' => 'accord du co-acquéreur',
+            'preferred_contact_method' => 'moyen de contact préféré',
+            'preferred_contact_time' => 'créneau horaire préféré',
             'message' => 'message complémentaire',
+            'privacy_consent' => 'politique de confidentialité',
+            'marketing_consent' => 'offres et actualités',
         ];
     }
 }

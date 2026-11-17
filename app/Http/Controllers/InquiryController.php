@@ -479,6 +479,8 @@ class InquiryController extends Controller implements HasMiddleware
             'visit' => 'Visite',
             'info_project' => 'Info projet',
             'info_property' => 'Info bien',
+            'purchase' => "Demande d'achat",
+            'reservation' => 'Demande de réservation',
         ];
     }
 }

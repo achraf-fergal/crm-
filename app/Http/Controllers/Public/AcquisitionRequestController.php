@@ -330,48 +330,84 @@ class AcquisitionRequestController extends Controller
             |--------------------------------------------------------------------------
             */
 
+            $customerData = [
+                'first_name' => $data['first_name'],
+                'last_name' => $data['last_name'],
+                'email' => $lockedUser->email,
+                'phone' => $data['phone'],
+                'secondary_phone' => $data['secondary_phone'] ?? null,
+                'country_of_residence' => $data['country_of_residence'] ?? null,
+                'city' => $data['city'] ?? null,
+                'address' => $data['address'] ?? null,
+                'communication_language' => $data['communication_language'] ?? 'fr',
+            ];
+
+            $isPurchase = $data['acquisition_type'] === 'purchase';
+            $isReservation = $data['acquisition_type'] === 'reservation';
+            $isCompany = ($data['buyer_type'] ?? '') === 'company';
+            $isCreditFinanced = in_array($data['financing_mode'] ?? '', ['bank_credit', 'mixed'], true);
+            $hasCoAcquirer = !empty($data['has_co_acquirer']);
+
             $details = [
+                'schema_version' => '2.0',
+                'acquisition_type' => $data['acquisition_type'],
 
                 'account' => [
                     'user_id' => $lockedUser->id,
                     'email' => $lockedUser->email,
                 ],
 
-                'requester' => [
-                    'first_name' => $data['first_name'],
-                    'last_name' => $data['last_name'],
-                    'phone' => $data['phone'],
-                    'country_of_residence' => $data['country_of_residence'] ?? null,
-                    'city' => $data['city'] ?? null,
-                    'address' => $data['address'] ?? null,
-                ],
+                'customer' => $customerData,
+                'requester' => $customerData,
 
                 'client_linkage' => $clientLinkage,
 
                 'buyer' => [
                     'type' => $data['buyer_type'],
-                    'company_name' => $data['company_name'] ?? null,
-                    'representative_name' => $data['representative_name'] ?? null,
-                    'representative_function' => $data['representative_function'] ?? null,
+                    'company_name' => $isCompany ? ($data['company_name'] ?? null) : null,
+                    'representative_name' => $isCompany ? ($data['representative_name'] ?? null) : null,
+                    'representative_function' => $isCompany ? ($data['representative_function'] ?? null) : null,
                 ],
 
                 'financing' => [
                     'mode' => $data['financing_mode'],
-                    'status' => $data['financing_status'] ?? null,
-                    'bank_name' => $data['bank_name'] ?? null,
+                    'status' => $isCreditFinanced ? ($data['financing_status'] ?? null) : null,
+                    'bank_name' => $isCreditFinanced ? ($data['bank_name'] ?? null) : null,
                     'estimated_budget' => $data['estimated_budget'] ?? null,
-                    'personal_contribution' => $data['personal_contribution'] ?? null,
-                    'estimated_credit' => $data['estimated_credit'] ?? null,
+                    'personal_contribution' => $isCreditFinanced ? ($data['personal_contribution'] ?? null) : null,
+                    'estimated_credit' => $isCreditFinanced ? ($data['estimated_credit'] ?? null) : null,
+                    'currency' => 'MAD',
                 ],
 
-                'acquisition' => [
-                    'type' => $data['acquisition_type'],
-                    'timeline' => $data['acquisition_timeline'],
-                ],
+                'purchase' => $isPurchase ? [
+                    'purpose' => $data['purchase_purpose'] ?? null,
+                    'purpose_other' => ($data['purchase_purpose'] ?? '') === 'other' ? ($data['purchase_purpose_other'] ?? null) : null,
+                    'timeline' => $data['purchase_timeline'] ?? null,
+                    'current_property_to_sell' => $data['current_property_to_sell'] ?? null,
+                    'needs_financing_assistance' => $data['needs_financing_assistance'] ?? null,
+                    'readiness' => $data['purchase_readiness'] ?? null,
+                ] : null,
 
-                'co_acquirer' => !empty($data['has_co_acquirer'])
-                    ? ($data['co_acquirer'] ?? null)
-                    : null,
+                'reservation' => $isReservation ? [
+                    'timeline' => $data['reservation_timeline'] ?? null,
+                    'information_requested' => is_array($data['reservation_information_requested'] ?? null)
+                        ? array_values($data['reservation_information_requested'])
+                        : [],
+                    'readiness' => $data['reservation_readiness'] ?? null,
+                    'desired_date' => $data['desired_reservation_date'] ?? null,
+                    'appointment_requested' => $data['reservation_appointment_requested'] ?? null,
+                    'message' => $data['reservation_message'] ?? null,
+                ] : null,
+
+                'co_acquirer' => $hasCoAcquirer ? [
+                    'first_name' => $data['co_acquirer']['first_name'] ?? null,
+                    'last_name' => $data['co_acquirer']['last_name'] ?? null,
+                    'phone' => $data['co_acquirer']['phone'] ?? null,
+                    'email' => $data['co_acquirer']['email'] ?? null,
+                    'consent_declared_by_primary' => true,
+                    'declared_at' => now()->toIso8601String(),
+                    'consent' => true,
+                ] : null,
 
                 'contact' => [
                     'preferred_method' => $data['preferred_contact_method'],
@@ -382,11 +418,22 @@ class AcquisitionRequestController extends Controller
                     'privacy' => true,
                     'privacy_recorded_at' => now()->toIso8601String(),
                     'marketing' => (bool) ($data['marketing_consent'] ?? false),
+                    'co_acquirer_declaration' => $hasCoAcquirer,
+                    'co_acquirer' => $hasCoAcquirer,
+                ],
+
+                'property_snapshot' => [
+                    'id' => $property->id,
+                    'reference' => $property->reference,
+                    'title' => $property->title,
+                    'price' => $property->price,
+                    'surface' => $property->surface,
+                    'project_reference' => $project->reference,
+                    'project_name' => data_get($project, 'label') ?: data_get($project, 'name') ?: $project->reference,
                 ],
 
                 'source' => 'Maquette',
-
-                'maquette' => $resolved['maquetteViewData'],
+                'maquette' => $resolved['maquetteViewData'] ?? null,
             ];
 
             /*

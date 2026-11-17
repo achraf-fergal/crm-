@@ -30,8 +30,7 @@ class Inquiry extends Model
         'notes',
         'processed_at',
         'reference',
-'reference',
-'details',
+        'details',
     ];
 
 protected $casts = [
@@ -100,9 +99,24 @@ protected $casts = [
         return $this->inquiry_type === 'info_project';
     }
 
+    public function isPurchase(): bool
+    {
+        return $this->inquiry_type === 'purchase';
+    }
+
+    public function isReservation(): bool
+    {
+        return $this->inquiry_type === 'reservation';
+    }
+
+    public function isAcquisition(): bool
+    {
+        return $this->isPurchase() || $this->isReservation();
+    }
+
     public function isCommunication(): bool
     {
-        return $this->isContact() || $this->isInfoProperty() || $this->isInfoProject();
+        return $this->isContact() || $this->isInfoProperty() || $this->isInfoProject() || $this->isAcquisition();
     }
 
     public function isNew(): bool

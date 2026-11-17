@@ -24,6 +24,8 @@ function typeIcon($type): string {
         'visit' => 'ri-calendar-check-line',
         'info_project' => 'ri-building-line',
         'info_property' => 'ri-home-line',
+        'purchase' => 'ri-home-heart-line',
+        'reservation' => 'ri-bookmark-line',
         default => 'ri-question-line',
     };
 }
