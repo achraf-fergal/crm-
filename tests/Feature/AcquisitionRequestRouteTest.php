@@ -133,7 +133,7 @@ class AcquisitionRequestRouteTest extends TestCase
         $response->assertSee('APT-200');
     }
 
-    public function test_maquette_reserver_redirects_to_dedicated_form(): void
+    public function test_maquette_reserver_redirects_to_biens_page(): void
     {
         $property = $this->createProperty('APT-200');
 
@@ -142,7 +142,24 @@ class AcquisitionRequestRouteTest extends TestCase
         ]);
 
         $response = $this->get('/maquette/APT-200/reserver');
-        $response->assertRedirect(route('public.acquisition-requests.create', 'APT-200'));
+        $response->assertRedirect(route('public.properties.show', 'APT-200'));
+        $response->assertSessionHas('maquetteData');
+    }
+
+    public function test_maquette_show_works_even_when_property_is_reserved(): void
+    {
+        $reservedStatus = PropertyStatus::factory()->reserved()->create();
+        $property = $this->createProperty('APT-200');
+        $property->update(['property_status_id' => $reservedStatus->id]);
+
+        Http::fake([
+            'https://maquette.test/api/apartments/APT-200' => Http::response($this->apartmentPayload('APT-200'), 200),
+        ]);
+
+        $response = $this->get(route('public.maquette.apartments.show', 'APT-200'));
+
+        $response->assertRedirect(route('public.properties.show', 'APT-200'));
+        $response->assertSessionHas('maquetteData');
     }
 
     public function test_submitting_purchase_form_updates_property_status_to_reserved_and_syncs_to_maquette(): void

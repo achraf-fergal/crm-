@@ -25,7 +25,7 @@ class AcquisitionRequestController extends Controller
         Request $request,
         string $reference,
         MaquettePropertyResolver $resolver
-    ): View {
+    ): View|RedirectResponse {
         $user = $request->user();
 
         abort_unless($user !== null, 401);
@@ -48,6 +48,13 @@ class AcquisitionRequestController extends Controller
         $resolved = $resolver->resolve($reference);
 
         $property = $resolved['property'];
+
+        if ($property->propertyStatus?->code !== 'available') {
+            return redirect()
+                ->route('public.properties.show', ['reference' => $property->reference])
+                ->with('error', 'Cet appartement n’est plus disponible à la réservation.');
+        }
+
         $project = $resolved['project'];
         $client = $user->client;
 

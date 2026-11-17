@@ -18,7 +18,7 @@ class MaquettePropertyResolver
      * Retrieve and validate the Maquette apartment,
      * then resolve its exact CRM property and project.
      */
-    public function resolve(string $apartmentId): array
+    public function resolve(string $apartmentId, bool $requireAvailable = false): array
     {
         try {
             $maquetteData = $this->maquetteApi->getApartment($apartmentId);
@@ -119,7 +119,7 @@ class MaquettePropertyResolver
         |
         */
 
-        if ($property->propertyStatus?->code !== 'available') {
+        if ($requireAvailable && $property->propertyStatus?->code !== 'available') {
             abort(409, 'Cet appartement n’est plus disponible.');
         }
 

@@ -85,7 +85,9 @@ Route::get('/maquette/{apartmentId}/reserver', function (
 ) {
     $resolved = $resolver->resolve($apartmentId);
 
-    return redirect()->route('public.acquisition-requests.create', [
+    session()->put('maquetteData', $resolved['maquetteViewData']);
+
+    return redirect()->route('public.properties.show', [
         'reference' => $resolved['property']->reference,
     ]);
 })
