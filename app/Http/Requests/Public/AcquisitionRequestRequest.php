@@ -16,7 +16,6 @@ class AcquisitionRequestRequest extends FormRequest
         $user = $this->user();
 
         return $user !== null
-            && $user->hasRole('Client')
             && (bool) $user->status;
     }
 

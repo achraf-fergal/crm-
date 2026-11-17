@@ -71,6 +71,14 @@ Route::get('/biens/{reference}/reserver', [
     ->middleware(['throttle:30,1', 'auth'])
     ->name('public.acquisition-requests.create');
 
+Route::post('/biens/{reference}/reserver', [
+    PublicAcquisitionRequestController::class,
+    'store'
+])
+    ->where('reference', '[A-Za-z0-9_-]{1,64}')
+    ->middleware(['throttle:5,1', 'auth'])
+    ->name('public.acquisition-requests.store-by-reference');
+
 Route::get('/maquette/{apartmentId}/reserver', function (
     string $apartmentId,
     \App\Services\MaquettePropertyResolver $resolver
@@ -84,6 +92,28 @@ Route::get('/maquette/{apartmentId}/reserver', function (
     ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
     ->middleware(['throttle:30,1', 'auth'])
     ->name('public.maquette.reserver');
+
+Route::get('/maquette/{apartmentId}/acquisition-request', function (
+    string $apartmentId,
+    \App\Services\MaquettePropertyResolver $resolver
+) {
+    $resolved = $resolver->resolve($apartmentId);
+
+    return redirect()->route('public.acquisition-requests.create', [
+        'reference' => $resolved['property']->reference,
+    ]);
+})
+    ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
+    ->middleware(['throttle:30,1', 'auth']);
+
+Route::post('/maquette/{apartmentId}/acquisition-request', [
+    PublicAcquisitionRequestController::class,
+    'store',
+])
+    ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
+    ->middleware(['throttle:5,1', 'auth'])
+    ->name('public.acquisition-requests.store');
+
 /*
 |--------------------------------------------------------------------------
 | Maquette Integration
@@ -97,7 +127,7 @@ Route::get('/maquette/{apartmentId}', [
     ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
     ->middleware(['throttle:30,1', 'auth'])
     ->name('public.maquette.apartments.show');
-    
+
 Route::get('/a-propos', [PublicAboutController::class, 'index'])
     ->name('public.about');
 
@@ -106,13 +136,6 @@ Route::post('/contact', [PublicInquiryController::class, 'store'])
 
 Route::post('/demande-visite', [PublicInquiryController::class, 'store'])
     ->name('public.inquiry.store');
-Route::post('/maquette/{apartmentId}/acquisition-request', [
-    PublicAcquisitionRequestController::class,
-    'store',
-])
-    ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
-    ->middleware(['throttle:5,1', 'auth'])
-    ->name('public.acquisition-requests.store');
 /*
 |--------------------------------------------------------------------------
 | Dashboard

@@ -182,4 +182,130 @@ class AcquisitionRequestRouteTest extends TestCase
         $this->assertSame((int) $reservedStatus->id, (int) $property->property_status_id);
         $this->assertSame('reserved', $property->propertyStatus->code);
     }
+
+    public function test_getting_maquette_acquisition_request_redirects_to_create_form(): void
+    {
+        $property = $this->createProperty('APT-200');
+
+        Http::fake([
+            'https://maquette.test/api/apartments/APT-200' => Http::response($this->apartmentPayload('APT-200'), 200),
+        ]);
+
+        $response = $this->get('/maquette/APT-200/acquisition-request');
+        $response->assertRedirect(route('public.acquisition-requests.create', 'APT-200'));
+    }
+
+    public function test_submitting_form_by_reference_route_updates_status_and_syncs(): void
+    {
+        $reservedStatus = PropertyStatus::factory()->reserved()->create();
+        $property = $this->createProperty('APT-200');
+
+        Http::fake([
+            'https://maquette.test/api/apartments/APT-200' => Http::response($this->apartmentPayload('APT-200'), 200),
+            'https://maquette.test/admin/api_status.php' => Http::response([
+                'success' => true,
+                'new_etat' => 'R',
+                'reference_input' => 'APT-200',
+            ], 200),
+        ]);
+
+        config([
+            'services.maquette.token' => 'test-token',
+        ]);
+
+        $response = $this->post(route('public.acquisition-requests.store-by-reference', 'APT-200'), [
+            'acquisition_type' => 'reservation',
+            'first_name' => 'Jane',
+            'last_name' => 'Smith',
+            'phone' => '+212611111111',
+            'buyer_type' => 'individual',
+            'financing_mode' => 'cash',
+            'acquisition_timeline' => 'asap',
+            'preferred_contact_method' => 'phone',
+            'privacy_consent' => 1,
+        ]);
+
+        $response->assertRedirect(route('public.properties.show', 'APT-200'));
+
+        $property->refresh();
+        $this->assertSame((int) $reservedStatus->id, (int) $property->property_status_id);
+        $this->assertSame('reserved', $property->propertyStatus->code);
+    }
+
+    public function test_submitting_form_as_super_admin_works_and_syncs(): void
+    {
+        $reservedStatus = PropertyStatus::factory()->reserved()->create();
+        $property = $this->createProperty('APT-200');
+        $this->user->assignRole(\Spatie\Permission\Models\Role::findOrCreate('Super Administrateur', 'web'));
+
+        Http::fake([
+            'https://maquette.test/api/apartments/APT-200' => Http::response($this->apartmentPayload('APT-200'), 200),
+            'https://maquette.test/admin/api_status.php' => Http::response([
+                'success' => true,
+                'new_etat' => 'R',
+                'reference_input' => 'APT-200',
+            ], 200),
+        ]);
+
+        config([
+            'services.maquette.token' => 'test-token',
+        ]);
+
+        $response = $this->post(route('public.acquisition-requests.store-by-reference', 'APT-200'), [
+            'acquisition_type' => 'purchase',
+            'first_name' => 'Admin',
+            'last_name' => 'Tester',
+            'phone' => '+212622222222',
+            'buyer_type' => 'individual',
+            'financing_mode' => 'cash',
+            'acquisition_timeline' => 'asap',
+            'preferred_contact_method' => 'phone',
+            'privacy_consent' => 1,
+        ]);
+
+        $response->assertRedirect(route('public.properties.show', 'APT-200'));
+
+        $property->refresh();
+        $this->assertSame((int) $reservedStatus->id, (int) $property->property_status_id);
+    }
+
+    public function test_submitting_form_with_large_budget_does_not_overflow_database(): void
+    {
+        $reservedStatus = PropertyStatus::factory()->reserved()->create();
+        $property = $this->createProperty('APT-200');
+
+        Http::fake([
+            'https://maquette.test/api/apartments/APT-200' => Http::response($this->apartmentPayload('APT-200'), 200),
+            'https://maquette.test/admin/api_status.php' => Http::response([
+                'success' => true,
+                'new_etat' => 'R',
+                'reference_input' => 'APT-200',
+            ], 200),
+        ]);
+
+        config([
+            'services.maquette.token' => 'test-token',
+        ]);
+
+        $response = $this->post(route('public.acquisition-requests.store-by-reference', 'APT-200'), [
+            'acquisition_type' => 'purchase',
+            'first_name' => 'Super',
+            'last_name' => 'Admin',
+            'phone' => '+212600000001',
+            'buyer_type' => 'company',
+            'company_name' => 'Entreprise Test',
+            'representative_name' => 'Super Admin',
+            'financing_mode' => 'cash',
+            'estimated_budget' => '44444444444',
+            'acquisition_timeline' => 'asap',
+            'preferred_contact_method' => 'phone',
+            'privacy_consent' => 1,
+        ]);
+
+        $response->assertRedirect(route('public.properties.show', 'APT-200'));
+
+        $this->assertDatabaseHas('clients', [
+            'email' => $this->user->email,
+        ]);
+    }
 }

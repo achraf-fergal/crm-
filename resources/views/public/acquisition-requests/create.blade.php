@@ -379,7 +379,7 @@
 
                 <form
                     method="POST"
-                    action="{{ route('public.acquisition-requests.store', ['apartmentId' => $apartmentId]) }}"
+                    action="{{ route('public.acquisition-requests.store-by-reference', ['reference' => $property->reference]) }}"
                     id="acquisitionForm"
                 >
                     @csrf
@@ -804,7 +804,7 @@
                                 <option value="">Sélectionner</option>
 
                                 <option value="asap"
-                                    @selected(old('acquisition_timeline') === 'asap')>
+                                    @selected(old('acquisition_timeline', 'asap') === 'asap')>
                                     Dès que possible
                                 </option>
 

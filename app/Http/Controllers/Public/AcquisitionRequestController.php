@@ -73,10 +73,14 @@ class AcquisitionRequestController extends Controller
         $user = $request->user();
 
         abort_unless(
-            $user && $user->hasRole('Client') && (bool) $user->status,
+            $user && (bool) $user->status,
             403,
-            'Accès réservé aux clients actifs.'
+            'Accès réservé aux utilisateurs actifs.'
         );
+
+        if (! $user->hasRole('Client')) {
+            $user->assignRole('Client');
+        }
 
         $data = $request->validated();
 
@@ -133,10 +137,14 @@ class AcquisitionRequestController extends Controller
                 ->findOrFail($user->id);
 
             abort_unless(
-                $lockedUser->hasRole('Client') && (bool) $lockedUser->status,
+                (bool) $lockedUser->status,
                 403,
                 'Votre compte ne permet pas cette opération.'
             );
+
+            if (! $lockedUser->hasRole('Client')) {
+                $lockedUser->assignRole('Client');
+            }
 
             /*
              * Recheck availability inside the transaction.
@@ -238,13 +246,17 @@ class AcquisitionRequestController extends Controller
                      * create one for this authenticated account.
                      */
 
+                    $safeBudget = isset($data['estimated_budget']) && is_numeric($data['estimated_budget'])
+                        ? min((float) $data['estimated_budget'], 999999999999.99)
+                        : 0;
+
                     $client = Client::create([
                         'first_name' => $data['first_name'],
                         'last_name' => $data['last_name'],
                         'phone' => $data['phone'],
                         'email' => $lockedUser->email,
 
-                        'budget' => $data['estimated_budget'] ?? 0,
+                        'budget' => $safeBudget,
 
                         'property_type_id' => $property->property_type_id,
 
@@ -293,7 +305,7 @@ class AcquisitionRequestController extends Controller
 
                 if (array_key_exists('estimated_budget', $data)
                     && $data['estimated_budget'] !== null) {
-                    $client->budget = $data['estimated_budget'];
+                    $client->budget = min((float) $data['estimated_budget'], 999999999999.99);
                 }
 
                 $client->property_type_id ??= $property->property_type_id;
