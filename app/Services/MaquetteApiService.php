@@ -44,25 +44,40 @@ class MaquetteApiService
             ?: Setting::getValue('maquette_api_base_url')
             ?: config('services.maquette.base_url');
         $baseUrl = rtrim((string) $baseUrl, '/');
-        if (str_ends_with($baseUrl, '/api')) {
-            $baseUrl = substr($baseUrl, 0, -4);
-        }
-        $url = $baseUrl === '' ? '' : $baseUrl.'/admin/api_status.php';
         $token = (string) config('services.maquette.token', '');
 
-        if ($url === '' || $token === '') {
+        if ($baseUrl === '' || $token === '') {
             return $this->result('failed', 'configuration_missing', 'configuration_error', 'Maquette synchronization is not configured.');
         }
 
-        try {
-            $response = Http::withToken($token)->acceptJson()->connectTimeout(3)->timeout(8)->post($url, [
-                'reference' => $maquetteReference,
-                'etat' => $etat,
-            ]);
-        } catch (ConnectionException $exception) {
-            return $this->result('failed', 'timeout_or_connection_error', 'connection_error', 'Maquette could not be reached.', retryable: true);
-        } catch (\Throwable $exception) {
-            report($exception);
+        $candidateBases = $this->getCandidateBaseUrls($baseUrl);
+        $response = null;
+        $lastException = null;
+
+        foreach ($candidateBases as $candidateBase) {
+            $cleanBase = str_ends_with($candidateBase, '/api') ? substr($candidateBase, 0, -4) : $candidateBase;
+            $url = $cleanBase . '/admin/api_status.php';
+
+            try {
+                $response = Http::withToken($token)->acceptJson()->connectTimeout(2)->timeout(5)->post($url, [
+                    'reference' => $maquetteReference,
+                    'etat' => $etat,
+                ]);
+                break;
+            } catch (ConnectionException $exception) {
+                $lastException = $exception;
+                continue;
+            } catch (\Throwable $exception) {
+                $lastException = $exception;
+                report($exception);
+                break;
+            }
+        }
+
+        if (! $response) {
+            if ($lastException instanceof ConnectionException) {
+                return $this->result('failed', 'timeout_or_connection_error', 'connection_error', 'Maquette could not be reached.', retryable: true);
+            }
             return $this->result('failed', 'request_error', 'request_error', 'Maquette synchronization failed.', retryable: true);
         }
 
@@ -122,27 +137,66 @@ class MaquetteApiService
             throw new RuntimeException('Maquette API URL is not configured.');
         }
 
+        $candidateBases = $this->getCandidateBaseUrls($baseUrl);
         $response = null;
-        if (str_ends_with($baseUrl, '/api')) {
-            $response = Http::acceptJson()->connectTimeout(3)->timeout(8)->get($baseUrl . '/apartments/' . rawurlencode($apartmentId));
-        } else {
-            try {
-                $apiResponse = Http::acceptJson()->connectTimeout(3)->timeout(8)->get($baseUrl . '/admin/api.php?id=' . rawurlencode($apartmentId));
-                if ($apiResponse->successful() && is_array($apiResponse->json())) {
-                    $response = $apiResponse;
-                }
-            } catch (\Throwable) {
-                $response = null;
-            }
+        $lastException = null;
 
-            if (! $response) {
-                $response = Http::acceptJson()->connectTimeout(3)->timeout(8)->get($baseUrl . '/apartments/' . rawurlencode($apartmentId));
+        foreach ($candidateBases as $candidateBase) {
+            $candidateBase = rtrim($candidateBase, '/');
+            if (str_ends_with($candidateBase, '/api')) {
+                try {
+                    $response = Http::acceptJson()->connectTimeout(1.5)->timeout(5)->get($candidateBase . '/apartments/' . rawurlencode($apartmentId));
+                    if ($response) {
+                        break;
+                    }
+                } catch (ConnectionException $e) {
+                    $lastException = $e;
+                    continue;
+                } catch (\Throwable $e) {
+                    $lastException = $e;
+                    break;
+                }
+            } else {
+                try {
+                    $apiResponse = Http::acceptJson()->connectTimeout(1.5)->timeout(5)->get($candidateBase . '/admin/api.php?id=' . rawurlencode($apartmentId));
+                    if ($apiResponse->successful() && is_array($apiResponse->json())) {
+                        $response = $apiResponse;
+                        break;
+                    }
+                    if ($apiResponse->notFound() || in_array($apiResponse->status(), [400, 401, 403, 422, 500, 502, 503], true)) {
+                        $response = $apiResponse;
+                        break;
+                    }
+                } catch (ConnectionException $e) {
+                    $lastException = $e;
+                } catch (\Throwable $e) {
+                    $lastException = $e;
+                }
+
+                try {
+                    $apiResponse = Http::acceptJson()->connectTimeout(1.5)->timeout(5)->get($candidateBase . '/apartments/' . rawurlencode($apartmentId));
+                    if ($apiResponse) {
+                        $response = $apiResponse;
+                        break;
+                    }
+                } catch (ConnectionException $e) {
+                    $lastException = $e;
+                    continue;
+                } catch (\Throwable $e) {
+                    $lastException = $e;
+                    break;
+                }
             }
         }
 
-        if ($response->notFound()) {
+        if (! $response && $lastException) {
+            throw $lastException;
+        }
+
+        if (! $response || $response->notFound()) {
             return null;
         }
+
         if (! $response->successful()) {
             throw new RuntimeException('Maquette API returned HTTP '.$response->status());
         }
@@ -158,5 +212,29 @@ class MaquetteApiService
         }
 
         return $data;
+    }
+
+    /**
+     * Get candidate base URLs for loopback connections (IPv4, IPv6, localhost).
+     *
+     * @return array<int, string>
+     */
+    private function getCandidateBaseUrls(string $baseUrl): array
+    {
+        $baseUrl = rtrim($baseUrl, '/');
+        $candidates = [$baseUrl];
+
+        if (str_contains($baseUrl, '127.0.0.1')) {
+            $candidates[] = str_replace('127.0.0.1', '[::1]', $baseUrl);
+            $candidates[] = str_replace('127.0.0.1', 'localhost', $baseUrl);
+        } elseif (str_contains($baseUrl, '[::1]')) {
+            $candidates[] = str_replace('[::1]', '127.0.0.1', $baseUrl);
+            $candidates[] = str_replace('[::1]', 'localhost', $baseUrl);
+        } elseif (str_contains($baseUrl, 'localhost')) {
+            $candidates[] = str_replace('localhost', '127.0.0.1', $baseUrl);
+            $candidates[] = str_replace('localhost', '[::1]', $baseUrl);
+        }
+
+        return array_values(array_unique($candidates));
     }
 }

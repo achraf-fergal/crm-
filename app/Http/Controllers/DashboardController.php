@@ -32,12 +32,20 @@ class DashboardController extends Controller
         $user = Auth::user();
 
         $client = $user->client;
+        if (! $client && $user) {
+            $client = Client::where('user_id', $user->id)->first()
+                ?? ($user->email ? Client::where('email', $user->email)->first() : null);
+            if ($client && ! $client->user_id) {
+                $client->user_id = $user->id;
+                $client->save();
+            }
+        }
 
         $acquisitionTypes = ['purchase', 'reservation'];
 
         $filter = $request->query('type', 'all');
 
-        // Match inquiries linked to the user either via client_id OR via details->account->user_id
+        // Match inquiries linked to the user either via client_id OR via details->account->user_id / email
         $baseQuery = Inquiry::query()
             ->with([
                 'property.coverImage',
@@ -52,6 +60,10 @@ class DashboardController extends Controller
                     $q->where('client_id', $client->id);
                 }
                 $q->orWhere('details->account->user_id', $user->id);
+                if ($user->email) {
+                    $q->orWhere('details->customer->email', $user->email);
+                    $q->orWhere('details->account->email', $user->email);
+                }
             })
             ->latest();
 
@@ -62,6 +74,44 @@ class DashboardController extends Controller
         }
 
         $inquiries = $query->paginate(12)->withQueryString();
+
+        // Pour chaque Inquiry, charger la transaction éligible associée s'il en existe une
+        $inquiries->getCollection()->transform(function ($inq) use ($client) {
+            $inq->eligible_transaction = null;
+            $inq->signed_document = null;
+
+            if ($client && $inq->property_id) {
+                $tx = Transaction::where('client_id', $client->id)
+                    ->where('property_id', $inq->property_id)
+                    ->whereIn('status', [
+                        Transaction::STATUS_RESERVATION,
+                        Transaction::STATUS_CONTRAT_SIGNE,
+                        Transaction::STATUS_PAIEMENT,
+                        Transaction::STATUS_VENDU,
+                    ])
+                    ->latest()
+                    ->first();
+
+                if ($tx) {
+                    $inq->eligible_transaction = $tx;
+
+                    if (in_array($tx->status, [Transaction::STATUS_CONTRAT_SIGNE, Transaction::STATUS_PAIEMENT, Transaction::STATUS_VENDU], true)) {
+                        $signedDoc = $tx->documents()
+                            ->whereHas('category', function ($cq) {
+                                $cq->where('slug', 'contrat');
+                            })
+                            ->latest()
+                            ->first();
+
+                        if ($signedDoc) {
+                            $inq->signed_document = $signedDoc;
+                        }
+                    }
+                }
+            }
+
+            return $inq;
+        });
 
         // Counts for summary cards (all, ignoring current filter)
         $allInquiries = $baseQuery->get();
@@ -135,6 +185,336 @@ class DashboardController extends Controller
         return response()->download($foundFilePath, $downloadFilename, [
             'Content-Type' => 'application/pdf',
         ]);
+    }
+
+    /**
+     * Génère et télécharge le projet de contrat officiel (PDF) pour une transaction éligible.
+     */
+    public function downloadContractDraftPdf(Request $request, Transaction $transaction)
+    {
+        /** @var \App\Models\User $user */
+        $user = Auth::user();
+        $client = $user->client;
+        if (! $client && $user) {
+            $client = Client::where('user_id', $user->id)->first()
+                ?? ($user->email ? Client::where('email', $user->email)->first() : null);
+            if ($client && ! $client->user_id) {
+                $client->user_id = $user->id;
+                $client->save();
+            }
+        }
+
+        // Sécurité stricte : vérifier que la transaction appartient bien au client connecté
+        $isOwner = $client && (int) $transaction->client_id === (int) $client->id;
+        $isStaff = $user->hasAnyRole(['Super Administrateur', 'Administrateur', 'Commercial']);
+
+        if (! $isOwner && ! $isStaff) {
+            abort(403, 'Accès non autorisé à cette transaction.');
+        }
+
+        // Éligibilité du statut de la transaction
+        $eligibleStatuses = [
+            Transaction::STATUS_RESERVATION,
+            Transaction::STATUS_CONTRAT_SIGNE,
+            Transaction::STATUS_PAIEMENT,
+            Transaction::STATUS_VENDU,
+        ];
+
+        if (! in_array($transaction->status, $eligibleStatuses, true)) {
+            abort(403, 'Le statut actuel de cette transaction ne permet pas de générer un projet de contrat.');
+        }
+
+        // Charger les relations nécessaires
+        $transaction->loadMissing([
+            'client',
+            'property.coverImage',
+            'property.propertyType',
+            'property.phase.project',
+            'paymentMethod',
+        ]);
+
+        $property = $transaction->property;
+        if (! $property) {
+            abort(404, 'Le bien lié à cette transaction est introuvable.');
+        }
+
+        // Trouver l'inquiry d'acquisition originale pour enrichir avec les données client soumises
+        $inquiry = Inquiry::query()
+            ->where('property_id', $property->id)
+            ->whereIn('inquiry_type', ['purchase', 'reservation'])
+            ->where(function ($q) use ($transaction) {
+                $q->where('client_id', $transaction->client_id);
+                if ($transaction->client?->user_id) {
+                    $q->orWhere('details->account->user_id', $transaction->client->user_id);
+                }
+            })
+            ->latest()
+            ->first();
+
+        // Déterminer le type de document
+        // Si la transaction est en réservation ou l'inquiry est une réservation
+        $isReservation = ($transaction->status === Transaction::STATUS_RESERVATION)
+            || ($inquiry && $inquiry->inquiry_type === 'reservation');
+
+        $documentTitle = $isReservation
+            ? 'PROJET DE CONTRAT DE RÉSERVATION'
+            : 'PROJET DE CONTRAT D\'ACQUISITION';
+
+        $template = $isReservation
+            ? 'contracts.project-reservation'
+            : 'contracts.project-acquisition';
+
+        // Extraction des données de l'inquiry
+        $details = $inquiry?->details ?? [];
+        $customer = $details['customer'] ?? [
+            'first_name' => $transaction->client->first_name,
+            'last_name' => $transaction->client->last_name,
+            'email' => $transaction->client->email,
+            'phone' => $transaction->client->phone,
+            'city' => $transaction->client->city,
+            'address' => $transaction->client->address,
+        ];
+        $buyer = $details['buyer'] ?? ['type' => 'individual'];
+        $coAcquirer = $details['co_acquirer'] ?? null;
+        $financing = $details['financing'] ?? [
+            'mode' => $transaction->paymentMethod?->name ?? 'Non spécifié',
+            'estimated_budget' => $transaction->client->budget,
+        ];
+        $purchase = $details['purchase'] ?? [];
+        $reservation = $details['reservation'] ?? [];
+
+        // Données d'identité de l'entreprise
+        $companyName = setting('company_name', config('app.name', 'CRM Immobilier'));
+        $companyAddress = setting('company_address', '');
+        $companyPhone = setting('company_phone', '');
+        $companyEmail = setting('company_email', '');
+        $companyIce = setting('company_ice', '');
+
+        $generatedAt = now();
+        $docTypeSlug = $isReservation ? 'RES' : 'ACQ';
+        $documentReference = 'PROJ-' . $docTypeSlug . '-' . date('Ymd') . '-' . str_pad($transaction->id, 5, '0', STR_PAD_LEFT);
+
+        $data = [
+            'documentTitle'     => $documentTitle,
+            'documentReference' => $documentReference,
+            'transaction'       => $transaction,
+            'property'          => $property,
+            'client'            => $transaction->client,
+            'inquiry'           => $inquiry,
+            'customer'          => $customer,
+            'buyer'             => $buyer,
+            'coAcquirer'        => $coAcquirer,
+            'financing'         => $financing,
+            'purchase'          => $purchase,
+            'reservation'       => $reservation,
+            'companyName'       => $companyName,
+            'companyAddress'    => $companyAddress,
+            'companyPhone'      => $companyPhone,
+            'companyEmail'      => $companyEmail,
+            'companyIce'        => $companyIce,
+            'generatedAt'       => $generatedAt,
+        ];
+
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView($template, $data);
+        $pdf->setPaper('a4', 'portrait');
+
+        $downloadFilename = ($isReservation ? 'Projet_Reservation_' : 'Projet_Acquisition_')
+            . ($property->reference ?: $transaction->reference) . '.pdf';
+
+        return $pdf->download($downloadFilename);
+    }
+
+    /**
+     * Téléchargement du contrat signé existant dans la GED.
+     */
+    public function downloadSignedContract(Request $request, Transaction $transaction)
+    {
+        /** @var \App\Models\User $user */
+        $user = Auth::user();
+        $client = $user->client;
+        if (! $client && $user) {
+            $client = Client::where('user_id', $user->id)->first()
+                ?? ($user->email ? Client::where('email', $user->email)->first() : null);
+            if ($client && ! $client->user_id) {
+                $client->user_id = $user->id;
+                $client->save();
+            }
+        }
+
+        $isOwner = $client && (int) $transaction->client_id === (int) $client->id;
+        $isStaff = $user->hasAnyRole(['Super Administrateur', 'Administrateur', 'Commercial']);
+
+        if (! $isOwner && ! $isStaff) {
+            abort(403, 'Accès non autorisé à cette transaction.');
+        }
+
+        $signedDoc = $transaction->documents()
+            ->whereHas('category', function ($cq) {
+                $cq->where('slug', 'contrat');
+            })
+            ->latest()
+            ->first();
+
+        if (! $signedDoc || ! \Illuminate\Support\Facades\Storage::disk('private')->exists($signedDoc->path)) {
+            return back()->with('error', 'Le contrat signé n\'est pas encore disponible pour cette transaction.');
+        }
+
+        return \Illuminate\Support\Facades\Storage::disk('private')->download(
+            $signedDoc->path,
+            $signedDoc->original_name ?: ('Contrat_Signe_' . $transaction->reference . '.pdf')
+        );
+    }
+
+    /**
+     * Génère et télécharge le projet de contrat officiel (PDF) directement depuis une demande d'achat ou de réservation.
+     */
+    public function downloadInquiryContractDraftPdf(Request $request, Inquiry $inquiry)
+    {
+        /** @var \App\Models\User $user */
+        $user = Auth::user();
+        $client = $user->client;
+        if (! $client && $user) {
+            $client = Client::where('user_id', $user->id)->first()
+                ?? ($user->email ? Client::where('email', $user->email)->first() : null);
+            if ($client && ! $client->user_id) {
+                $client->user_id = $user->id;
+                $client->save();
+            }
+        }
+
+        $isOwner = ($client && (int) $inquiry->client_id === (int) $client->id)
+            || (($inquiry->details['account']['user_id'] ?? null) == $user->id)
+            || ($user->email && (($inquiry->details['customer']['email'] ?? null) === $user->email || ($inquiry->details['account']['email'] ?? null) === $user->email));
+        $isStaff = $user->hasAnyRole(['Super Administrateur', 'Administrateur', 'Commercial']);
+
+        if (! $isOwner && ! $isStaff) {
+            abort(403, 'Accès non autorisé à cette demande.');
+        }
+
+        if (! in_array($inquiry->inquiry_type, ['purchase', 'reservation'], true)) {
+            abort(403, 'Cette demande ne permet pas de générer un projet de contrat.');
+        }
+
+        // Si une transaction éligible existe déjà pour ce client et ce bien, l'utiliser en priorité
+        if ($client && $inquiry->property_id) {
+            $existingTx = Transaction::where('client_id', $client->id)
+                ->where('property_id', $inquiry->property_id)
+                ->whereIn('status', [
+                    Transaction::STATUS_RESERVATION,
+                    Transaction::STATUS_CONTRAT_SIGNE,
+                    Transaction::STATUS_PAIEMENT,
+                    Transaction::STATUS_VENDU,
+                ])
+                ->latest()
+                ->first();
+
+            if ($existingTx) {
+                return $this->downloadContractDraftPdf($request, $existingTx);
+            }
+        }
+
+        $property = $inquiry->property;
+        if (! $property) {
+            abort(404, 'Le bien lié à cette demande est introuvable.');
+        }
+
+        $property->loadMissing([
+            'coverImage',
+            'propertyType',
+            'phase.project',
+        ]);
+
+        $details = $inquiry->details ?? [];
+        $isReservation = ($inquiry->inquiry_type === 'reservation');
+
+        $documentTitle = $isReservation
+            ? 'PROJET DE CONTRAT DE RÉSERVATION'
+            : 'PROJET DE CONTRAT D\'ACQUISITION';
+
+        $template = $isReservation
+            ? 'contracts.project-reservation'
+            : 'contracts.project-acquisition';
+
+        $customer = $details['customer'] ?? [
+            'first_name' => $client?->first_name ?? $user->name,
+            'last_name' => $client?->last_name ?? '',
+            'email' => $client?->email ?? $user->email,
+            'phone' => $client?->phone ?? '',
+            'city' => $client?->city ?? '',
+            'address' => $client?->address ?? '',
+        ];
+        $buyer = $details['buyer'] ?? ['type' => 'individual'];
+        $coAcquirer = $details['co_acquirer'] ?? null;
+        $financing = $details['financing'] ?? [
+            'mode' => 'Non spécifié',
+            'estimated_budget' => $client?->budget ?? $property->price,
+        ];
+        $purchase = $details['purchase'] ?? [];
+        $reservation = $details['reservation'] ?? [];
+
+        $salePrice = (float) ($property->price ?? ($details['property_snapshot']['price'] ?? 0));
+        $resAmount = isset($reservation['amount']) && is_numeric($reservation['amount'])
+            ? (float) $reservation['amount']
+            : ($isReservation ? round($salePrice * 0.05, 2) : null);
+
+        $virtualTransaction = new Transaction([
+            'reference' => 'DEM-' . $inquiry->reference,
+            'sale_price' => $salePrice,
+            'reservation_amount' => $resAmount,
+            'status' => $isReservation ? Transaction::STATUS_RESERVATION : Transaction::STATUS_PROSPECT,
+        ]);
+        $virtualTransaction->id = $inquiry->id;
+
+        $clientModel = $client ?? new Client([
+            'first_name' => $customer['first_name'] ?? $user->name,
+            'last_name' => $customer['last_name'] ?? '',
+            'email' => $customer['email'] ?? $user->email,
+            'phone' => $customer['phone'] ?? '',
+            'address' => $customer['address'] ?? '',
+            'city' => $customer['city'] ?? '',
+        ]);
+        $virtualTransaction->setRelation('client', $clientModel);
+        $virtualTransaction->setRelation('property', $property);
+
+        // Données d'identité de l'entreprise
+        $companyName = setting('company_name', config('app.name', 'CRM Immobilier'));
+        $companyAddress = setting('company_address', '');
+        $companyPhone = setting('company_phone', '');
+        $companyEmail = setting('company_email', '');
+        $companyIce = setting('company_ice', '');
+
+        $generatedAt = now();
+        $docTypeSlug = $isReservation ? 'RES' : 'ACQ';
+        $documentReference = 'PROJ-' . $docTypeSlug . '-' . date('Ymd') . '-' . str_pad($inquiry->id, 5, '0', STR_PAD_LEFT);
+
+        $data = [
+            'documentTitle'     => $documentTitle,
+            'documentReference' => $documentReference,
+            'transaction'       => $virtualTransaction,
+            'property'          => $property,
+            'client'            => $clientModel,
+            'inquiry'           => $inquiry,
+            'customer'          => $customer,
+            'buyer'             => $buyer,
+            'coAcquirer'        => $coAcquirer,
+            'financing'         => $financing,
+            'purchase'          => $purchase,
+            'reservation'       => $reservation,
+            'companyName'       => $companyName,
+            'companyAddress'    => $companyAddress,
+            'companyPhone'      => $companyPhone,
+            'companyEmail'      => $companyEmail,
+            'companyIce'        => $companyIce,
+            'generatedAt'       => $generatedAt,
+        ];
+
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView($template, $data);
+        $pdf->setPaper('a4', 'portrait');
+
+        $downloadFilename = ($isReservation ? 'Projet_Reservation_' : 'Projet_Acquisition_')
+            . ($property->reference ?: $inquiry->reference) . '.pdf';
+
+        return $pdf->download($downloadFilename);
     }
 
     /**

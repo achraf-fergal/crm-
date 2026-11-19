@@ -152,6 +152,18 @@ Route::get('/dashboard/mes-biens/{property}/download-pdf', [DashboardController:
     ->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance'])
     ->name('dashboard.my-properties.download-pdf');
 
+Route::get('/dashboard/mes-biens/{transaction}/projet-contrat', [DashboardController::class, 'downloadContractDraftPdf'])
+    ->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance'])
+    ->name('dashboard.my-properties.contract-draft');
+
+Route::get('/dashboard/mes-biens/demande/{inquiry}/projet-contrat', [DashboardController::class, 'downloadInquiryContractDraftPdf'])
+    ->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance'])
+    ->name('dashboard.my-properties.inquiry-contract-draft');
+
+Route::get('/dashboard/mes-biens/{transaction}/contrat-signe', [DashboardController::class, 'downloadSignedContract'])
+    ->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance'])
+    ->name('dashboard.my-properties.signed-contract');
+
 Route::get('/dashboard', [DashboardController::class, 'index'])
 ->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance'])
     ->name('dashboard');

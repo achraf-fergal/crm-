@@ -99,6 +99,34 @@ class MaquetteControllerTest extends TestCase
         );
     }
 
+    public function test_guest_logging_in_is_redirected_to_maquette_apartment(): void
+    {
+        auth()->logout();
+        $this->createProperty('APT-102');
+
+        Http::fake([
+            'https://maquette.test/api/apartments/APT-102'
+                => Http::response($this->apartmentPayload('APT-102'), 200),
+        ]);
+
+        $user = User::factory()->create(['status' => true, 'password' => bcrypt('password')]);
+
+        $response = $this->get(
+            route('public.maquette.apartments.show', 'APT-102')
+        );
+        $response->assertRedirect(route('login'));
+
+        $loginResponse = $this->post(route('login'), [
+            'email' => $user->email,
+            'password' => 'password',
+        ]);
+
+        $loginResponse->assertRedirect(route('public.maquette.apartments.show', 'APT-102'));
+
+        $followResponse = $this->get($loginResponse->headers->get('Location'));
+        $followResponse->assertRedirect(route('public.properties.show', 'APT-102'));
+    }
+
     public function test_it_redirects_to_existing_bien_page(): void
     {
         $this->createProperty('APT-102');

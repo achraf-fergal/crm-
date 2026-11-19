@@ -46,6 +46,10 @@ $middleware->alias([
         // pour éviter le blocage en local.
         $middleware->remove(PreventRequestsDuringMaintenance::class);
 
+        $middleware->validateCsrfTokens(except: [
+            'login',
+        ]);
+
         $middleware->appendToGroup('web', [
             UpdateUserActivity::class,
         ]);

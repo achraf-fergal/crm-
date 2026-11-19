@@ -192,6 +192,26 @@ if (! function_exists('mybiens_statusBadge')) {
 
                             {{-- CTA Buttons --}}
                             <div class="mt-auto pt-2 d-flex flex-column gap-2">
+                                @if(!empty($inquiry->signed_document))
+                                    {{-- Contrat signé existant --}}
+                                    <a href="{{ route('dashboard.my-properties.signed-contract', $inquiry->eligible_transaction) }}"
+                                       class="btn btn-success w-100 btn-sm">
+                                        <i class="ri-file-shield-2-line me-1"></i> Télécharger le contrat signé
+                                    </a>
+                                @elseif(!empty($inquiry->eligible_transaction))
+                                    {{-- Projet de contrat non signé lié à une transaction --}}
+                                    <a href="{{ route('dashboard.my-properties.contract-draft', $inquiry->eligible_transaction) }}"
+                                       class="btn btn-primary w-100 btn-sm">
+                                        <i class="ri-file-text-line me-1"></i> Télécharger le projet de contrat
+                                    </a>
+                                @elseif(in_array($inquiry->inquiry_type, ['purchase', 'reservation']) && $property)
+                                    {{-- Projet de contrat non signé généré depuis la demande --}}
+                                    <a href="{{ route('dashboard.my-properties.inquiry-contract-draft', $inquiry) }}"
+                                       class="btn btn-primary w-100 btn-sm">
+                                        <i class="ri-file-text-line me-1"></i> Télécharger le projet de contrat
+                                    </a>
+                                @endif
+
                                 <a href="{{ route('dashboard.my-properties.download-pdf', $property) }}"
                                    class="btn btn-outline-danger w-100 btn-sm">
                                     <i class="ri-file-pdf-line me-1"></i> Télécharger la fiche PDF
