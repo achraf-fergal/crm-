@@ -32,7 +32,7 @@
                         {{ $pendingAcquisitionsCount }} demande(s) d'achat / réservation en attente de validation commerciale
                     </div>
                     <div class="small text-muted">
-                        Donnez votre accord (<strong>موافق</strong>) ou refusez (<strong>غير موافق</strong>) pour activer la génération des contrats.
+                        Donnez votre accord (<strong>approve</strong>) ou refusez (<strong>reject</strong>) pour activer la génération des contrats.
                     </div>
                 </div>
             </div>

@@ -28,6 +28,7 @@ class AcquisitionRequestRequest extends FormRequest
         $isReservation = $this->input('acquisition_type') === 'reservation';
         $hasCoAcquirer = (bool) $this->input('has_co_acquirer');
         $needsCreditStatus = in_array($this->input('financing_mode'), ['bank_credit', 'mixed'], true);
+        $isCheque = $this->input('financing_mode') === 'cheque';
 
         return [
             /*
@@ -140,6 +141,7 @@ class AcquisitionRequestRequest extends FormRequest
                     'bank_credit',
                     'mixed',
                     'undecided',
+                    'cheque',
                 ]),
             ],
 
@@ -355,6 +357,81 @@ class AcquisitionRequestRequest extends FormRequest
 
             /*
             |--------------------------------------------------------------------------
+            | Pièces d'identité (CIN / CNI)
+            |--------------------------------------------------------------------------
+            */
+            'cin_number' => [
+                'required',
+                'string',
+                'max:30',
+            ],
+
+            'cin_recto' => [
+                'required',
+                'file',
+                'mimes:jpeg,png,jpg,pdf',
+                'max:5120',
+            ],
+
+            'cin_verso' => [
+                'required',
+                'file',
+                'mimes:jpeg,png,jpg,pdf',
+                'max:5120',
+            ],
+
+            /*
+            |--------------------------------------------------------------------------
+            | CIN du co-acquéreur (si présent)
+            |--------------------------------------------------------------------------
+            */
+            'co_cin_number' => [
+                'nullable',
+                'string',
+                'max:30',
+            ],
+
+            'co_cin_recto' => [
+                'nullable',
+                'file',
+                'mimes:jpeg,png,jpg,pdf',
+                'max:5120',
+            ],
+
+            'co_cin_verso' => [
+                'nullable',
+                'file',
+                'mimes:jpeg,png,jpg,pdf',
+                'max:5120',
+            ],
+
+            /*
+            |--------------------------------------------------------------------------
+            | Chèque (si financing_mode === cheque)
+            |--------------------------------------------------------------------------
+            */
+            'cheque_image' => [
+                Rule::requiredIf($isCheque),
+                'nullable',
+                'file',
+                'mimes:jpeg,png,jpg,pdf',
+                'max:5120',
+            ],
+
+            'cheque_number' => [
+                'nullable',
+                'string',
+                'max:50',
+            ],
+
+            'cheque_bank' => [
+                'nullable',
+                'string',
+                'max:190',
+            ],
+
+            /*
+            |--------------------------------------------------------------------------
             | Préférences de contact & Message
             |--------------------------------------------------------------------------
             */
@@ -450,6 +527,25 @@ class AcquisitionRequestRequest extends FormRequest
             // Consentements
             'privacy_consent.required' => 'Vous devez accepter la politique de confidentialité pour envoyer votre demande.',
             'privacy_consent.accepted' => 'Vous devez accepter la politique de confidentialité pour envoyer votre demande.',
+
+            // CIN
+            'cin_number.required' => 'Veuillez saisir votre numéro de CIN / CNI.',
+            'cin_recto.required'  => 'Veuillez téléverser la face avant (recto) de votre CIN.',
+            'cin_recto.mimes'     => 'La CIN (recto) doit être une image JPEG, PNG ou un PDF.',
+            'cin_recto.max'       => 'La CIN (recto) ne doit pas dépasser 5 Mo.',
+            'cin_verso.required'  => 'Veuillez téléverser la face arrière (verso) de votre CIN.',
+            'cin_verso.mimes'     => 'La CIN (verso) doit être une image JPEG, PNG ou un PDF.',
+            'cin_verso.max'       => 'La CIN (verso) ne doit pas dépasser 5 Mo.',
+
+            // CIN co-acquéreur
+            'co_cin_number.required' => 'Le numéro de CIN du co-acquéreur est obligatoire.',
+            'co_cin_recto.required'  => 'Veuillez téléverser la face avant de la CIN du co-acquéreur.',
+            'co_cin_verso.required'  => 'Veuillez téléverser la face arrière de la CIN du co-acquéreur.',
+
+            // Chèque
+            'cheque_image.required' => 'Veuillez téléverser une photo ou scan du chèque.',
+            'cheque_image.mimes'    => 'Le chèque doit être une image JPEG, PNG ou un PDF.',
+            'cheque_image.max'      => 'Le chèque ne doit pas dépasser 5 Mo.',
         ];
     }
 
@@ -495,6 +591,15 @@ class AcquisitionRequestRequest extends FormRequest
             'message' => 'message complémentaire',
             'privacy_consent' => 'politique de confidentialité',
             'marketing_consent' => 'offres et actualités',
+            'cin_number'   => 'numéro de CIN',
+            'cin_recto'    => 'CIN (face avant)',
+            'cin_verso'    => 'CIN (face arrière)',
+            'co_cin_number' => 'numéro de CIN du co-acquéreur',
+            'co_cin_recto' => 'CIN co-acquéreur (face avant)',
+            'co_cin_verso' => 'CIN co-acquéreur (face arrière)',
+            'cheque_image' => 'photo du chèque',
+            'cheque_number' => 'numéro de chèque',
+            'cheque_bank'  => 'banque émettrice du chèque',
         ];
     }
 }

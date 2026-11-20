@@ -15,6 +15,7 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 
 class AcquisitionRequestController extends Controller
 {
@@ -121,8 +122,6 @@ class AcquisitionRequestController extends Controller
         |--------------------------------------------------------------------------
         */
 
-        $statusSync = null;
-
         $inquiry = DB::transaction(function () use (
             $data,
             $user,
@@ -131,8 +130,7 @@ class AcquisitionRequestController extends Controller
             $assignedTo,
             $resolved,
             $apartmentId,
-            $request,
-            &$statusSync
+            $request
         ) {
 
             /*
@@ -340,13 +338,40 @@ class AcquisitionRequestController extends Controller
                 'city' => $data['city'] ?? null,
                 'address' => $data['address'] ?? null,
                 'communication_language' => $data['communication_language'] ?? 'fr',
+                'cin' => $data['cin_number'] ?? null,
             ];
 
             $isPurchase = $data['acquisition_type'] === 'purchase';
             $isReservation = $data['acquisition_type'] === 'reservation';
             $isCompany = ($data['buyer_type'] ?? '') === 'company';
             $isCreditFinanced = in_array($data['financing_mode'] ?? '', ['bank_credit', 'mixed'], true);
+            $isChequeFinanced = ($data['financing_mode'] ?? '') === 'cheque';
             $hasCoAcquirer = !empty($data['has_co_acquirer']);
+
+            /*
+            |----------------------------------------------------------------------
+            | Upload CIN (recto / verso) et chèque
+            |----------------------------------------------------------------------
+            */
+            $cinRectoPath  = $request->hasFile('cin_recto')
+                ? $request->file('cin_recto')->store('inquiries/cin', 'public')
+                : null;
+
+            $cinVersoPath  = $request->hasFile('cin_verso')
+                ? $request->file('cin_verso')->store('inquiries/cin', 'public')
+                : null;
+
+            $coCinRectoPath = ($hasCoAcquirer && $request->hasFile('co_cin_recto'))
+                ? $request->file('co_cin_recto')->store('inquiries/cin', 'public')
+                : null;
+
+            $coCinVersoPath = ($hasCoAcquirer && $request->hasFile('co_cin_verso'))
+                ? $request->file('co_cin_verso')->store('inquiries/cin', 'public')
+                : null;
+
+            $chequeImagePath = ($isChequeFinanced && $request->hasFile('cheque_image'))
+                ? $request->file('cheque_image')->store('inquiries/cheques', 'public')
+                : null;
 
             $details = [
                 'schema_version' => '2.0',
@@ -407,6 +432,9 @@ class AcquisitionRequestController extends Controller
                     'consent_declared_by_primary' => true,
                     'declared_at' => now()->toIso8601String(),
                     'consent' => true,
+                    'cin_number' => $data['co_cin_number'] ?? null,
+                    'cin_recto_path' => $coCinRectoPath,
+                    'cin_verso_path' => $coCinVersoPath,
                 ] : null,
 
                 'contact' => [
@@ -434,6 +462,28 @@ class AcquisitionRequestController extends Controller
 
                 'source' => 'Maquette',
                 'maquette' => $resolved['maquetteViewData'] ?? null,
+
+                /*
+                |----------------------------------------------------------------------
+                | Pièces d'identité (CIN)
+                |----------------------------------------------------------------------
+                */
+                'identity_documents' => [
+                    'cin_number'    => $data['cin_number'] ?? null,
+                    'cin_recto'     => $cinRectoPath,
+                    'cin_verso'     => $cinVersoPath,
+                ],
+
+                /*
+                |----------------------------------------------------------------------
+                | Chèque (si applicable)
+                |----------------------------------------------------------------------
+                */
+                'cheque_details' => $isChequeFinanced ? [
+                    'cheque_image'  => $chequeImagePath,
+                    'cheque_number' => $data['cheque_number'] ?? null,
+                    'cheque_bank'   => $data['cheque_bank'] ?? null,
+                ] : null,
             ];
 
             /*
@@ -475,54 +525,12 @@ class AcquisitionRequestController extends Controller
                 $lockedUser->id
             );
 
-            /*
-            |--------------------------------------------------------------------------
-            | Update property status to reserved in CRM and sync to Maquette
-            |--------------------------------------------------------------------------
-            */
-            if (in_array($data['acquisition_type'], ['purchase', 'reservation'], true)) {
-                $reservedStatus = PropertyStatus::query()
-                    ->where('code', 'reserved')
-                    ->first();
-
-                if ($reservedStatus && (int) $availableProperty->property_status_id !== (int) $reservedStatus->id) {
-                    $oldStatus = $availableProperty->propertyStatus;
-
-                    $updateData = [
-                        'property_status_id' => $reservedStatus->id,
-                    ];
-                    if (blank($availableProperty->maquette_reference)) {
-                        $updateData['maquette_reference'] = $apartmentId;
-                        $availableProperty->maquette_reference = $apartmentId;
-                    }
-
-                    $availableProperty->update($updateData);
-
-                    $statusSync = app(PropertyStatusSyncManager::class)->record(
-                        $availableProperty,
-                        $oldStatus,
-                        $reservedStatus,
-                        $lockedUser->id,
-                        $request->ip()
-                    );
-                }
-            }
+            // A purchase/reservation request is only a pending inquiry.
+            // The property remains available in CRM and Maquette until a
+            // commercial approves it and creates the related transaction.
 
             return $inquiry;
         });
-
-        /*
-        |--------------------------------------------------------------------------
-        | Dispatch status synchronization to Maquette (sets ETAT to 'R')
-        |--------------------------------------------------------------------------
-        */
-        if ($statusSync !== null && $statusSync->status === 'pending') {
-            try {
-                app(PropertyStatusSyncManager::class)->dispatch($statusSync);
-            } catch (\Throwable $e) {
-                report($e);
-            }
-        }
 
         /*
         |--------------------------------------------------------------------------

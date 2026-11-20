@@ -38,6 +38,8 @@ $consent = $d['consent'] ?? [];
 $propSnapshot = $d['property_snapshot'] ?? [];
 $linkage = $d['client_linkage'] ?? [];
 $maquette = $d['maquette'] ?? [];
+$identityDocs = $d['identity_documents'] ?? [];
+$chequeDetails = $d['cheque_details'] ?? [];
 
 $buyerTypeLabels = [
     'individual' => 'Particulier',
@@ -49,6 +51,7 @@ $financingModeLabels = [
     'bank_credit' => 'Crédit bancaire',
     'bank_loan' => 'Crédit bancaire',
     'mixed' => 'Mixte (Fonds propres + Crédit)',
+    'cheque' => 'Paiement par chèque',
     'undecided' => 'En cours de réflexion',
 ];
 
@@ -237,6 +240,10 @@ $canManage = $isAdmin || $isAssignedCommercial;
                                     <div class="text-muted small">Ville</div>
                                     <div class="fw-semibold">{{ $customer['city'] ?? $inquiry->client?->city ?? '—' }}</div>
                                 </div>
+                                <div class="col-sm-6 col-md-4">
+                                    <div class="text-muted small">Numéro CIN / CNI</div>
+                                    <div class="fw-bold font-monospace text-primary">{{ $customer['cin'] ?? $identityDocs['cin_number'] ?? '—' }}</div>
+                                </div>
                                 <div class="col-sm-6 col-md-8">
                                     <div class="text-muted small">Adresse</div>
                                     <div class="fw-semibold">{{ $customer['address'] ?? $inquiry->client?->address ?? '—' }}</div>
@@ -356,6 +363,16 @@ $canManage = $isAdmin || $isAssignedCommercial;
                                     <div class="text-muted small">Montant emprunt envisagé</div>
                                     <div class="fw-semibold">{{ isset($financing['estimated_credit']) && is_numeric($financing['estimated_credit']) ? number_format($financing['estimated_credit'], 0, ',', ' ') . ' MAD' : '—' }}</div>
                                 </div>
+                                @if(($financing['mode'] ?? '') === 'cheque' || !empty($chequeDetails))
+                                    <div class="col-sm-6 col-md-4">
+                                        <div class="text-muted small">Numéro du chèque</div>
+                                        <div class="fw-bold font-monospace text-primary">{{ $chequeDetails['cheque_number'] ?? '—' }}</div>
+                                    </div>
+                                    <div class="col-sm-6 col-md-4">
+                                        <div class="text-muted small">Banque émettrice</div>
+                                        <div class="fw-semibold">{{ $chequeDetails['cheque_bank'] ?? '—' }}</div>
+                                    </div>
+                                @endif
                             </div>
                         </div>
 
@@ -495,6 +512,12 @@ $canManage = $isAdmin || $isAssignedCommercial;
                                         <div class="text-muted small">Email</div>
                                         <div class="fw-semibold">{{ $coAcquirer['email'] ?? '—' }}</div>
                                     </div>
+                                    @if(!empty($coAcquirer['cin_number']))
+                                        <div class="col-sm-6 col-md-3">
+                                            <div class="text-muted small">Numéro CIN</div>
+                                            <div class="fw-bold font-monospace text-primary">{{ $coAcquirer['cin_number'] }}</div>
+                                        </div>
+                                    @endif
                                     <div class="col-sm-6 col-md-3">
                                         <div class="text-muted small">Déclaration de mandat / accord</div>
                                         <div class="fw-semibold">
@@ -543,10 +566,220 @@ $canManage = $isAdmin || $isAssignedCommercial;
                             </div>
                         </div>
 
-                        {{-- 9. Consentements & Traçabilité --}}
+                        {{-- 9. Pièces justificatives & Documents d'identité (CIN & Chèque) --}}
+                        @php
+                            $cinRecto = $identityDocs['cin_recto'] ?? null;
+                            $cinVerso = $identityDocs['cin_verso'] ?? null;
+                            $cinNum = $identityDocs['cin_number'] ?? $customer['cin'] ?? null;
+                            $coCinRecto = $coAcquirer['cin_recto_path'] ?? null;
+                            $coCinVerso = $coAcquirer['cin_verso_path'] ?? null;
+                            $coCinNum = $coAcquirer['cin_number'] ?? null;
+                            $chequeImg = $chequeDetails['cheque_image'] ?? null;
+                            $hasAnyDocs = $cinRecto || $cinVerso || $cinNum || $coCinRecto || $coCinVerso || $chequeImg;
+                        @endphp
+                        @if($hasAnyDocs)
+                            <div class="mb-4 pb-4 border-bottom">
+                                <h6 class="text-uppercase text-muted fw-bold small mb-3 d-flex align-items-center gap-2">
+                                    <i class="ri-attachment-2 text-primary"></i> 9. Pièces justificatives & Documents d'identité
+                                </h6>
+                                <div class="row g-3">
+                                    {{-- CIN Demandeur Principal --}}
+                                    @if($cinRecto || $cinVerso || $cinNum)
+                                        <div class="col-12">
+                                            <div class="d-flex align-items-center gap-2 mb-2">
+                                                <i class="ri-id-card-line text-primary fs-5"></i>
+                                                <strong class="text-navy">Carte d'Identité Nationale (Demandeur principal)</strong>
+                                                @if($cinNum)
+                                                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle font-monospace">{{ $cinNum }}</span>
+                                                @endif
+                                            </div>
+                                            <div class="row g-3">
+                                                @if($cinRecto)
+                                                    @php
+                                                        $isPdfRecto = str_ends_with(strtolower($cinRecto), '.pdf');
+                                                        $urlRecto = asset('storage/' . $cinRecto);
+                                                    @endphp
+                                                    <div class="col-sm-6 col-md-4">
+                                                        <div class="card h-100 border shadow-none" style="background:#f8fafc;">
+                                                            <div class="card-header bg-transparent py-2 px-3 border-bottom d-flex justify-content-between align-items-center">
+                                                                <small class="fw-semibold text-navy"><i class="ri-file-user-line me-1 text-primary"></i>Face avant (Recto)</small>
+                                                                <a href="{{ $urlRecto }}" target="_blank" class="btn btn-sm btn-outline-primary py-0 px-2" style="font-size:0.75rem;">
+                                                                    <i class="ri-external-link-line me-1"></i>Ouvrir
+                                                                </a>
+                                                            </div>
+                                                            <div class="card-body p-2 text-center d-flex align-items-center justify-content-center" style="min-height:140px;">
+                                                                @if($isPdfRecto)
+                                                                    <div>
+                                                                        <i class="ri-file-pdf-2-line text-danger" style="font-size:3rem;"></i>
+                                                                        <div class="small text-muted mt-1">Fichier PDF</div>
+                                                                    </div>
+                                                                @else
+                                                                    <a href="{{ $urlRecto }}" target="_blank">
+                                                                        <img src="{{ $urlRecto }}" alt="CIN Recto" class="img-fluid rounded border" style="max-height:130px; object-fit:contain;">
+                                                                    </a>
+                                                                @endif
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                @endif
+
+                                                @if($cinVerso)
+                                                    @php
+                                                        $isPdfVerso = str_ends_with(strtolower($cinVerso), '.pdf');
+                                                        $urlVerso = asset('storage/' . $cinVerso);
+                                                    @endphp
+                                                    <div class="col-sm-6 col-md-4">
+                                                        <div class="card h-100 border shadow-none" style="background:#f8fafc;">
+                                                            <div class="card-header bg-transparent py-2 px-3 border-bottom d-flex justify-content-between align-items-center">
+                                                                <small class="fw-semibold text-navy"><i class="ri-file-user-line me-1 text-primary"></i>Face arrière (Verso)</small>
+                                                                <a href="{{ $urlVerso }}" target="_blank" class="btn btn-sm btn-outline-primary py-0 px-2" style="font-size:0.75rem;">
+                                                                    <i class="ri-external-link-line me-1"></i>Ouvrir
+                                                                </a>
+                                                            </div>
+                                                            <div class="card-body p-2 text-center d-flex align-items-center justify-content-center" style="min-height:140px;">
+                                                                @if($isPdfVerso)
+                                                                    <div>
+                                                                        <i class="ri-file-pdf-2-line text-danger" style="font-size:3rem;"></i>
+                                                                        <div class="small text-muted mt-1">Fichier PDF</div>
+                                                                    </div>
+                                                                @else
+                                                                    <a href="{{ $urlVerso }}" target="_blank">
+                                                                        <img src="{{ $urlVerso }}" alt="CIN Verso" class="img-fluid rounded border" style="max-height:130px; object-fit:contain;">
+                                                                    </a>
+                                                                @endif
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                @endif
+                                            </div>
+                                        </div>
+                                    @endif
+
+                                    {{-- CIN Co-acquéreur --}}
+                                    @if($coCinRecto || $coCinVerso || $coCinNum)
+                                        <div class="col-12 mt-3">
+                                            <div class="d-flex align-items-center gap-2 mb-2">
+                                                <i class="ri-id-card-line text-primary fs-5"></i>
+                                                <strong class="text-navy">Carte d'Identité Nationale (Co-acquéreur)</strong>
+                                                @if($coCinNum)
+                                                    <span class="badge bg-secondary-subtle text-secondary border font-monospace">{{ $coCinNum }}</span>
+                                                @endif
+                                            </div>
+                                            <div class="row g-3">
+                                                @if($coCinRecto)
+                                                    @php
+                                                        $isPdfCoRecto = str_ends_with(strtolower($coCinRecto), '.pdf');
+                                                        $urlCoRecto = asset('storage/' . $coCinRecto);
+                                                    @endphp
+                                                    <div class="col-sm-6 col-md-4">
+                                                        <div class="card h-100 border shadow-none" style="background:#f8fafc;">
+                                                            <div class="card-header bg-transparent py-2 px-3 border-bottom d-flex justify-content-between align-items-center">
+                                                                <small class="fw-semibold text-navy"><i class="ri-file-user-line me-1 text-primary"></i>Co-acquéreur — Face avant</small>
+                                                                <a href="{{ $urlCoRecto }}" target="_blank" class="btn btn-sm btn-outline-primary py-0 px-2" style="font-size:0.75rem;">
+                                                                    <i class="ri-external-link-line me-1"></i>Ouvrir
+                                                                </a>
+                                                            </div>
+                                                            <div class="card-body p-2 text-center d-flex align-items-center justify-content-center" style="min-height:140px;">
+                                                                @if($isPdfCoRecto)
+                                                                    <div>
+                                                                        <i class="ri-file-pdf-2-line text-danger" style="font-size:3rem;"></i>
+                                                                        <div class="small text-muted mt-1">Fichier PDF</div>
+                                                                    </div>
+                                                                @else
+                                                                    <a href="{{ $urlCoRecto }}" target="_blank">
+                                                                        <img src="{{ $urlCoRecto }}" alt="CIN Co-acquéreur Recto" class="img-fluid rounded border" style="max-height:130px; object-fit:contain;">
+                                                                    </a>
+                                                                @endif
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                @endif
+
+                                                @if($coCinVerso)
+                                                    @php
+                                                        $isPdfCoVerso = str_ends_with(strtolower($coCinVerso), '.pdf');
+                                                        $urlCoVerso = asset('storage/' . $coCinVerso);
+                                                    @endphp
+                                                    <div class="col-sm-6 col-md-4">
+                                                        <div class="card h-100 border shadow-none" style="background:#f8fafc;">
+                                                            <div class="card-header bg-transparent py-2 px-3 border-bottom d-flex justify-content-between align-items-center">
+                                                                <small class="fw-semibold text-navy"><i class="ri-file-user-line me-1 text-primary"></i>Co-acquéreur — Face arrière</small>
+                                                                <a href="{{ $urlCoVerso }}" target="_blank" class="btn btn-sm btn-outline-primary py-0 px-2" style="font-size:0.75rem;">
+                                                                    <i class="ri-external-link-line me-1"></i>Ouvrir
+                                                                </a>
+                                                            </div>
+                                                            <div class="card-body p-2 text-center d-flex align-items-center justify-content-center" style="min-height:140px;">
+                                                                @if($isPdfCoVerso)
+                                                                    <div>
+                                                                        <i class="ri-file-pdf-2-line text-danger" style="font-size:3rem;"></i>
+                                                                        <div class="small text-muted mt-1">Fichier PDF</div>
+                                                                    </div>
+                                                                @else
+                                                                    <a href="{{ $urlCoVerso }}" target="_blank">
+                                                                        <img src="{{ $urlCoVerso }}" alt="CIN Co-acquéreur Verso" class="img-fluid rounded border" style="max-height:130px; object-fit:contain;">
+                                                                    </a>
+                                                                @endif
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                @endif
+                                            </div>
+                                        </div>
+                                    @endif
+
+                                    {{-- Chèque bancaire --}}
+                                    @if($chequeImg || !empty($chequeDetails['cheque_number']))
+                                        <div class="col-12 mt-3">
+                                            <div class="d-flex align-items-center gap-2 mb-2">
+                                                <i class="ri-bank-card-line text-success fs-5"></i>
+                                                <strong class="text-navy">Justificatif de paiement par chèque</strong>
+                                                @if(!empty($chequeDetails['cheque_number']))
+                                                    <span class="badge bg-success-subtle text-success border border-success-subtle font-monospace">N° {{ $chequeDetails['cheque_number'] }}</span>
+                                                @endif
+                                                @if(!empty($chequeDetails['cheque_bank']))
+                                                    <span class="badge bg-light text-dark border">{{ $chequeDetails['cheque_bank'] }}</span>
+                                                @endif
+                                            </div>
+                                            @if($chequeImg)
+                                                @php
+                                                    $isPdfCheque = str_ends_with(strtolower($chequeImg), '.pdf');
+                                                    $urlCheque = asset('storage/' . $chequeImg);
+                                                @endphp
+                                                <div class="row g-3">
+                                                    <div class="col-sm-6 col-md-4">
+                                                        <div class="card h-100 border shadow-none" style="background:#f8fafc;">
+                                                            <div class="card-header bg-transparent py-2 px-3 border-bottom d-flex justify-content-between align-items-center">
+                                                                <small class="fw-semibold text-navy"><i class="ri-file-image-line me-1 text-success"></i>Copie du chèque</small>
+                                                                <a href="{{ $urlCheque }}" target="_blank" class="btn btn-sm btn-outline-success py-0 px-2" style="font-size:0.75rem;">
+                                                                    <i class="ri-external-link-line me-1"></i>Ouvrir
+                                                                </a>
+                                                            </div>
+                                                            <div class="card-body p-2 text-center d-flex align-items-center justify-content-center" style="min-height:140px;">
+                                                                @if($isPdfCheque)
+                                                                    <div>
+                                                                        <i class="ri-file-pdf-2-line text-danger" style="font-size:3rem;"></i>
+                                                                        <div class="small text-muted mt-1">Fichier PDF</div>
+                                                                    </div>
+                                                                @else
+                                                                    <a href="{{ $urlCheque }}" target="_blank">
+                                                                        <img src="{{ $urlCheque }}" alt="Chèque" class="img-fluid rounded border" style="max-height:130px; object-fit:contain;">
+                                                                    </a>
+                                                                @endif
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            @endif
+                                        </div>
+                                    @endif
+                                </div>
+                            </div>
+                        @endif
+
+                        {{-- 10. Consentements & Traçabilité --}}
                         <div>
                             <h6 class="text-uppercase text-muted fw-bold small mb-3 d-flex align-items-center gap-2">
-                                <i class="ri-shield-check-line text-primary"></i> 9. Consentements & Traçabilité
+                                <i class="ri-shield-check-line text-primary"></i> 10. Consentements & Traçabilité
                             </h6>
                             <div class="row g-3">
                                 <div class="col-sm-6 col-md-4">

@@ -68,7 +68,8 @@ class DashboardController extends Controller
             ->whereNotNull('property_id')
             ->where(function ($q) use ($user, $client) {
                 if ($client) {
-                    $q->where('client_id', $client->id);
+                    $q->where('client_id', $client->id)
+                        ->orWhere('details->account->user_id', $user->id);
                 } else {
                     $q->where('details->account->user_id', $user->id);
                 }
@@ -84,39 +85,41 @@ class DashboardController extends Controller
         $inquiries = $query->paginate(12)->withQueryString();
 
         // Pour chaque Inquiry, charger la transaction éligible associée s'il en existe une
-        $inquiries->getCollection()->transform(function ($inq) use ($client) {
+        $eligibleStatuses = [
+            Transaction::STATUS_RESERVATION,
+            Transaction::STATUS_CONTRAT_SIGNE,
+            Transaction::STATUS_PAIEMENT,
+            Transaction::STATUS_VENDU,
+        ];
+
+        $inquiries->getCollection()->transform(function ($inq) use ($client, $user, $eligibleStatuses) {
             $inq->eligible_transaction = null;
             $inq->signed_document = null;
 
-            if ($client && $inq->property_id) {
-                $eligibleStatuses = [
-                    Transaction::STATUS_RESERVATION,
-                    Transaction::STATUS_CONTRAT_SIGNE,
-                    Transaction::STATUS_PAIEMENT,
-                    Transaction::STATUS_VENDU,
-                ];
+            $resolvedClient = $client ?? $inq->client ?? ($inq->client_id ? Client::find($inq->client_id) : null);
 
+            if ($inq->property_id && ($resolvedClient || $user)) {
                 $tx = null;
 
-                // P1.5: 1. Chercher d'abord par lien direct exact transaction.inquiry_id si la colonne existe
+                // 1. Chercher d'abord par lien direct exact transaction.inquiry_id si la colonne existe
                 if (self::hasInquiryIdColumn()) {
-                    $tx = Transaction::where('client_id', $client->id)
-                        ->where('inquiry_id', $inq->id)
-                        ->whereIn('status', $eligibleStatuses)
-                        ->first();
+                    $txQuery = Transaction::where('inquiry_id', $inq->id)
+                        ->whereIn('status', $eligibleStatuses);
+
+                    if ($resolvedClient) {
+                        $txQuery->where('client_id', $resolvedClient->id);
+                    }
+                    $tx = $txQuery->first();
                 }
 
-                // P1.5: 2. Fallback pour transactions historiques ou avant migration de colonne :
-                // Réconciliation sans ambiguïté uniquement si exactement 1 transaction correspondante existe
-                if (! $tx) {
-                    $matchingTxs = Transaction::where('client_id', $client->id)
+                // 2. Si non trouvé par inquiry_id direct, vérifier si ce client détient une transaction active sur ce même bien
+                // (ex: si le client a soumis plusieurs demandes d'achat/réservation sur le même appartement et qu'une seule a été approuvée)
+                if (! $tx && $resolvedClient) {
+                    $tx = Transaction::where('client_id', $resolvedClient->id)
                         ->where('property_id', $inq->property_id)
                         ->whereIn('status', $eligibleStatuses)
-                        ->get();
-
-                    if ($matchingTxs->count() === 1) {
-                        $tx = $matchingTxs->first();
-                    }
+                        ->latest()
+                        ->first();
                 }
 
                 if ($tx) {
@@ -274,7 +277,7 @@ class DashboardController extends Controller
             $inquiry = $transaction->inquiry;
         }
 
-        // 2. Fallback pour transactions historiques ou avant migration : réconciliation sans ambiguïté uniquement
+        // 2. Fallback pour transactions historiques ou avant migration : réconciliation sans ambiguïté
         if (! $inquiry && $transaction->client_id && $transaction->property_id) {
             $matchingInquiries = Inquiry::query()
                 ->where('client_id', $transaction->client_id)
@@ -284,6 +287,12 @@ class DashboardController extends Controller
 
             if ($matchingInquiries->count() === 1) {
                 $inquiry = $matchingInquiries->first();
+            } else {
+                // Prioriser la demande validée commercialement
+                $inquiry = $matchingInquiries->first(function ($item) use ($transaction) {
+                    return data_get($item->details, 'commercial_validation.transaction_id') == $transaction->id
+                        || data_get($item->details, 'commercial_validation.status') === 'approved';
+                }) ?? $matchingInquiries->first();
             }
         }
 
@@ -487,16 +496,13 @@ class DashboardController extends Controller
                 ->first();
         }
 
-        // 2. Fallback pour transactions historiques ou avant migration : réconciliation sans ambiguïté uniquement
+        // 2. Si la demande spécifique n'a pas de lien direct mais que ce client détient une transaction active sur ce même bien
         if (! $eligibleTx && $client && $inquiry->property_id) {
-            $candidates = Transaction::where('client_id', $client->id)
+            $eligibleTx = Transaction::where('client_id', $client->id)
                 ->where('property_id', $inquiry->property_id)
                 ->whereIn('status', $eligibleStatuses)
-                ->get();
-
-            if ($candidates->count() === 1) {
-                $eligibleTx = $candidates->first();
-            }
+                ->latest()
+                ->first();
         }
 
         if ($eligibleTx) {

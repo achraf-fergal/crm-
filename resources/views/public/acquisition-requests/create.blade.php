@@ -403,6 +403,7 @@
                     method="POST"
                     action="{{ route('public.acquisition-requests.store-by-reference', ['reference' => $property->reference]) }}"
                     id="acquisitionForm"
+                    enctype="multipart/form-data"
                     novalidate
                 >
                     @csrf
@@ -605,6 +606,62 @@
                                     <div class="invalid-feedback">{{ $message }}</div>
                                 @enderror
                             </div>
+
+                            {{-- CIN / CNI --}}
+                            <div class="col-12 mt-3">
+                                <hr class="my-2">
+                                <h3 class="h6 text-navy mb-3"><i class="ri-id-card-line me-1 text-gold"></i>Pièce d'identité (CIN / CNI)</h3>
+                            </div>
+
+                            <div class="col-md-4 acquisition-field">
+                                <label for="cinNumber">Numéro CIN / CNI <span class="required-star">*</span></label>
+                                <input
+                                    type="text"
+                                    name="cin_number"
+                                    id="cinNumber"
+                                    class="form-control text-uppercase @error('cin_number') is-invalid @enderror"
+                                    value="{{ old('cin_number') }}"
+                                    maxlength="30"
+                                    placeholder="Ex : AB123456"
+                                    required
+                                    style="text-transform:uppercase"
+                                >
+                                @error('cin_number')
+                                    <div class="invalid-feedback">{{ $message }}</div>
+                                @enderror
+                            </div>
+
+                            <div class="col-md-4 acquisition-field">
+                                <label for="cinRecto">Face avant — Recto <span class="required-star">*</span></label>
+                                <input
+                                    type="file"
+                                    name="cin_recto"
+                                    id="cinRecto"
+                                    class="form-control @error('cin_recto') is-invalid @enderror"
+                                    accept="image/jpeg,image/png,image/jpg,application/pdf"
+                                    required
+                                >
+                                <small class="text-muted-custom">JPEG, PNG ou PDF – max 5 Mo</small>
+                                @error('cin_recto')
+                                    <div class="invalid-feedback">{{ $message }}</div>
+                                @enderror
+                            </div>
+
+                            <div class="col-md-4 acquisition-field">
+                                <label for="cinVerso">Face arrière — Verso <span class="required-star">*</span></label>
+                                <input
+                                    type="file"
+                                    name="cin_verso"
+                                    id="cinVerso"
+                                    class="form-control @error('cin_verso') is-invalid @enderror"
+                                    accept="image/jpeg,image/png,image/jpg,application/pdf"
+                                    required
+                                >
+                                <small class="text-muted-custom">JPEG, PNG ou PDF – max 5 Mo</small>
+                                @error('cin_verso')
+                                    <div class="invalid-feedback">{{ $message }}</div>
+                                @enderror
+                            </div>
                         </div>
                     </section>
 
@@ -709,6 +766,9 @@
                                 <option value="mixed" {{ $financingMode === 'mixed' ? 'selected' : '' }}>
                                     Financement mixte (Apport + Crédit)
                                 </option>
+                                <option value="cheque" {{ $financingMode === 'cheque' ? 'selected' : '' }}>
+                                    Paiement par chèque (شيك bancaire / certifié)
+                                </option>
                             </select>
                         </div>
 
@@ -796,6 +856,61 @@
                             @error('estimated_budget')
                                 <div class="invalid-feedback">{{ $message }}</div>
                             @enderror
+                        </div>
+                        {{-- Champ chèque (si financing_mode = cheque) --}}
+                        <div id="chequeFields" class="acquisition-subsection mt-3" style="display:none">
+                            <h3 class="h6 mb-3 text-navy"><i class="ri-bank-card-line me-1 text-gold"></i>Informations du chèque</h3>
+                            <div class="row">
+                                <div class="col-md-6 acquisition-field">
+                                    <label for="chequeNumber">Numéro de chèque</label>
+                                    <input
+                                        type="text"
+                                        name="cheque_number"
+                                        id="chequeNumber"
+                                        class="form-control cheque-input @error('cheque_number') is-invalid @enderror"
+                                        value="{{ old('cheque_number') }}"
+                                        maxlength="50"
+                                        placeholder="Ex : 0012345"
+                                        disabled
+                                    >
+                                    @error('cheque_number')
+                                        <div class="invalid-feedback">{{ $message }}</div>
+                                    @enderror
+                                </div>
+
+                                <div class="col-md-6 acquisition-field">
+                                    <label for="chequeBank">Banque émettrice</label>
+                                    <input
+                                        type="text"
+                                        name="cheque_bank"
+                                        id="chequeBank"
+                                        class="form-control cheque-input @error('cheque_bank') is-invalid @enderror"
+                                        value="{{ old('cheque_bank') }}"
+                                        maxlength="190"
+                                        placeholder="Ex : Attijariwafa, CIH, BCP..."
+                                        disabled
+                                    >
+                                    @error('cheque_bank')
+                                        <div class="invalid-feedback">{{ $message }}</div>
+                                    @enderror
+                                </div>
+
+                                <div class="col-12 acquisition-field mb-0">
+                                    <label for="chequeImage">Photo / Scan du chèque <span class="required-star">*</span></label>
+                                    <input
+                                        type="file"
+                                        name="cheque_image"
+                                        id="chequeImage"
+                                        class="form-control cheque-input @error('cheque_image') is-invalid @enderror"
+                                        accept="image/jpeg,image/png,image/jpg,application/pdf"
+                                        disabled
+                                    >
+                                    <small class="text-muted-custom">JPEG, PNG ou PDF – max 5 Mo</small>
+                                    @error('cheque_image')
+                                        <div class="invalid-feedback">{{ $message }}</div>
+                                    @enderror
+                                </div>
+                            </div>
                         </div>
                     </section>
 
@@ -1110,6 +1225,61 @@
                                     @enderror
                                 </div>
 
+
+                                <div class="col-12 mt-2">
+                                    <hr class="my-2">
+                                    <h4 class="h6 text-navy mb-3"><i class="ri-id-card-line me-1 text-gold"></i>CIN du co-acquéreur</h4>
+                                </div>
+
+                                <div class="col-md-4 acquisition-field">
+                                    <label for="coCinNumber">Numéro CIN / CNI <span class="required-star">*</span></label>
+                                    <input
+                                        type="text"
+                                        name="co_cin_number"
+                                        id="coCinNumber"
+                                        class="form-control text-uppercase co-input @error('co_cin_number') is-invalid @enderror"
+                                        value="{{ old('co_cin_number') }}"
+                                        maxlength="30"
+                                        placeholder="Ex : AB123456"
+                                        disabled
+                                        style="text-transform:uppercase"
+                                    >
+                                    @error('co_cin_number')
+                                        <div class="invalid-feedback">{{ $message }}</div>
+                                    @enderror
+                                </div>
+
+                                <div class="col-md-4 acquisition-field">
+                                    <label for="coCinRecto">Face avant — Recto <span class="required-star">*</span></label>
+                                    <input
+                                        type="file"
+                                        name="co_cin_recto"
+                                        id="coCinRecto"
+                                        class="form-control co-input @error('co_cin_recto') is-invalid @enderror"
+                                        accept="image/jpeg,image/png,image/jpg,application/pdf"
+                                        disabled
+                                    >
+                                    <small class="text-muted-custom">JPEG, PNG ou PDF – max 5 Mo</small>
+                                    @error('co_cin_recto')
+                                        <div class="invalid-feedback">{{ $message }}</div>
+                                    @enderror
+                                </div>
+
+                                <div class="col-md-4 acquisition-field">
+                                    <label for="coCinVerso">Face arrière — Verso <span class="required-star">*</span></label>
+                                    <input
+                                        type="file"
+                                        name="co_cin_verso"
+                                        id="coCinVerso"
+                                        class="form-control co-input @error('co_cin_verso') is-invalid @enderror"
+                                        accept="image/jpeg,image/png,image/jpg,application/pdf"
+                                        disabled
+                                    >
+                                    <small class="text-muted-custom">JPEG, PNG ou PDF – max 5 Mo</small>
+                                    @error('co_cin_verso')
+                                        <div class="invalid-feedback">{{ $message }}</div>
+                                    @enderror
+                                </div>
                                 <div class="col-12 acquisition-field mb-0">
                                     <div class="form-check">
                                         <input
@@ -1278,6 +1448,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
     const financingMode = document.getElementById('financingMode');
     const financingFields = document.getElementById('financingFields');
+    const chequeFields = document.getElementById('chequeFields');
 
     const coAcquirerToggle = document.getElementById('hasCoAcquirer');
     const coAcquirerFields = document.getElementById('coAcquirerFields');
@@ -1319,9 +1490,20 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     function toggleFinancingFields() {
-        const show = ['bank_credit', 'mixed'].includes(financingMode.value);
-        financingFields.style.display = show ? 'block' : 'none';
-        financingFields.querySelectorAll('input, select').forEach(el => el.disabled = !show);
+        const mode = financingMode.value;
+        const showCredit = ['bank_credit', 'mixed'].includes(mode);
+        const showCheque = mode === 'cheque';
+
+        financingFields.style.display = showCredit ? 'block' : 'none';
+        financingFields.querySelectorAll('input, select').forEach(el => el.disabled = !showCredit);
+
+        if (chequeFields) {
+            chequeFields.style.display = showCheque ? 'block' : 'none';
+            chequeFields.querySelectorAll('.cheque-input').forEach(el => {
+                el.disabled = !showCheque;
+                if (el.id === 'chequeImage') el.required = showCheque;
+            });
+        }
     }
 
     function toggleCoAcquirerFields() {

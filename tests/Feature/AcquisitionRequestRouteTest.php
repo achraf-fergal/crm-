@@ -10,7 +10,9 @@ use App\Models\PropertyStatus;
 use App\Models\PropertyType;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class AcquisitionRequestRouteTest extends TestCase
@@ -26,6 +28,8 @@ class AcquisitionRequestRouteTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        Storage::fake('public');
 
         config([
             'services.maquette.base_url' => 'https://maquette.test/api',
@@ -196,13 +200,16 @@ class AcquisitionRequestRouteTest extends TestCase
             'purchase_readiness' => 'ready_to_proceed',
             'preferred_contact_method' => 'phone',
             'privacy_consent' => 1,
+            'cin_number' => 'AB123456',
+            'cin_recto' => UploadedFile::fake()->create('cin_recto.pdf', 100, 'application/pdf'),
+            'cin_verso' => UploadedFile::fake()->create('cin_verso.pdf', 100, 'application/pdf'),
         ]);
 
         $response->assertRedirect(route('public.properties.show', 'APT-200'));
 
         $property->refresh();
-        $this->assertSame((int) $reservedStatus->id, (int) $property->property_status_id);
-        $this->assertSame('reserved', $property->propertyStatus->code);
+        $this->assertSame((int) $this->availableStatus->id, (int) $property->property_status_id);
+        $this->assertSame('available', $property->propertyStatus->code);
     }
 
     public function test_getting_maquette_acquisition_request_redirects_to_create_form(): void
@@ -247,13 +254,16 @@ class AcquisitionRequestRouteTest extends TestCase
             'reservation_appointment_requested' => 'no',
             'preferred_contact_method' => 'phone',
             'privacy_consent' => 1,
+            'cin_number' => 'AB123456',
+            'cin_recto' => UploadedFile::fake()->create('cin_recto.pdf', 100, 'application/pdf'),
+            'cin_verso' => UploadedFile::fake()->create('cin_verso.pdf', 100, 'application/pdf'),
         ]);
 
         $response->assertRedirect(route('public.properties.show', 'APT-200'));
 
         $property->refresh();
-        $this->assertSame((int) $reservedStatus->id, (int) $property->property_status_id);
-        $this->assertSame('reserved', $property->propertyStatus->code);
+        $this->assertSame((int) $this->availableStatus->id, (int) $property->property_status_id);
+        $this->assertSame('available', $property->propertyStatus->code);
     }
 
     public function test_submitting_form_as_super_admin_works_and_syncs(): void
@@ -289,12 +299,16 @@ class AcquisitionRequestRouteTest extends TestCase
             'purchase_readiness' => 'ready_to_proceed',
             'preferred_contact_method' => 'phone',
             'privacy_consent' => 1,
+            'cin_number' => 'AB123456',
+            'cin_recto' => UploadedFile::fake()->create('cin_recto.pdf', 100, 'application/pdf'),
+            'cin_verso' => UploadedFile::fake()->create('cin_verso.pdf', 100, 'application/pdf'),
         ]);
 
         $response->assertRedirect(route('public.properties.show', 'APT-200'));
 
         $property->refresh();
-        $this->assertSame((int) $reservedStatus->id, (int) $property->property_status_id);
+        $this->assertSame((int) $this->availableStatus->id, (int) $property->property_status_id);
+        $this->assertSame('available', $property->propertyStatus->code);
     }
 
     public function test_submitting_form_with_large_budget_does_not_overflow_database(): void
@@ -332,6 +346,9 @@ class AcquisitionRequestRouteTest extends TestCase
             'purchase_readiness' => 'ready_to_proceed',
             'preferred_contact_method' => 'phone',
             'privacy_consent' => 1,
+            'cin_number' => 'AB123456',
+            'cin_recto' => UploadedFile::fake()->create('cin_recto.pdf', 100, 'application/pdf'),
+            'cin_verso' => UploadedFile::fake()->create('cin_verso.pdf', 100, 'application/pdf'),
         ]);
 
         $response->assertRedirect(route('public.properties.show', 'APT-200'));
@@ -392,6 +409,9 @@ class AcquisitionRequestRouteTest extends TestCase
             'message' => 'Nous souhaitons visiter et signer dès que possible.',
             'privacy_consent' => 1,
             'marketing_consent' => 1,
+            'cin_number' => 'AB123456',
+            'cin_recto' => UploadedFile::fake()->create('cin_recto.pdf', 100, 'application/pdf'),
+            'cin_verso' => UploadedFile::fake()->create('cin_verso.pdf', 100, 'application/pdf'),
         ];
 
         $response = $this->post(route('public.acquisition-requests.store-by-reference', 'APT-200'), $payload);
@@ -403,6 +423,12 @@ class AcquisitionRequestRouteTest extends TestCase
         $this->assertSame('purchase', $inquiry->inquiry_type);
         $this->assertSame('2.0', $inquiry->details['schema_version']);
         $this->assertSame('Karim', $inquiry->details['customer']['first_name']);
+        $this->assertSame('AB123456', $inquiry->details['customer']['cin']);
+        $this->assertSame('AB123456', $inquiry->details['identity_documents']['cin_number']);
+        $this->assertNotNull($inquiry->details['identity_documents']['cin_recto']);
+        $this->assertNotNull($inquiry->details['identity_documents']['cin_verso']);
+        Storage::disk('public')->assertExists($inquiry->details['identity_documents']['cin_recto']);
+        Storage::disk('public')->assertExists($inquiry->details['identity_documents']['cin_verso']);
         $this->assertSame('+212522000000', $inquiry->details['customer']['secondary_phone']);
         $this->assertSame('ar', $inquiry->details['customer']['communication_language']);
         $this->assertSame('primary_residence', $inquiry->details['purchase']['purpose']);
@@ -452,6 +478,9 @@ class AcquisitionRequestRouteTest extends TestCase
             'preferred_contact_method' => 'phone',
             'preferred_contact_time' => 'morning',
             'privacy_consent' => 1,
+            'cin_number' => 'CD654321',
+            'cin_recto' => UploadedFile::fake()->create('cin_recto.pdf', 100, 'application/pdf'),
+            'cin_verso' => UploadedFile::fake()->create('cin_verso.pdf', 100, 'application/pdf'),
         ];
 
         $response = $this->post(route('public.acquisition-requests.store-by-reference', 'APT-200'), $payload);
@@ -780,6 +809,9 @@ class AcquisitionRequestRouteTest extends TestCase
             'purchase_readiness' => 'ready_to_proceed',
             'preferred_contact_method' => 'phone',
             'privacy_consent' => 1,
+            'cin_number' => 'AB123456',
+            'cin_recto' => UploadedFile::fake()->create('cin_recto.pdf', 100, 'application/pdf'),
+            'cin_verso' => UploadedFile::fake()->create('cin_verso.pdf', 100, 'application/pdf'),
             // Valeurs parasites de la branche inactive
             'reservation_timeline' => 'immediately',
             'reservation_message' => 'Parasite reservation message',
@@ -833,5 +865,163 @@ class AcquisitionRequestRouteTest extends TestCase
         $response->assertOk();
         $response->assertSee('Ancien Client');
         $response->assertSee('+212600000099');
+    }
+
+    public function test_validation_rejects_missing_cin_fields(): void
+    {
+        $property = $this->createProperty('APT-200');
+
+        Http::fake([
+            'https://maquette.test/api/apartments/APT-200' => Http::response($this->apartmentPayload('APT-200'), 200),
+        ]);
+
+        $payload = [
+            'acquisition_type' => 'purchase',
+            'first_name' => 'John',
+            'last_name' => 'Doe',
+            'phone' => '+212600000000',
+            'buyer_type' => 'individual',
+            'financing_mode' => 'cash',
+            'purchase_purpose' => 'primary_residence',
+            'purchase_timeline' => 'immediately',
+            'current_property_to_sell' => 'no',
+            'needs_financing_assistance' => 'no',
+            'purchase_readiness' => 'ready_to_proceed',
+            'preferred_contact_method' => 'phone',
+            'privacy_consent' => 1,
+            // CIN missing
+        ];
+
+        $response = $this->post(route('public.acquisition-requests.store-by-reference', 'APT-200'), $payload);
+
+        $response->assertSessionHasErrors(['cin_number', 'cin_recto', 'cin_verso']);
+    }
+
+    public function test_validation_requires_cheque_image_when_financing_mode_is_cheque(): void
+    {
+        $property = $this->createProperty('APT-200');
+
+        Http::fake([
+            'https://maquette.test/api/apartments/APT-200' => Http::response($this->apartmentPayload('APT-200'), 200),
+        ]);
+
+        $payload = [
+            'acquisition_type' => 'purchase',
+            'first_name' => 'John',
+            'last_name' => 'Doe',
+            'phone' => '+212600000000',
+            'buyer_type' => 'individual',
+            'financing_mode' => 'cheque',
+            'purchase_purpose' => 'primary_residence',
+            'purchase_timeline' => 'immediately',
+            'current_property_to_sell' => 'no',
+            'needs_financing_assistance' => 'no',
+            'purchase_readiness' => 'ready_to_proceed',
+            'preferred_contact_method' => 'phone',
+            'privacy_consent' => 1,
+            'cin_number' => 'AB123456',
+            'cin_recto' => UploadedFile::fake()->create('cin_recto.pdf', 100, 'application/pdf'),
+            'cin_verso' => UploadedFile::fake()->create('cin_verso.pdf', 100, 'application/pdf'),
+            // cheque_image is missing
+        ];
+
+        $response = $this->post(route('public.acquisition-requests.store-by-reference', 'APT-200'), $payload);
+
+        $response->assertSessionHasErrors(['cheque_image']);
+    }
+
+    public function test_submitting_form_with_cheque_financing_uploads_files_and_records_in_details(): void
+    {
+        $property = $this->createProperty('APT-200');
+
+        Http::fake([
+            'https://maquette.test/api/apartments/APT-200' => Http::response($this->apartmentPayload('APT-200'), 200),
+        ]);
+
+        $payload = [
+            'acquisition_type' => 'purchase',
+            'first_name' => 'Samir',
+            'last_name' => 'Tazi',
+            'phone' => '+212600000000',
+            'buyer_type' => 'individual',
+            'financing_mode' => 'cheque',
+            'cheque_number' => 'CHQ-987654',
+            'cheque_bank' => 'Attijariwafa Bank',
+            'cheque_image' => UploadedFile::fake()->create('cheque.pdf', 200, 'application/pdf'),
+            'purchase_purpose' => 'primary_residence',
+            'purchase_timeline' => 'immediately',
+            'current_property_to_sell' => 'no',
+            'needs_financing_assistance' => 'no',
+            'purchase_readiness' => 'ready_to_proceed',
+            'preferred_contact_method' => 'phone',
+            'privacy_consent' => 1,
+            'cin_number' => 'BE998877',
+            'cin_recto' => UploadedFile::fake()->create('cin_recto.pdf', 100, 'application/pdf'),
+            'cin_verso' => UploadedFile::fake()->create('cin_verso.pdf', 100, 'application/pdf'),
+        ];
+
+        $response = $this->post(route('public.acquisition-requests.store-by-reference', 'APT-200'), $payload);
+
+        $response->assertRedirect(route('public.properties.show', 'APT-200'));
+
+        $inquiry = Inquiry::query()->where('property_id', $property->id)->latest()->first();
+        $this->assertNotNull($inquiry);
+        $this->assertSame('cheque', $inquiry->details['financing']['mode']);
+        $this->assertSame('BE998877', $inquiry->details['identity_documents']['cin_number']);
+        $this->assertSame('CHQ-987654', $inquiry->details['cheque_details']['cheque_number']);
+        $this->assertSame('Attijariwafa Bank', $inquiry->details['cheque_details']['cheque_bank']);
+        $this->assertNotNull($inquiry->details['cheque_details']['cheque_image']);
+        Storage::disk('public')->assertExists($inquiry->details['cheque_details']['cheque_image']);
+    }
+
+    public function test_inquiry_show_view_renders_cin_and_cheque_documents(): void
+    {
+        $admin = User::factory()->create(['status' => true]);
+        $admin->assignRole(\Spatie\Permission\Models\Role::findOrCreate('Super Administrateur', 'web'));
+
+        $property = $this->createProperty('APT-200');
+
+        $inquiry = Inquiry::create([
+            'client_id' => null,
+            'assigned_to' => $admin->id,
+            'inquiry_type' => 'purchase',
+            'project_id' => $this->project->id,
+            'property_id' => $property->id,
+            'subject' => "Demande d'achat — APT-200",
+            'message' => 'Dossier avec CIN et Chèque.',
+            'status' => 'new',
+            'details' => [
+                'schema_version' => '2.0',
+                'acquisition_type' => 'purchase',
+                'customer' => [
+                    'first_name' => 'Youssef',
+                    'last_name' => 'Alaoui',
+                    'email' => 'youssef@example.com',
+                    'phone' => '+212612345678',
+                    'cin' => 'WA123456',
+                ],
+                'buyer' => ['type' => 'individual'],
+                'financing' => ['mode' => 'cheque'],
+                'identity_documents' => [
+                    'cin_number' => 'WA123456',
+                    'cin_recto' => 'inquiries/cin/test_recto.pdf',
+                    'cin_verso' => 'inquiries/cin/test_verso.pdf',
+                ],
+                'cheque_details' => [
+                    'cheque_number' => 'CHQ-12345',
+                    'cheque_bank' => 'Banque Populaire',
+                    'cheque_image' => 'inquiries/cheques/test_cheque.pdf',
+                ],
+            ],
+        ]);
+
+        $response = $this->actingAs($admin)->get(route('inquiries.show', $inquiry));
+
+        $response->assertOk();
+        $response->assertSee('WA123456');
+        $response->assertSee('CHQ-12345');
+        $response->assertSee('Banque Populaire');
+        $response->assertSee("9. Pièces justificatives & Documents d'identité", false);
+        $response->assertSee('Paiement par chèque');
     }
 }

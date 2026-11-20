@@ -113,6 +113,16 @@
 <div class="container-fluid py-4 acq-page">
 
     {{-- Alertes de session --}}
+    @if(!empty($missingInquiryIdColumn))
+        <div class="alert alert-warning border-0 shadow-sm d-flex align-items-center gap-2 mb-4" role="alert">
+            <i class="ri-alert-line fs-5 text-warning"></i>
+            <div>
+                <strong>Configuration requise :</strong> La colonne <code>transactions.inquiry_id</code> n'a pas encore été appliquée dans la base de données.
+                L'isolation stricte des transactions est active, mais la liaison directe des contrats requiert l'exécution de la migration.
+            </div>
+        </div>
+    @endif
+
     @if(session('success'))
         <div class="alert alert-success alert-dismissible fade show border-0 shadow-sm d-flex align-items-center gap-2 mb-4" role="alert">
             <i class="ri-checkbox-circle-fill fs-5 text-success"></i>
@@ -136,7 +146,7 @@
                 <i class="ri-shield-check-line text-success me-2"></i>Validations Commerciales — Achats & Réservations
             </h4>
             <p class="text-muted mb-0 small">
-                Donnez votre accord commercial (<strong>موافق / Approuver</strong> ou <strong>غير موافق / Refuser</strong>) pour activer la génération des projets de contrat pour les clients.
+                Donnez votre accord commercial (<strong> Approuver</strong> ou <strong>  Refuser</strong>) pour activer la génération des projets de contrat pour les clients.
             </p>
         </div>
         <div class="d-flex gap-2">
@@ -214,7 +224,7 @@
                         <i class="ri-close-circle-line"></i>
                     </span>
                     <div>
-                        <div class="text-muted small fw-semibold">Refusées (غير موافق)</div>
+                        <div class="text-muted small fw-semibold">Refusées </div>
                         <div class="fs-4 fw-bold text-dark">{{ $rejectedCount }}</div>
                     </div>
                 </div>
@@ -307,8 +317,8 @@
                             $property = $inquiry->property;
                             $validation = $details['commercial_validation'] ?? [];
                             $valStatus = $validation['status'] ?? null;
-                            $hasEligibleTx = (bool) $inquiry->eligible_transaction;
-                            $isApproved = ($valStatus === 'approved') || $hasEligibleTx || ($inquiry->status === 'converted');
+                            $hasExactLinkedTx = $inquiry->eligible_transaction && (int) $inquiry->eligible_transaction->inquiry_id === (int) $inquiry->id;
+                            $isApproved = ($valStatus === 'approved') || $hasExactLinkedTx;
                             $isRejected = ($valStatus === 'rejected') || ($inquiry->status === 'cancelled');
                             $isPending = ! $isApproved && ! $isRejected;
                         @endphp
@@ -424,7 +434,7 @@
                                     @endif
                                 @elseif($isRejected)
                                     <span class="badge bg-danger-subtle text-danger border border-danger-subtle px-2 py-1">
-                                        <i class="ri-close-circle-line me-1"></i>Refusée (غير موافق)
+                                        <i class="ri-close-circle-line me-1"></i>Refusée 
                                     </span>
                                     @if(!empty($validation['reason']) || !empty($inquiry->cancellation_reason))
                                         <div class="text-muted small mt-1" style="font-size:0.75rem;" title="{{ $validation['reason'] ?? $inquiry->cancellation_reason }}">
@@ -447,7 +457,7 @@
                                             <i class="ri-check-line me-1"></i>Approuver 
                                         </button>
 
-                                        <button type="button" class="btn btn-sm btn-reject" data-bs-toggle="modal" data-bs-target="#modalReject{{ $inquiry->id }}" title="Refuser la demande (غير موافق)">
+                                        <button type="button" class="btn btn-sm btn-reject" data-bs-toggle="modal" data-bs-target="#modalReject{{ $inquiry->id }}" title="Refuser la demande ">
                                             <i class="ri-close-line me-1"></i>Refuser
                                         </button>
                                     @endif
@@ -513,10 +523,10 @@
                                                             <select name="transaction_status" class="form-select">
                                                                 @if($inquiry->inquiry_type === 'reservation')
                                                                     <option value="reservation" selected>Réservation (Statut: reservation)</option>
-                                                                    <option value="contrat_signe">Contrat signé direct (Statut: contrat_signe)</option>
+                                                                    <option value="contrat_signe">Contrat d'acquisition direct (Statut: contrat_signe)</option>
                                                                 @else
-                                                                    <option value="contrat_signe" selected>Contrat d'acquisition à signer (Statut: contrat_signe)</option>
-                                                                    <option value="reservation">Réservation préalable (Statut: reservation)</option>
+                                                                    <option value="reservation" selected>Réservation préalable / Accord (Statut: reservation)</option>
+                                                                    <option value="contrat_signe">Contrat d'acquisition direct (Statut: contrat_signe)</option>
                                                                 @endif
                                                             </select>
                                                         </div>
@@ -537,7 +547,7 @@
                                         </div>
                                     </div>
 
-                                    {{-- MODAL REFUS (غير موافق / رفض) --}}
+                                    {{-- MODAL REFUS --}}
                                     <div class="modal fade text-start" id="modalReject{{ $inquiry->id }}" tabindex="-1" aria-labelledby="modalRejectLabel{{ $inquiry->id }}" aria-hidden="true">
                                         <div class="modal-dialog modal-dialog-centered">
                                             <div class="modal-content border-0 shadow">
@@ -545,7 +555,7 @@
                                                     @csrf
                                                     <div class="modal-header bg-danger text-white">
                                                         <h5 class="modal-title fs-6 fw-bold" id="modalRejectLabel{{ $inquiry->id }}">
-                                                            <i class="ri-close-circle-line me-1"></i>Refuser la demande (غير موافق) — {{ $inquiry->reference }}
+                                                            <i class="ri-close-circle-line me-1"></i>Refuser la demande  — {{ $inquiry->reference }}
                                                         </h5>
                                                         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Fermer"></button>
                                                     </div>
@@ -580,7 +590,7 @@
                                                     <div class="modal-footer bg-light p-3">
                                                         <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Annuler</button>
                                                         <button type="submit" class="btn btn-danger fw-bold">
-                                                            <i class="ri-close-line me-1"></i>Confirmer le refus (غير موافق)
+                                                            <i class="ri-close-line me-1"></i>Confirmer le refus 
                                                         </button>
                                                     </div>
                                                 </form>

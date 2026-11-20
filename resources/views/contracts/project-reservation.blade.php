@@ -385,6 +385,15 @@
             <th>Nom et Prénom</th>
             <td><strong>{{ $customer['first_name'] ?? $client?->first_name }} {{ $customer['last_name'] ?? $client?->last_name }}</strong></td>
         </tr>
+        @php
+            $cinDisplay = $customer['cin'] ?? data_get($inquiry, 'details.identity_documents.cin_number');
+        @endphp
+        @if(!empty($cinDisplay))
+            <tr>
+                <th>Numéro CIN / CNI</th>
+                <td><strong>{{ $cinDisplay }}</strong></td>
+            </tr>
+        @endif
         <tr>
             <th>Coordonnées de contact</th>
             <td>
@@ -412,6 +421,15 @@
                 <th>Nom et Prénom</th>
                 <td><strong>{{ $coAcquirer['first_name'] ?? '' }} {{ $coAcquirer['last_name'] ?? '' }}</strong></td>
             </tr>
+            @php
+                $coCinDisplay = $coAcquirer['cin_number'] ?? data_get($inquiry, 'details.co_acquirer.cin_number');
+            @endphp
+            @if(!empty($coCinDisplay))
+                <tr>
+                    <th>Numéro CIN / CNI</th>
+                    <td><strong>{{ $coCinDisplay }}</strong></td>
+                </tr>
+            @endif
             <tr>
                 <th>Coordonnées</th>
                 <td>
@@ -517,8 +535,20 @@
         </tr>
         <tr>
             <th>Mode de paiement prévu</th>
-            <td>{{ $transaction->paymentMethod?->name ?? ($financing['mode'] ?? 'À convenir avec le promoteur') }}</td>
+            <td>{{ $transaction->paymentMethod?->name ?? ($financing['mode'] === 'cheque' ? 'Paiement par chèque' : ($financing['mode'] ?? 'À convenir avec le promoteur')) }}</td>
         </tr>
+        @php
+            $chequeInfo = data_get($inquiry, 'details.cheque_details') ?? [];
+        @endphp
+        @if(($financing['mode'] ?? '') === 'cheque' || !empty($chequeInfo['cheque_number']))
+            <tr>
+                <th>Détails du chèque</th>
+                <td>
+                    @if(!empty($chequeInfo['cheque_number'])) Chèque N° {{ $chequeInfo['cheque_number'] }} @endif
+                    @if(!empty($chequeInfo['cheque_bank'])) (Banque : {{ $chequeInfo['cheque_bank'] }}) @endif
+                </td>
+            </tr>
+        @endif
         @if(!empty($financing['estimated_budget']))
             <tr>
                 <th>Budget estimé déclaré par le client</th>

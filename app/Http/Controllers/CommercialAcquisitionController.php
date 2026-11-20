@@ -65,7 +65,7 @@ class CommercialAcquisitionController extends Controller
             });
         }
 
-        // Statistiques globales pour les compteurs
+        // Statistiques globales pour les compteurs basées strictement sur la validation commerciale de chaque demande
         $allAcquisitions = (clone $baseQuery)->get();
         $totalCount = $allAcquisitions->count();
         $purchaseTotalCount = $allAcquisitions->where('inquiry_type', 'purchase')->count();
@@ -80,8 +80,7 @@ class CommercialAcquisitionController extends Controller
         })->count();
 
         $approvedCount = $allAcquisitions->filter(function ($inq) {
-            return $inq->status === 'converted'
-                || data_get($inq->details, 'commercial_validation.status') === 'approved';
+            return data_get($inq->details, 'commercial_validation.status') === 'approved';
         })->count();
 
         $rejectedCount = $allAcquisitions->filter(function ($inq) {
@@ -99,10 +98,7 @@ class CommercialAcquisitionController extends Controller
                         ->orWhere('details->commercial_validation->status', 'pending');
                 });
         } elseif ($tab === 'approved') {
-            $query->where(function ($q) {
-                $q->where('status', 'converted')
-                    ->orWhere('details->commercial_validation->status', 'approved');
-            });
+            $query->where('details->commercial_validation->status', 'approved');
         } elseif ($tab === 'rejected') {
             $query->where(function ($q) {
                 $q->where('status', 'cancelled')
@@ -148,7 +144,7 @@ class CommercialAcquisitionController extends Controller
         ->paginate(15)
         ->withQueryString();
 
-        // Résolution de la transaction éligible pour chaque demande
+        // Statuts éligibles pour une transaction liée
         $eligibleStatuses = [
             Transaction::STATUS_RESERVATION,
             Transaction::STATUS_CONTRAT_SIGNE,
@@ -157,28 +153,22 @@ class CommercialAcquisitionController extends Controller
         ];
 
         $hasInquiryCol = self::hasInquiryIdColumn();
+        $transactionsByInquiry = collect();
 
-        $inquiries->getCollection()->transform(function ($inq) use ($eligibleStatuses, $hasInquiryCol) {
-            $tx = null;
-
-            if ($hasInquiryCol) {
-                $tx = Transaction::where('inquiry_id', $inq->id)
+        // Isolation stricte : Seule la relation exacte inquiry_id est autorisée
+        // Tout repli dangereux (client_id + property_id) est formellement supprimé.
+        if ($hasInquiryCol) {
+            $pageInquiryIds = $inquiries->getCollection()->pluck('id')->filter()->all();
+            if (! empty($pageInquiryIds)) {
+                $transactionsByInquiry = Transaction::whereIn('inquiry_id', $pageInquiryIds)
                     ->whereIn('status', $eligibleStatuses)
-                    ->first();
+                    ->get()
+                    ->keyBy('inquiry_id');
             }
+        }
 
-            if (! $tx && $inq->client_id && $inq->property_id) {
-                $matchingTxs = Transaction::where('client_id', $inq->client_id)
-                    ->where('property_id', $inq->property_id)
-                    ->whereIn('status', $eligibleStatuses)
-                    ->get();
-
-                if ($matchingTxs->count() === 1) {
-                    $tx = $matchingTxs->first();
-                }
-            }
-
-            $inq->eligible_transaction = $tx;
+        $inquiries->getCollection()->transform(function ($inq) use ($transactionsByInquiry, $hasInquiryCol) {
+            $inq->eligible_transaction = $hasInquiryCol ? $transactionsByInquiry->get($inq->id) : null;
             return $inq;
         });
 
@@ -194,11 +184,12 @@ class CommercialAcquisitionController extends Controller
             'rejectedCount' => $rejectedCount,
             'purchaseTotalCount' => $purchaseTotalCount,
             'reservationTotalCount' => $reservationTotalCount,
+            'missingInquiryIdColumn' => ! $hasInquiryCol,
         ]);
     }
 
     /**
-     * Valider / Donner l'accord commercial pour une demande d'achat ou de réservation .
+     * Valider / Donner l'accord commercial pour une demande d'achat ou de réservation.
      */
     public function approve(Request $request, Inquiry $inquiry): RedirectResponse
     {
@@ -225,55 +216,121 @@ class CommercialAcquisitionController extends Controller
             'notes' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $property = $inquiry->property;
-        if (! $property) {
-            return back()->with('error', 'Le bien associé à cette demande est introuvable.');
-        }
-
-        $salePrice = isset($validated['sale_price']) && is_numeric($validated['sale_price'])
-            ? (float) $validated['sale_price']
-            : (float) ($property->price ?? 0);
-
-        $reservationAmount = isset($validated['reservation_amount']) && is_numeric($validated['reservation_amount'])
-            ? (float) $validated['reservation_amount']
-            : (float) (data_get($inquiry->details, 'reservation.amount') ?: 0);
-
-        // Déterminer le statut initial de la transaction
-        $targetStatus = $validated['transaction_status'] ?? (
-            $inquiry->inquiry_type === 'reservation'
-                ? Transaction::STATUS_RESERVATION
-                : Transaction::STATUS_CONTRAT_SIGNE
-        );
-
         $hasInquiryCol = self::hasInquiryIdColumn();
 
-        $transaction = DB::transaction(function () use (
+        return DB::transaction(function () use (
             $inquiry,
-            $property,
             $user,
-            $salePrice,
-            $reservationAmount,
-            $targetStatus,
-            $hasInquiryCol,
             $validated,
+            $hasInquiryCol,
             $request
         ) {
-            // Résolution ou fiabilisation du client
-            $client = $inquiry->client;
+            // Step A — Atomic locking
+            /** @var Inquiry|null $lockedInquiry */
+            $lockedInquiry = Inquiry::lockForUpdate()->find($inquiry->id);
+            abort_unless($lockedInquiry, 404, 'Demande introuvable.');
 
+            /** @var Property|null $property */
+            $property = $lockedInquiry->property_id
+                ? Property::lockForUpdate()->find($lockedInquiry->property_id)
+                : null;
+
+            if (! $property) {
+                return back()->with('error', 'Le bien associé à cette demande est introuvable.');
+            }
+
+            // Step B — Verify the selected Inquiry
+            if (! in_array($lockedInquiry->inquiry_type, ['purchase', 'reservation'], true)) {
+                return back()->with('error', 'Seules les demandes d’achat et de réservation font l’objet d’une validation commerciale.');
+            }
+
+            $currentValidation = data_get($lockedInquiry->details, 'commercial_validation');
+            $valStatus = is_array($currentValidation) ? ($currentValidation['status'] ?? null) : null;
+
+            if ($lockedInquiry->status === 'cancelled' || $valStatus === 'rejected') {
+                return back()->with('error', 'Cette demande a été annulée ou refusée et ne peut plus être validée.');
+            }
+
+            $existingTxForInquiry = null;
+            if ($hasInquiryCol) {
+                $existingTxForInquiry = Transaction::where('inquiry_id', $lockedInquiry->id)->first();
+            }
+
+            // Cas d'idempotence : demande déjà validée avec sa transaction exacte
+            if ($valStatus === 'approved') {
+                if ($existingTxForInquiry) {
+                    return back()->with(
+                        'success',
+                        "Cette demande a déjà été validée. Transaction active : {$existingTxForInquiry->reference}."
+                    );
+                }
+                return back()->with('error', 'Incohérence : cette demande est marquée comme validée mais sa transaction liée est introuvable.');
+            }
+
+            // Cas d'incohérence : demande en attente mais transaction déjà liée existante
+            if ($existingTxForInquiry) {
+                return back()->with(
+                    'error',
+                    "Incohérence détectée : une transaction ({$existingTxForInquiry->reference}) est déjà liée à cette demande en attente. Réconciliation requise."
+                );
+            }
+
+            // Step C — Prevent conflicting property approvals
+            // Vérifier si une autre transaction active existe déjà sur ce bien pour une AUTRE demande ou un autre dossier
+            $activeTxQuery = Transaction::where('property_id', $property->id)
+                ->whereIn('status', [
+                    Transaction::STATUS_RESERVATION,
+                    Transaction::STATUS_CONTRAT_SIGNE,
+                    Transaction::STATUS_PAIEMENT,
+                    Transaction::STATUS_VENDU,
+                ]);
+
+            if ($hasInquiryCol) {
+                $activeTxQuery->where(function ($q) use ($lockedInquiry) {
+                    $q->whereNull('inquiry_id')
+                      ->orWhere('inquiry_id', '!=', $lockedInquiry->id);
+                });
+            }
+
+            $conflictingTx = $activeTxQuery->first();
+            if ($conflictingTx) {
+                return back()->with(
+                    'error',
+                    "Cet appartement ({$property->reference}) fait déjà l'objet d'une opération commerciale active (Transaction : {$conflictingTx->reference}). L'accord ne peut être donné tant que le bien n'est pas disponible."
+                );
+            }
+
+            // Step D — Create a transaction exclusively for this Inquiry
+            $salePrice = isset($validated['sale_price']) && is_numeric($validated['sale_price'])
+                ? (float) $validated['sale_price']
+                : (float) ($property->price ?? 0);
+
+            $reservationAmount = isset($validated['reservation_amount']) && is_numeric($validated['reservation_amount'])
+                ? (float) $validated['reservation_amount']
+                : (float) (data_get($lockedInquiry->details, 'reservation.amount') ?: 0);
+
+            // Règle cycle de vie : l'approbation commerciale est une réservation / accord préalable.
+            // On ne fabrique jamais une fausse date de signature contrat_signed_at = now().
+            // Statut par défaut : STATUS_RESERVATION
+            $targetStatus = ! empty($validated['transaction_status']) && $validated['transaction_status'] === Transaction::STATUS_CONTRAT_SIGNE
+                ? Transaction::STATUS_CONTRAT_SIGNE
+                : Transaction::STATUS_RESERVATION;
+
+            // Résolution ou fiabilisation du client
+            $client = $lockedInquiry->client;
             if (! $client) {
-                $customer = data_get($inquiry->details, 'customer') ?: data_get($inquiry->details, 'requester');
-                $userAccount = User::find(data_get($inquiry->details, 'account.user_id'));
+                $customer = data_get($lockedInquiry->details, 'customer') ?: data_get($lockedInquiry->details, 'requester');
+                $userAccount = User::find(data_get($lockedInquiry->details, 'account.user_id'));
 
                 $client = Client::create([
                     'first_name' => $customer['first_name'] ?? 'Client',
-                    'last_name' => $customer['last_name'] ?? $inquiry->reference,
+                    'last_name' => $customer['last_name'] ?? $lockedInquiry->reference,
                     'phone' => $customer['phone'] ?? '',
                     'email' => $customer['email'] ?? $userAccount?->email,
                     'city' => $customer['city'] ?? null,
                     'address' => $customer['address'] ?? null,
                     'status' => 'client',
-                    'assigned_to' => $inquiry->assigned_to ?: $user->id,
+                    'assigned_to' => $lockedInquiry->assigned_to ?: $user->id,
                     'created_by' => $user->id,
                     'source' => 'Maquette',
                 ]);
@@ -283,65 +340,30 @@ class CommercialAcquisitionController extends Controller
                     $client->save();
                 }
 
-                $inquiry->client_id = $client->id;
+                $lockedInquiry->client_id = $client->id;
             } else {
-                // Promouvoir le prospect en client
                 if ($client->status === 'prospect') {
                     $client->update(['status' => 'client']);
                 }
             }
 
-            // Vérifier s'il existe déjà une transaction éligible
-            $existingTx = null;
+            // Création exclusive d'une nouvelle transaction sans aucun écrasement ni réutilisation
+            $txData = [
+                'client_id' => $client->id,
+                'property_id' => $property->id,
+                'user_id' => $lockedInquiry->assigned_to ?: $user->id,
+                'created_by' => $user->id,
+                'status' => $targetStatus,
+                'sale_price' => $salePrice,
+                'reservation_amount' => $reservationAmount > 0 ? $reservationAmount : null,
+                'notes' => $validated['notes'] ?? null,
+            ];
+
             if ($hasInquiryCol) {
-                $existingTx = Transaction::where('inquiry_id', $inquiry->id)->first();
+                $txData['inquiry_id'] = $lockedInquiry->id;
             }
 
-            if (! $existingTx && $client->id && $property->id) {
-                $existingTx = Transaction::where('client_id', $client->id)
-                    ->where('property_id', $property->id)
-                    ->whereIn('status', [
-                        Transaction::STATUS_RESERVATION,
-                        Transaction::STATUS_CONTRAT_SIGNE,
-                        Transaction::STATUS_PAIEMENT,
-                        Transaction::STATUS_VENDU,
-                    ])
-                    ->first();
-            }
-
-            if ($existingTx) {
-                $tx = $existingTx;
-                // Mettre à jour si nécessaire
-                $tx->sale_price = $salePrice;
-                if ($reservationAmount > 0) {
-                    $tx->reservation_amount = $reservationAmount;
-                }
-                if (! empty($validated['notes'])) {
-                    $tx->notes = trim($tx->notes . "\nValidation: " . $validated['notes']);
-                }
-                $tx->save();
-            } else {
-                $txData = [
-                    'client_id' => $client->id,
-                    'property_id' => $property->id,
-                    'user_id' => $inquiry->assigned_to ?: $user->id,
-                    'created_by' => $user->id,
-                    'status' => $targetStatus,
-                    'sale_price' => $salePrice,
-                    'reservation_amount' => $reservationAmount > 0 ? $reservationAmount : null,
-                    'notes' => $validated['notes'] ?? null,
-                ];
-
-                if ($targetStatus === Transaction::STATUS_CONTRAT_SIGNE) {
-                    $txData['contract_signed_at'] = now();
-                }
-
-                if ($hasInquiryCol) {
-                    $txData['inquiry_id'] = $inquiry->id;
-                }
-
-                $tx = Transaction::create($txData);
-            }
+            $tx = Transaction::create($txData);
 
             // S'assurer que le bien est au statut réservé et synchroniser avec la maquette
             $reservedStatus = PropertyStatus::where('code', 'reserved')->first();
@@ -359,8 +381,8 @@ class CommercialAcquisitionController extends Controller
                 app(PropertyStatusSyncManager::class)->dispatch($sync);
             }
 
-            // Mettre à jour l'Inquiry avec les métadonnées de validation
-            $details = $inquiry->details ?? [];
+            // Step E — Update only the selected Inquiry
+            $details = $lockedInquiry->details ?? [];
             $details['commercial_validation'] = [
                 'status' => 'approved',
                 'decision' => 'approved',
@@ -375,33 +397,33 @@ class CommercialAcquisitionController extends Controller
                 'transaction_reference' => $tx->reference,
             ];
 
-            $inquiry->status = 'converted';
-            $inquiry->processed_at = now();
-            $inquiry->details = $details;
-            if (! $inquiry->assigned_to) {
-                $inquiry->assigned_to = $user->id;
+            $lockedInquiry->status = 'converted';
+            $lockedInquiry->processed_at = now();
+            $lockedInquiry->details = $details;
+            if (! $lockedInquiry->assigned_to) {
+                $lockedInquiry->assigned_to = $user->id;
             }
-            $inquiry->save();
+            $lockedInquiry->save();
 
-            // Enregistrer l'activité
-            $inquiry->recordActivity(
+            // Enregistrer l'activité pour cette seule demande
+            $lockedInquiry->recordActivity(
                 'commercial_approved',
                 "Demande validée commercialement  par {$user->name}. Transaction : {$tx->reference}",
                 $user->id
             );
 
-            // Journaliser dans AuditLog
+            // Journaliser dans AuditLog pour cette seule demande
             $risk = AuditLog::riskLevel(AuditLog::INQUIRY_UPDATED);
             AuditLog::create([
                 'user_id' => $user->id,
                 'action' => AuditLog::INQUIRY_UPDATED,
-                'description' => "Validation commerciale de la demande {$inquiry->reference} (Transaction {$tx->reference})",
+                'description' => "Validation commerciale de la demande {$lockedInquiry->reference} (Transaction {$tx->reference})",
                 'ip_address' => $request->ip(),
                 'user_agent' => $request->userAgent(),
                 'risk_score' => $risk['score'],
                 'details' => [
-                    'inquiry_id' => $inquiry->id,
-                    'inquiry_reference' => $inquiry->reference,
+                    'inquiry_id' => $lockedInquiry->id,
+                    'inquiry_reference' => $lockedInquiry->reference,
                     'decision' => 'approved',
                     'transaction_id' => $tx->id,
                     'transaction_reference' => $tx->reference,
@@ -409,13 +431,11 @@ class CommercialAcquisitionController extends Controller
                 ],
             ]);
 
-            return $tx;
+            return back()->with(
+                'success',
+                "La demande {$lockedInquiry->reference} a été validée avec succès . La transaction {$tx->reference} est activée et le projet de contrat est désormais disponible pour le client."
+            );
         });
-
-        return back()->with(
-            'success',
-            "La demande {$inquiry->reference} a été validée avec succès . La transaction {$transaction->reference} est activée et le projet de contrat est désormais disponible pour le client."
-        );
     }
 
     /**
@@ -444,34 +464,43 @@ class CommercialAcquisitionController extends Controller
             'release_property' => ['nullable'],
         ]);
 
-        $property = $inquiry->property;
         $release = $request->boolean('release_property', true);
 
-        DB::transaction(function () use ($inquiry, $property, $user, $validated, $release, $request) {
-            $details = $inquiry->details ?? [];
+        return DB::transaction(function () use ($inquiry, $user, $validated, $release, $request) {
+            // Verrouiller la demande sélectionnée
+            /** @var Inquiry|null $lockedInquiry */
+            $lockedInquiry = Inquiry::lockForUpdate()->find($inquiry->id);
+            abort_unless($lockedInquiry, 404, 'Demande introuvable.');
+
+            /** @var Property|null $property */
+            $property = $lockedInquiry->property_id
+                ? Property::lockForUpdate()->find($lockedInquiry->property_id)
+                : null;
+
+            $details = $lockedInquiry->details ?? [];
             $details['commercial_validation'] = [
                 'status' => 'rejected',
                 'decision' => 'rejected',
-                'decision_label' => 'Refusée (غير موافق)',
+                'decision_label' => 'Refusée ',
                 'rejected_by' => $user->id,
                 'rejected_by_name' => $user->name,
                 'rejected_at' => now()->toIso8601String(),
                 'reason' => $validated['rejection_reason'],
             ];
 
-            $inquiry->status = 'cancelled';
-            $inquiry->cancellation_reason = $validated['rejection_reason'];
-            $inquiry->processed_at = now();
-            $inquiry->details = $details;
-            $inquiry->save();
+            $lockedInquiry->status = 'cancelled';
+            $lockedInquiry->cancellation_reason = $validated['rejection_reason'];
+            $lockedInquiry->processed_at = now();
+            $lockedInquiry->details = $details;
+            $lockedInquiry->save();
 
-            $inquiry->recordActivity(
+            $lockedInquiry->recordActivity(
                 'commercial_rejected',
-                "Demande refusée (غير موافق) par {$user->name}. Motif : {$validated['rejection_reason']}",
+                "Demande refusée  par {$user->name}. Motif : {$validated['rejection_reason']}",
                 $user->id
             );
 
-            // Libérer l'appartement si demandé et si aucune autre transaction active n'existe
+            // Libérer l'appartement si demandé et si AUCUNE AUTRE transaction active n'existe sur ce bien
             if ($release && $property) {
                 $otherActiveTxs = Transaction::where('property_id', $property->id)
                     ->whereIn('status', [
@@ -500,29 +529,29 @@ class CommercialAcquisitionController extends Controller
                 }
             }
 
-            // Journaliser dans AuditLog
+            // Journaliser dans AuditLog pour cette seule demande
             $risk = AuditLog::riskLevel(AuditLog::INQUIRY_UPDATED);
             AuditLog::create([
                 'user_id' => $user->id,
                 'action' => AuditLog::INQUIRY_UPDATED,
-                'description' => "Refus commercial de la demande {$inquiry->reference}",
+                'description' => "Refus commercial de la demande {$lockedInquiry->reference}",
                 'ip_address' => $request->ip(),
                 'user_agent' => $request->userAgent(),
                 'risk_score' => $risk['score'],
                 'details' => [
-                    'inquiry_id' => $inquiry->id,
-                    'inquiry_reference' => $inquiry->reference,
+                    'inquiry_id' => $lockedInquiry->id,
+                    'inquiry_reference' => $lockedInquiry->reference,
                     'decision' => 'rejected',
                     'reason' => $validated['rejection_reason'],
                     'rejected_by' => $user->name,
                     'property_released' => $release,
                 ],
             ]);
-        });
 
-        return back()->with(
-            'success',
-            "La demande {$inquiry->reference} a été refusée (غير موافق). Le motif a été consigné et l'appartement a été libéré sur la maquette."
-        );
+            return back()->with(
+                'success',
+                "La demande {$lockedInquiry->reference} a été refusée . Le motif a été consigné."
+            );
+        });
     }
 }
