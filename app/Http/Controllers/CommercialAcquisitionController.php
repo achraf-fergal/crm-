@@ -366,7 +366,10 @@ class CommercialAcquisitionController extends Controller
             $tx = Transaction::create($txData);
 
             // S'assurer que le bien est au statut réservé et synchroniser avec la maquette
-            $reservedStatus = PropertyStatus::where('code', 'reserved')->first();
+            // Reservation inquiries remain visible; only an approved purchase hides the property.
+            $reservedStatus = $lockedInquiry->inquiry_type === 'purchase'
+                ? PropertyStatus::where('code', 'reserved')->first()
+                : null;
             if ($reservedStatus && (int) $property->property_status_id !== (int) $reservedStatus->id) {
                 $oldStatus = $property->propertyStatus;
                 $property->update(['property_status_id' => $reservedStatus->id]);
