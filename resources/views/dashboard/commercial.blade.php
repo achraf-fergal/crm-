@@ -18,14 +18,39 @@
     .stat-icon-amber { color: #D97706; background: #FEF3C7; }
     .stat-icon-green { color: #059669; background: #D1FAE5; }
     .stat-icon-cyan { color: #0891B2; background: #CFFAFE; }
+    .stat-icon-gold { color: #D97706; background: #FEF3C7; }
 </style>
 <div class="container-fluid py-4">
+    @if(isset($pendingAcquisitionsCount) && $pendingAcquisitionsCount > 0)
+        <div class="alert alert-warning border-0 shadow-sm d-flex flex-wrap justify-content-between align-items-center gap-3 p-3 mb-4 rounded-3" role="alert">
+            <div class="d-flex align-items-center gap-3">
+                <span class="d-inline-flex align-items-center justify-content-center bg-warning text-dark rounded-circle" style="width:44px; height:44px; font-size:1.35rem;">
+                    <i class="ri-shield-check-line"></i>
+                </span>
+                <div>
+                    <div class="fw-bold fs-6 text-dark">
+                        {{ $pendingAcquisitionsCount }} demande(s) d'achat / réservation en attente de validation commerciale
+                    </div>
+                    <div class="small text-muted">
+                        Donnez votre accord (<strong>موافق</strong>) ou refusez (<strong>غير موافق</strong>) pour activer la génération des contrats.
+                    </div>
+                </div>
+            </div>
+            <a href="{{ route('commercial.acquisitions.index') }}" class="btn btn-warning fw-bold px-3 py-2 shadow-sm">
+                <i class="ri-check-line me-1"></i>Examiner et donner l'autorisation
+            </a>
+        </div>
+    @endif
+
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
         <div>
             <h4 class="mb-1">Bonjour {{ $user->name }}</h4>
-            <p class="text-muted mb-0">Voici vos clients, rendez-vous, tâches et biens attribués.</p>
+            <p class="text-muted mb-0">Voici vos clients, rendez-vous, tâches, biens et autorisations d'acquisition.</p>
         </div>
         <div class="d-flex gap-2">
+            <a href="{{ route('commercial.acquisitions.index') }}" class="btn btn-outline-success">
+                <i class="ri-shield-check-line me-1"></i>Validations Achats / Réservations
+            </a>
             @can('clients.create')
                 <a href="{{ route('clients.create') }}" class="btn btn-primary"><i class="ri-user-add-line me-1"></i>Nouveau client</a>
             @endcan
@@ -37,21 +62,23 @@
 
     <div class="row g-3 mb-4">
 @foreach([
-    ['label' => 'Mes clients', 'count' => $clientCount, 'icon' => 'ri-contacts-line', 'theme' => 'blue'],
-    ['label' => 'Mes rendez-vous à venir', 'count' => $appointmentCount, 'icon' => 'ri-calendar-check-line', 'theme' => 'purple'],
-    ['label' => 'Mes tâches ouvertes', 'count' => $taskCount, 'icon' => 'ri-task-line', 'theme' => 'amber'],
-    ['label' => 'Mes biens attribués', 'count' => $propertyCount, 'icon' => 'ri-home-4-line', 'theme' => 'green'],
-    ['label' => 'Mes demandes', 'count' => $inquiryCount, 'icon' => 'ri-mail-send-line', 'theme' => 'cyan'],
+    ['label' => 'Mes clients', 'count' => $clientCount, 'icon' => 'ri-contacts-line', 'theme' => 'blue', 'url' => route('clients.index')],
+    ['label' => 'Mes rendez-vous à venir', 'count' => $appointmentCount, 'icon' => 'ri-calendar-check-line', 'theme' => 'purple', 'url' => route('appointments.index')],
+    ['label' => 'Mes tâches ouvertes', 'count' => $taskCount, 'icon' => 'ri-task-line', 'theme' => 'amber', 'url' => route('tasks.index')],
+    ['label' => 'Validations d\'achats', 'count' => $pendingAcquisitionsCount ?? 0, 'icon' => 'ri-shield-check-line', 'theme' => 'gold', 'url' => route('commercial.acquisitions.index')],
+    ['label' => 'Mes demandes', 'count' => $inquiryCount, 'icon' => 'ri-mail-send-line', 'theme' => 'cyan', 'url' => route('inquiries.index')],
 ] as $stat)
             <div class="col-6 col-xl">
-                <div class="card border-0 shadow-sm h-100">
-                    <div class="card-body d-flex align-items-center gap-3">
-                        <span class="stat-icon stat-icon-{{ $stat['theme'] }}">
-                            <i class="{{ $stat['icon'] }} fs-4"></i>
-                        </span>
-                        <div><div class="text-muted small">{{ $stat['label'] }}</div><div class="fs-4 fw-bold">{{ $stat['count'] }}</div></div>
+                <a href="{{ $stat['url'] ?? '#' }}" class="text-decoration-none">
+                    <div class="card border-0 shadow-sm h-100">
+                        <div class="card-body d-flex align-items-center gap-3">
+                            <span class="stat-icon stat-icon-{{ $stat['theme'] }}">
+                                <i class="{{ $stat['icon'] }} fs-4"></i>
+                            </span>
+                            <div><div class="text-muted small">{{ $stat['label'] }}</div><div class="fs-4 fw-bold text-dark">{{ $stat['count'] }}</div></div>
+                        </div>
                     </div>
-                </div>
+                </a>
             </div>
         @endforeach
     </div>

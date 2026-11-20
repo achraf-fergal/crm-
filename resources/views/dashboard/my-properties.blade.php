@@ -199,17 +199,16 @@ if (! function_exists('mybiens_statusBadge')) {
                                         <i class="ri-file-shield-2-line me-1"></i> Télécharger le contrat signé
                                     </a>
                                 @elseif(!empty($inquiry->eligible_transaction))
-                                    {{-- Projet de contrat non signé lié à une transaction --}}
+                                    {{-- Projet de contrat non signé lié à une transaction éligible --}}
                                     <a href="{{ route('dashboard.my-properties.contract-draft', $inquiry->eligible_transaction) }}"
                                        class="btn btn-primary w-100 btn-sm">
                                         <i class="ri-file-text-line me-1"></i> Télécharger le projet de contrat
                                     </a>
-                                @elseif(in_array($inquiry->inquiry_type, ['purchase', 'reservation']) && $property)
-                                    {{-- Projet de contrat non signé généré depuis la demande --}}
-                                    <a href="{{ route('dashboard.my-properties.inquiry-contract-draft', $inquiry) }}"
-                                       class="btn btn-primary w-100 btn-sm">
-                                        <i class="ri-file-text-line me-1"></i> Télécharger le projet de contrat
-                                    </a>
+                                @else
+                                    {{-- P1.4: Pas de contrat sans transaction commerciale éligible --}}
+                                    <div class="text-center small py-1 px-2 rounded bg-light border text-muted">
+                                        <i class="ri-time-line me-1"></i> Contrat en attente de validation commerciale
+                                    </div>
                                 @endif
 
                                 <a href="{{ route('dashboard.my-properties.download-pdf', $property) }}"

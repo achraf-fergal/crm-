@@ -74,6 +74,11 @@ protected $casts = [
         return $this->hasMany(InquiryActivity::class)->latest();
     }
 
+    public function transactions(): HasMany
+    {
+        return $this->hasMany(Transaction::class);
+    }
+
     public function internalNotes(): MorphMany
     {
         return $this->morphMany(Note::class, 'noteable')->latest();

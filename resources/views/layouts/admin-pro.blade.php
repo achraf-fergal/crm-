@@ -915,15 +915,16 @@ $isDark = $currentTheme === 'dark';
             <li class="menu-label">Gestion</li>
 
             @if($canClients || $canClientFields || $canInquiries)
-            <li class="has-submenu {{ request()->routeIs('clients.*','client-fields.*','inquiries.*') ? 'open' : '' }}">
+            <li class="has-submenu {{ request()->routeIs('clients.*','client-fields.*','inquiries.*','commercial.acquisitions.*') ? 'open' : '' }}">
                 <button type="button" onclick="toggleSubmenu(this)">
                     <i class="ri-contacts-book-2-line"></i>
-                    <span>Clients</span>
+                    <span>Clients & Demandes</span>
                     <i class="ri-arrow-right-s-line chevron"></i>
                 </button>
-                <ul class="submenu {{ request()->routeIs('clients.*','client-fields.*','inquiries.*') ? 'open' : '' }}">
+                <ul class="submenu {{ request()->routeIs('clients.*','client-fields.*','inquiries.*','commercial.acquisitions.*') ? 'open' : '' }}">
                     @if($canClients)<li><a class="{{ request()->routeIs('clients.*') ? 'active' : '' }}" href="{{ route('clients.index') }}">Tous les clients</a></li>@endif
                     @if($canInquiries)<li><a class="{{ request()->routeIs('inquiries.*') ? 'active' : '' }}" href="{{ route('inquiries.index') }}">Demandes portail</a></li>@endif
+                    @if($canInquiries || $canTransactions)<li><a class="{{ request()->routeIs('commercial.acquisitions.*') ? 'active' : '' }}" href="{{ route('commercial.acquisitions.index') }}"><i class="ri-shield-check-line me-1 text-success"></i>Validations Achats / Réservations</a></li>@endif
                     @if($canClientFields)<li><a class="{{ request()->routeIs('client-fields.*') ? 'active' : '' }}" href="{{ route('client-fields.index') }}">Champs personnalisés</a></li>@endif
                 </ul>
             </li>

@@ -8,6 +8,7 @@ use App\Http\Controllers\ClientController;
 use App\Http\Controllers\ClientFieldController;
 use App\Http\Controllers\ClientReportController;
 use App\Http\Controllers\ClientSourceController;
+use App\Http\Controllers\CommercialAcquisitionController;
 use App\Http\Controllers\ConversationController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DashboardWidgetController;
@@ -76,7 +77,7 @@ Route::post('/biens/{reference}/reserver', [
     'store'
 ])
     ->where('reference', '[A-Za-z0-9_-]{1,64}')
-    ->middleware(['throttle:5,1', 'auth'])
+    ->middleware(['throttle:15,1', 'auth'])
     ->name('public.acquisition-requests.store-by-reference');
 
 Route::get('/maquette/{apartmentId}/reserver', function (
@@ -113,7 +114,7 @@ Route::post('/maquette/{apartmentId}/acquisition-request', [
     'store',
 ])
     ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
-    ->middleware(['throttle:5,1', 'auth'])
+    ->middleware(['throttle:15,1', 'auth'])
     ->name('public.acquisition-requests.store');
 
 /*
@@ -445,6 +446,18 @@ Route::put('/maquette-api', [
     Route::post('inquiries/{inquiry}/close', [InquiryController::class, 'close'])->name('inquiries.close');
     Route::post('inquiries/{inquiry}/respond-email', [InquiryController::class, 'respondEmail'])->name('inquiries.respondEmail');
     Route::post('inquiries/{inquiry}/call', [InquiryController::class, 'call'])->name('inquiries.call');
+
+    /*
+    |--------------------------------------------------------------------------
+    | Validations commerciales des acquisitions (Achats / Réservations)
+    |--------------------------------------------------------------------------
+    */
+    Route::get('/commercial/validations', [CommercialAcquisitionController::class, 'index'])
+        ->name('commercial.acquisitions.index');
+    Route::post('/commercial/validations/{inquiry}/approve', [CommercialAcquisitionController::class, 'approve'])
+        ->name('commercial.acquisitions.approve');
+    Route::post('/commercial/validations/{inquiry}/reject', [CommercialAcquisitionController::class, 'reject'])
+        ->name('commercial.acquisitions.reject');
     /*
         |--------------------------------------------------------------------------
         |rendez-vous

@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\Appointment;
 use App\Models\Client;
+use App\Models\Document;
+use App\Models\DocumentCategory;
 use App\Models\Inquiry;
 use App\Models\Property;
 use App\Models\Task;
@@ -11,11 +13,27 @@ use App\Models\Transaction;
 use App\Models\User;
 use App\Services\DashboardService;
 use App\Services\DashboardWidgetService;
+use App\Services\MaquetteContractImageResolver;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 
 class DashboardController extends Controller
 {
+    /**
+     * Vérifie de manière sécurisée si la colonne inquiry_id existe dans la table transactions.
+     */
+    private static function hasInquiryIdColumn(): bool
+    {
+        static $hasColumn = null;
+        if ($hasColumn === null) {
+            $hasColumn = Schema::hasTable('transactions') && Schema::hasColumn('transactions', 'inquiry_id');
+        }
+        return $hasColumn;
+    }
+
     public function __construct(
         private readonly DashboardService $dashboardService,
         private readonly DashboardWidgetService $widgetService,
@@ -31,21 +49,14 @@ class DashboardController extends Controller
         /** @var \App\Models\User $user */
         $user = Auth::user();
 
-        $client = $user->client;
-        if (! $client && $user) {
-            $client = Client::where('user_id', $user->id)->first()
-                ?? ($user->email ? Client::where('email', $user->email)->first() : null);
-            if ($client && ! $client->user_id) {
-                $client->user_id = $user->id;
-                $client->save();
-            }
-        }
+        // P1.6: Établissement strict de la relation User -> Client sans mutation sur requête GET ni lookup par email
+        $client = $user->client ?? Client::where('user_id', $user->id)->first();
 
         $acquisitionTypes = ['purchase', 'reservation'];
 
         $filter = $request->query('type', 'all');
 
-        // Match inquiries linked to the user either via client_id OR via details->account->user_id / email
+        // P1.6: Filtrer strictement par client_id ou account user_id sans fuite de données par email
         $baseQuery = Inquiry::query()
             ->with([
                 'property.coverImage',
@@ -58,11 +69,8 @@ class DashboardController extends Controller
             ->where(function ($q) use ($user, $client) {
                 if ($client) {
                     $q->where('client_id', $client->id);
-                }
-                $q->orWhere('details->account->user_id', $user->id);
-                if ($user->email) {
-                    $q->orWhere('details->customer->email', $user->email);
-                    $q->orWhere('details->account->email', $user->email);
+                } else {
+                    $q->where('details->account->user_id', $user->id);
                 }
             })
             ->latest();
@@ -81,16 +89,35 @@ class DashboardController extends Controller
             $inq->signed_document = null;
 
             if ($client && $inq->property_id) {
-                $tx = Transaction::where('client_id', $client->id)
-                    ->where('property_id', $inq->property_id)
-                    ->whereIn('status', [
-                        Transaction::STATUS_RESERVATION,
-                        Transaction::STATUS_CONTRAT_SIGNE,
-                        Transaction::STATUS_PAIEMENT,
-                        Transaction::STATUS_VENDU,
-                    ])
-                    ->latest()
-                    ->first();
+                $eligibleStatuses = [
+                    Transaction::STATUS_RESERVATION,
+                    Transaction::STATUS_CONTRAT_SIGNE,
+                    Transaction::STATUS_PAIEMENT,
+                    Transaction::STATUS_VENDU,
+                ];
+
+                $tx = null;
+
+                // P1.5: 1. Chercher d'abord par lien direct exact transaction.inquiry_id si la colonne existe
+                if (self::hasInquiryIdColumn()) {
+                    $tx = Transaction::where('client_id', $client->id)
+                        ->where('inquiry_id', $inq->id)
+                        ->whereIn('status', $eligibleStatuses)
+                        ->first();
+                }
+
+                // P1.5: 2. Fallback pour transactions historiques ou avant migration de colonne :
+                // Réconciliation sans ambiguïté uniquement si exactement 1 transaction correspondante existe
+                if (! $tx) {
+                    $matchingTxs = Transaction::where('client_id', $client->id)
+                        ->where('property_id', $inq->property_id)
+                        ->whereIn('status', $eligibleStatuses)
+                        ->get();
+
+                    if ($matchingTxs->count() === 1) {
+                        $tx = $matchingTxs->first();
+                    }
+                }
 
                 if ($tx) {
                     $inq->eligible_transaction = $tx;
@@ -100,6 +127,7 @@ class DashboardController extends Controller
                             ->whereHas('category', function ($cq) {
                                 $cq->where('slug', 'contrat');
                             })
+                            ->where('title', 'not like', 'Projet de contrat%')
                             ->latest()
                             ->first();
 
@@ -190,19 +218,16 @@ class DashboardController extends Controller
     /**
      * Génère et télécharge le projet de contrat officiel (PDF) pour une transaction éligible.
      */
-    public function downloadContractDraftPdf(Request $request, Transaction $transaction)
-    {
+    public function downloadContractDraftPdf(
+        Request $request,
+        Transaction $transaction,
+        MaquetteContractImageResolver $imageResolver
+    ) {
         /** @var \App\Models\User $user */
         $user = Auth::user();
-        $client = $user->client;
-        if (! $client && $user) {
-            $client = Client::where('user_id', $user->id)->first()
-                ?? ($user->email ? Client::where('email', $user->email)->first() : null);
-            if ($client && ! $client->user_id) {
-                $client->user_id = $user->id;
-                $client->save();
-            }
-        }
+
+        // P1.6: Établissement strict de la relation User -> Client sans mutation sur requête GET ni lookup par email
+        $client = $user->client ?? Client::where('user_id', $user->id)->first();
 
         // Sécurité stricte : vérifier que la transaction appartient bien au client connecté
         $isOwner = $client && (int) $transaction->client_id === (int) $client->id;
@@ -212,7 +237,7 @@ class DashboardController extends Controller
             abort(403, 'Accès non autorisé à cette transaction.');
         }
 
-        // Éligibilité du statut de la transaction
+        // Éligibilité du statut de la transaction (P1.4)
         $eligibleStatuses = [
             Transaction::STATUS_RESERVATION,
             Transaction::STATUS_CONTRAT_SIGNE,
@@ -225,34 +250,44 @@ class DashboardController extends Controller
         }
 
         // Charger les relations nécessaires
-        $transaction->loadMissing([
+        $relations = [
             'client',
             'property.coverImage',
             'property.propertyType',
             'property.phase.project',
             'paymentMethod',
-        ]);
+        ];
+        if (self::hasInquiryIdColumn()) {
+            $relations[] = 'inquiry';
+        }
+        $transaction->loadMissing($relations);
 
         $property = $transaction->property;
         if (! $property) {
             abort(404, 'Le bien lié à cette transaction est introuvable.');
         }
 
-        // Trouver l'inquiry d'acquisition originale pour enrichir avec les données client soumises
-        $inquiry = Inquiry::query()
-            ->where('property_id', $property->id)
-            ->whereIn('inquiry_type', ['purchase', 'reservation'])
-            ->where(function ($q) use ($transaction) {
-                $q->where('client_id', $transaction->client_id);
-                if ($transaction->client?->user_id) {
-                    $q->orWhere('details->account->user_id', $transaction->client->user_id);
-                }
-            })
-            ->latest()
-            ->first();
+        // P1.5: Résolution exacte de la demande d'origine sans latest()->first()
+        // 1. Lien direct prioritaire si la colonne existe
+        $inquiry = null;
+        if (self::hasInquiryIdColumn()) {
+            $inquiry = $transaction->inquiry;
+        }
+
+        // 2. Fallback pour transactions historiques ou avant migration : réconciliation sans ambiguïté uniquement
+        if (! $inquiry && $transaction->client_id && $transaction->property_id) {
+            $matchingInquiries = Inquiry::query()
+                ->where('client_id', $transaction->client_id)
+                ->where('property_id', $transaction->property_id)
+                ->whereIn('inquiry_type', ['purchase', 'reservation'])
+                ->get();
+
+            if ($matchingInquiries->count() === 1) {
+                $inquiry = $matchingInquiries->first();
+            }
+        }
 
         // Déterminer le type de document
-        // Si la transaction est en réservation ou l'inquiry est une réservation
         $isReservation = ($transaction->status === Transaction::STATUS_RESERVATION)
             || ($inquiry && $inquiry->inquiry_type === 'reservation');
 
@@ -267,61 +302,114 @@ class DashboardController extends Controller
         // Extraction des données de l'inquiry
         $details = $inquiry?->details ?? [];
         $customer = $details['customer'] ?? [
-            'first_name' => $transaction->client->first_name,
-            'last_name' => $transaction->client->last_name,
-            'email' => $transaction->client->email,
-            'phone' => $transaction->client->phone,
-            'city' => $transaction->client->city,
-            'address' => $transaction->client->address,
+            'first_name' => $transaction->client?->first_name ?? $user->name,
+            'last_name' => $transaction->client?->last_name ?? '',
+            'email' => $transaction->client?->email ?? $user->email,
+            'phone' => $transaction->client?->phone ?? '',
+            'city' => $transaction->client?->city ?? '',
+            'address' => $transaction->client?->address ?? '',
         ];
         $buyer = $details['buyer'] ?? ['type' => 'individual'];
         $coAcquirer = $details['co_acquirer'] ?? null;
         $financing = $details['financing'] ?? [
-            'mode' => $transaction->paymentMethod?->name ?? 'Non spécifié',
-            'estimated_budget' => $transaction->client->budget,
+            'mode' => $transaction->paymentMethod?->name ?? 'À convenir avec le promoteur',
+            'estimated_budget' => $transaction->client?->budget ?? null,
         ];
         $purchase = $details['purchase'] ?? [];
         $reservation = $details['reservation'] ?? [];
 
-        // Données d'identité de l'entreprise
+        // Part A: Résolution stricte des illustrations 2D et 3D
+        $images = $imageResolver->resolve($property);
+
+        // Données d'identité de l'entreprise (P2.2)
         $companyName = setting('company_name', config('app.name', 'CRM Immobilier'));
         $companyAddress = setting('company_address', '');
         $companyPhone = setting('company_phone', '');
         $companyEmail = setting('company_email', '');
         $companyIce = setting('company_ice', '');
+        $companyRc = setting('company_rc', '');
+        $companyIf = setting('company_if', '');
+        $companyRepresentative = setting('company_representative', '');
+
+        // P2.4: Référence unique, version et historique GED
+        $docTypeSlug = $isReservation ? 'RES' : 'ACQ';
+        $previousDraftsCount = $transaction->documents()
+            ->where('title', 'like', 'Projet de contrat%')
+            ->count();
+        $versionNumber = $previousDraftsCount + 1;
 
         $generatedAt = now();
-        $docTypeSlug = $isReservation ? 'RES' : 'ACQ';
-        $documentReference = 'PROJ-' . $docTypeSlug . '-' . date('Ymd') . '-' . str_pad($transaction->id, 5, '0', STR_PAD_LEFT);
+        $documentReference = 'PROJ-' . $docTypeSlug . '-' . date('Ymd') . '-' . str_pad($transaction->id, 5, '0', STR_PAD_LEFT) . '-V' . $versionNumber;
 
         $data = [
-            'documentTitle'     => $documentTitle,
-            'documentReference' => $documentReference,
-            'transaction'       => $transaction,
-            'property'          => $property,
-            'client'            => $transaction->client,
-            'inquiry'           => $inquiry,
-            'customer'          => $customer,
-            'buyer'             => $buyer,
-            'coAcquirer'        => $coAcquirer,
-            'financing'         => $financing,
-            'purchase'          => $purchase,
-            'reservation'       => $reservation,
-            'companyName'       => $companyName,
-            'companyAddress'    => $companyAddress,
-            'companyPhone'      => $companyPhone,
-            'companyEmail'      => $companyEmail,
-            'companyIce'        => $companyIce,
-            'generatedAt'       => $generatedAt,
+            'documentTitle'         => $documentTitle,
+            'documentReference'     => $documentReference,
+            'versionNumber'         => $versionNumber,
+            'transaction'           => $transaction,
+            'property'              => $property,
+            'client'                => $transaction->client,
+            'inquiry'               => $inquiry,
+            'customer'              => $customer,
+            'buyer'                 => $buyer,
+            'coAcquirer'            => $coAcquirer,
+            'financing'             => $financing,
+            'purchase'              => $purchase,
+            'reservation'           => $reservation,
+            'images'                => $images,
+            'companyName'           => $companyName,
+            'companyAddress'        => $companyAddress,
+            'companyPhone'          => $companyPhone,
+            'companyEmail'          => $companyEmail,
+            'companyIce'            => $companyIce,
+            'companyRc'             => $companyRc,
+            'companyIf'             => $companyIf,
+            'companyRepresentative' => $companyRepresentative,
+            'generatedAt'           => $generatedAt,
         ];
 
-        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView($template, $data);
+        $pdf = Pdf::loadView($template, $data);
         $pdf->setPaper('a4', 'portrait');
+        $pdfOutput = $pdf->output();
+
+        // P2.4: Sauvegarde du projet dans la GED privée sans écraser les versions antérieures
+        $draftCategory = DocumentCategory::where('slug', 'contrat')->first();
+        if ($draftCategory) {
+            $storagePath = 'contracts/drafts/' . $documentReference . '.pdf';
+            Storage::disk('private')->put($storagePath, $pdfOutput);
+
+            Document::create([
+                'reference'            => Document::generateReference(),
+                'documentable_type'    => Transaction::class,
+                'documentable_id'      => $transaction->id,
+                'document_category_id' => $draftCategory->id,
+                'title'                => 'Projet de contrat ' . ($isReservation ? 'de réservation' : 'd\'acquisition') . " (V{$versionNumber})",
+                'original_name'        => ($isReservation ? 'Projet_Reservation_' : 'Projet_Acquisition_')
+                    . ($property->reference ?: $transaction->reference) . "_V{$versionNumber}.pdf",
+                'path'                 => $storagePath,
+                'mime_type'            => 'application/pdf',
+                'size'                 => strlen($pdfOutput),
+                'notes'                => json_encode([
+                    'type'               => 'draft',
+                    'version'            => $versionNumber,
+                    'document_reference' => $documentReference,
+                    'generated_at'       => $generatedAt->toIso8601String(),
+                ]),
+                'uploaded_by'          => $user->id,
+            ]);
+        }
 
         $downloadFilename = ($isReservation ? 'Projet_Reservation_' : 'Projet_Acquisition_')
             . ($property->reference ?: $transaction->reference) . '.pdf';
 
-        return $pdf->download($downloadFilename);
+        return response()->streamDownload(
+            function () use ($pdfOutput) {
+                echo $pdfOutput;
+            },
+            $downloadFilename,
+            [
+                'Content-Type' => 'application/pdf',
+            ]
+        );
     }
 
     /**
@@ -331,15 +419,9 @@ class DashboardController extends Controller
     {
         /** @var \App\Models\User $user */
         $user = Auth::user();
-        $client = $user->client;
-        if (! $client && $user) {
-            $client = Client::where('user_id', $user->id)->first()
-                ?? ($user->email ? Client::where('email', $user->email)->first() : null);
-            if ($client && ! $client->user_id) {
-                $client->user_id = $user->id;
-                $client->save();
-            }
-        }
+
+        // P1.6: Établissement strict de la relation User -> Client sans mutation sur requête GET ni lookup par email
+        $client = $user->client ?? Client::where('user_id', $user->id)->first();
 
         $isOwner = $client && (int) $transaction->client_id === (int) $client->id;
         $isStaff = $user->hasAnyRole(['Super Administrateur', 'Administrateur', 'Commercial']);
@@ -352,14 +434,15 @@ class DashboardController extends Controller
             ->whereHas('category', function ($cq) {
                 $cq->where('slug', 'contrat');
             })
+            ->where('title', 'not like', 'Projet de contrat%')
             ->latest()
             ->first();
 
-        if (! $signedDoc || ! \Illuminate\Support\Facades\Storage::disk('private')->exists($signedDoc->path)) {
+        if (! $signedDoc || ! Storage::disk('private')->exists($signedDoc->path)) {
             return back()->with('error', 'Le contrat signé n\'est pas encore disponible pour cette transaction.');
         }
 
-        return \Illuminate\Support\Facades\Storage::disk('private')->download(
+        return Storage::disk('private')->download(
             $signedDoc->path,
             $signedDoc->original_name ?: ('Contrat_Signe_' . $transaction->reference . '.pdf')
         );
@@ -372,19 +455,12 @@ class DashboardController extends Controller
     {
         /** @var \App\Models\User $user */
         $user = Auth::user();
-        $client = $user->client;
-        if (! $client && $user) {
-            $client = Client::where('user_id', $user->id)->first()
-                ?? ($user->email ? Client::where('email', $user->email)->first() : null);
-            if ($client && ! $client->user_id) {
-                $client->user_id = $user->id;
-                $client->save();
-            }
-        }
+
+        // P1.6: Établissement strict de la relation User -> Client sans mutation sur requête GET ni lookup par email
+        $client = $user->client ?? Client::where('user_id', $user->id)->first();
 
         $isOwner = ($client && (int) $inquiry->client_id === (int) $client->id)
-            || (($inquiry->details['account']['user_id'] ?? null) == $user->id)
-            || ($user->email && (($inquiry->details['customer']['email'] ?? null) === $user->email || ($inquiry->details['account']['email'] ?? null) === $user->email));
+            || (($inquiry->details['account']['user_id'] ?? null) == $user->id);
         $isStaff = $user->hasAnyRole(['Super Administrateur', 'Administrateur', 'Commercial']);
 
         if (! $isOwner && ! $isStaff) {
@@ -395,126 +471,41 @@ class DashboardController extends Controller
             abort(403, 'Cette demande ne permet pas de générer un projet de contrat.');
         }
 
-        // Si une transaction éligible existe déjà pour ce client et ce bien, l'utiliser en priorité
-        if ($client && $inquiry->property_id) {
-            $existingTx = Transaction::where('client_id', $client->id)
-                ->where('property_id', $inquiry->property_id)
-                ->whereIn('status', [
-                    Transaction::STATUS_RESERVATION,
-                    Transaction::STATUS_CONTRAT_SIGNE,
-                    Transaction::STATUS_PAIEMENT,
-                    Transaction::STATUS_VENDU,
-                ])
-                ->latest()
-                ->first();
+        // P1.4 & P1.5: Recherche d'une transaction éligible liée
+        // 1. Lien direct exact transaction.inquiry_id si la colonne existe
+        $eligibleStatuses = [
+            Transaction::STATUS_RESERVATION,
+            Transaction::STATUS_CONTRAT_SIGNE,
+            Transaction::STATUS_PAIEMENT,
+            Transaction::STATUS_VENDU,
+        ];
 
-            if ($existingTx) {
-                return $this->downloadContractDraftPdf($request, $existingTx);
+        $eligibleTx = null;
+        if (self::hasInquiryIdColumn()) {
+            $eligibleTx = Transaction::where('inquiry_id', $inquiry->id)
+                ->whereIn('status', $eligibleStatuses)
+                ->first();
+        }
+
+        // 2. Fallback pour transactions historiques ou avant migration : réconciliation sans ambiguïté uniquement
+        if (! $eligibleTx && $client && $inquiry->property_id) {
+            $candidates = Transaction::where('client_id', $client->id)
+                ->where('property_id', $inquiry->property_id)
+                ->whereIn('status', $eligibleStatuses)
+                ->get();
+
+            if ($candidates->count() === 1) {
+                $eligibleTx = $candidates->first();
             }
         }
 
-        $property = $inquiry->property;
-        if (! $property) {
-            abort(404, 'Le bien lié à cette demande est introuvable.');
+        if ($eligibleTx) {
+            return $this->downloadContractDraftPdf($request, $eligibleTx, app(MaquetteContractImageResolver::class));
         }
 
-        $property->loadMissing([
-            'coverImage',
-            'propertyType',
-            'phase.project',
-        ]);
-
-        $details = $inquiry->details ?? [];
-        $isReservation = ($inquiry->inquiry_type === 'reservation');
-
-        $documentTitle = $isReservation
-            ? 'PROJET DE CONTRAT DE RÉSERVATION'
-            : 'PROJET DE CONTRAT D\'ACQUISITION';
-
-        $template = $isReservation
-            ? 'contracts.project-reservation'
-            : 'contracts.project-acquisition';
-
-        $customer = $details['customer'] ?? [
-            'first_name' => $client?->first_name ?? $user->name,
-            'last_name' => $client?->last_name ?? '',
-            'email' => $client?->email ?? $user->email,
-            'phone' => $client?->phone ?? '',
-            'city' => $client?->city ?? '',
-            'address' => $client?->address ?? '',
-        ];
-        $buyer = $details['buyer'] ?? ['type' => 'individual'];
-        $coAcquirer = $details['co_acquirer'] ?? null;
-        $financing = $details['financing'] ?? [
-            'mode' => 'Non spécifié',
-            'estimated_budget' => $client?->budget ?? $property->price,
-        ];
-        $purchase = $details['purchase'] ?? [];
-        $reservation = $details['reservation'] ?? [];
-
-        $salePrice = (float) ($property->price ?? ($details['property_snapshot']['price'] ?? 0));
-        $resAmount = isset($reservation['amount']) && is_numeric($reservation['amount'])
-            ? (float) $reservation['amount']
-            : ($isReservation ? round($salePrice * 0.05, 2) : null);
-
-        $virtualTransaction = new Transaction([
-            'reference' => 'DEM-' . $inquiry->reference,
-            'sale_price' => $salePrice,
-            'reservation_amount' => $resAmount,
-            'status' => $isReservation ? Transaction::STATUS_RESERVATION : Transaction::STATUS_PROSPECT,
-        ]);
-        $virtualTransaction->id = $inquiry->id;
-
-        $clientModel = $client ?? new Client([
-            'first_name' => $customer['first_name'] ?? $user->name,
-            'last_name' => $customer['last_name'] ?? '',
-            'email' => $customer['email'] ?? $user->email,
-            'phone' => $customer['phone'] ?? '',
-            'address' => $customer['address'] ?? '',
-            'city' => $customer['city'] ?? '',
-        ]);
-        $virtualTransaction->setRelation('client', $clientModel);
-        $virtualTransaction->setRelation('property', $property);
-
-        // Données d'identité de l'entreprise
-        $companyName = setting('company_name', config('app.name', 'CRM Immobilier'));
-        $companyAddress = setting('company_address', '');
-        $companyPhone = setting('company_phone', '');
-        $companyEmail = setting('company_email', '');
-        $companyIce = setting('company_ice', '');
-
-        $generatedAt = now();
-        $docTypeSlug = $isReservation ? 'RES' : 'ACQ';
-        $documentReference = 'PROJ-' . $docTypeSlug . '-' . date('Ymd') . '-' . str_pad($inquiry->id, 5, '0', STR_PAD_LEFT);
-
-        $data = [
-            'documentTitle'     => $documentTitle,
-            'documentReference' => $documentReference,
-            'transaction'       => $virtualTransaction,
-            'property'          => $property,
-            'client'            => $clientModel,
-            'inquiry'           => $inquiry,
-            'customer'          => $customer,
-            'buyer'             => $buyer,
-            'coAcquirer'        => $coAcquirer,
-            'financing'         => $financing,
-            'purchase'          => $purchase,
-            'reservation'       => $reservation,
-            'companyName'       => $companyName,
-            'companyAddress'    => $companyAddress,
-            'companyPhone'      => $companyPhone,
-            'companyEmail'      => $companyEmail,
-            'companyIce'        => $companyIce,
-            'generatedAt'       => $generatedAt,
-        ];
-
-        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView($template, $data);
-        $pdf->setPaper('a4', 'portrait');
-
-        $downloadFilename = ($isReservation ? 'Projet_Reservation_' : 'Projet_Acquisition_')
-            . ($property->reference ?: $inquiry->reference) . '.pdf';
-
-        return $pdf->download($downloadFilename);
+        // P1.4: Une demande sans transaction éligible approuvée ne peut pas générer de projet de contrat
+        return redirect()->route('dashboard.my-properties')
+            ->with('info', 'Le projet de contrat sera disponible dès la validation commerciale de votre demande par le promoteur.');
     }
 
     /**
@@ -547,11 +538,34 @@ class DashboardController extends Controller
                 $propertyQuery = Property::query()->forUser($user);
                 $inquiryQuery = Inquiry::query()->where('assigned_to', $userId);
 
+                // Demandes d'achat et de réservation en attente d'accord commercial
+                $pendingAcquisitionsQuery = Inquiry::query()
+                    ->whereIn('inquiry_type', ['purchase', 'reservation'])
+                    ->whereIn('status', ['new', 'assigned', 'in_progress'])
+                    ->where(function ($q) use ($userId) {
+                        $q->where('assigned_to', $userId)
+                            ->orWhereNull('assigned_to')
+                            ->orWhereHas('project.agents', function ($agentQ) use ($userId) {
+                                $agentQ->where('users.id', $userId);
+                            });
+                    })
+                    ->where(function ($q) {
+                        $q->whereNull('details->commercial_validation->status')
+                            ->orWhere('details->commercial_validation->status', 'pending');
+                    });
+
                 $clientCount = (clone $clientQuery)->count();
                 $appointmentCount = (clone $appointmentQuery)->count();
                 $taskCount = (clone $taskQuery)->count();
                 $propertyCount = (clone $propertyQuery)->count();
                 $inquiryCount = (clone $inquiryQuery)->count();
+                $pendingAcquisitionsCount = (clone $pendingAcquisitionsQuery)->count();
+
+                $pendingAcquisitions = (clone $pendingAcquisitionsQuery)
+                    ->with(['client', 'property.phase.project'])
+                    ->latest()
+                    ->limit(5)
+                    ->get();
 
                 $clients = (clone $clientQuery)
                     ->with(['propertyType'])
@@ -595,7 +609,9 @@ class DashboardController extends Controller
                     'appointmentCount',
                     'taskCount',
                     'propertyCount',
-                    'inquiryCount'
+                    'inquiryCount',
+                    'pendingAcquisitionsCount',
+                    'pendingAcquisitions'
                 ));
             }
 

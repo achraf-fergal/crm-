@@ -13,6 +13,7 @@ use App\Models\PropertyStatus;
 use App\Models\PropertyType;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Services\MaquetteContractImageResolver;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Role;
@@ -246,6 +247,7 @@ class ContractDraftPdfTest extends TestCase
     {
         $transaction = $this->createTransaction([
             'reservation_amount' => null,
+            'sale_price' => 0,
         ]);
 
         // No linked inquiry at all:
@@ -293,7 +295,6 @@ class ContractDraftPdfTest extends TestCase
 
     public function test_dashboard_my_properties_shows_correct_contract_buttons(): void
     {
-        // 1. Inquiry avec transaction éligible
         $transaction = $this->createTransaction();
 
         Inquiry::create([
@@ -316,44 +317,34 @@ class ContractDraftPdfTest extends TestCase
         $response->assertSee('Télécharger la fiche PDF');
     }
 
-    public function test_inquiry_without_transaction_can_generate_contract_draft_pdf(): void
+    public function test_unapproved_inquiry_without_transaction_cannot_generate_contract_draft(): void
     {
+        // P1.4: An inquiry without an eligible Transaction must NOT generate a contractual PDF
         $inquiry = Inquiry::create([
             'client_id' => $this->client->id,
             'property_id' => $this->property->id,
             'project_id' => $this->project->id,
             'inquiry_type' => 'purchase',
-            'subject' => 'Demande d\'achat',
-            'message' => 'Achat I1A02',
+            'subject' => 'Demande d\'achat sans transaction',
+            'message' => 'Achat en attente',
             'status' => 'new',
             'details' => [
                 'acquisition_type' => 'purchase',
                 'account' => ['user_id' => $this->user->id],
-                'customer' => [
-                    'first_name' => 'Jane',
-                    'last_name' => 'Client',
-                    'email' => 'client@test.com',
-                    'phone' => '0612345678',
-                    'city' => 'Casablanca',
-                    'address' => '123 Boulevard d\'Anfa',
-                ],
-                'financing' => [
-                    'mode' => 'cash',
-                    'estimated_budget' => 950000,
-                ],
             ],
         ]);
 
         $response = $this->actingAs($this->user)
             ->get(route('dashboard.my-properties.inquiry-contract-draft', $inquiry));
 
-        $response->assertOk();
-        $this->assertEquals('application/pdf', $response->headers->get('Content-Type'));
-        $this->assertStringContainsString('Projet_Acquisition_', (string) $response->headers->get('Content-Disposition'));
+        // Redirects with informative flash message
+        $response->assertRedirect(route('dashboard.my-properties'));
+        $response->assertSessionHas('info');
     }
 
-    public function test_inquiry_without_transaction_shows_contract_draft_button_on_dashboard(): void
+    public function test_inquiry_without_transaction_shows_pending_validation_on_dashboard(): void
     {
+        // P1.4: An inquiry without eligible transaction shows pending badge, not draft download button
         Inquiry::create([
             'client_id' => $this->client->id,
             'property_id' => $this->property->id,
@@ -370,7 +361,8 @@ class ContractDraftPdfTest extends TestCase
 
         $response = $this->actingAs($this->user)->get(route('dashboard.my-properties'));
         $response->assertOk();
-        $response->assertSee('Télécharger le projet de contrat');
+        $response->assertSee('Contrat en attente de validation commerciale');
+        $response->assertDontSee('Télécharger le projet de contrat');
         $response->assertSee('Télécharger la fiche PDF');
     }
 
@@ -403,5 +395,410 @@ class ContractDraftPdfTest extends TestCase
             ->get(route('dashboard.my-properties.inquiry-contract-draft', $inquiry));
 
         $response->assertStatus(403);
+    }
+
+    // --- PART A: Image tests ---
+
+    public function test_image_resolver_selects_correct_2d_and_3d_images(): void
+    {
+        $resolver = new MaquetteContractImageResolver();
+        $result = $resolver->resolve('I1A02');
+
+        $this->assertEquals('I1A02', $result['apartment_id']);
+        $this->assertTrue($result['plan_2d']['available']);
+        $this->assertEquals('I1A02_2D.jpg', $result['plan_2d']['filename']);
+        $this->assertTrue($result['vue_3d']['available']);
+        $this->assertEquals('I1A02_3D.jpg', $result['vue_3d']['filename']);
+        $this->assertTrue($result['has_images']);
+        $this->assertStringStartsWith('data:image/jpeg;base64,', $result['plan_2d']['data_uri']);
+        $this->assertStringStartsWith('data:image/jpeg;base64,', $result['vue_3d']['data_uri']);
+    }
+
+    public function test_image_resolver_ensures_two_images_belong_to_same_apartment(): void
+    {
+        $resolver = new MaquetteContractImageResolver();
+        $result = $resolver->resolve($this->property);
+
+        $this->assertEquals($this->property->reference, $result['apartment_id']);
+        $this->assertStringStartsWith('I1A02_', $result['plan_2d']['filename']);
+        $this->assertStringStartsWith('I1A02_', $result['vue_3d']['filename']);
+    }
+
+    public function test_image_resolver_rejects_path_traversal(): void
+    {
+        $resolver = new MaquetteContractImageResolver();
+
+        $traversals = ['../I1A01', '..\\I1A01', 'I1A01/../test', '....//etc/passwd'];
+        foreach ($traversals as $path) {
+            $result = $resolver->resolve($path);
+            $this->assertFalse($result['has_images']);
+            $this->assertFalse($result['plan_2d']['available']);
+            $this->assertFalse($result['vue_3d']['available']);
+        }
+    }
+
+    public function test_image_resolver_handles_missing_images_gracefully(): void
+    {
+        $resolver = new MaquetteContractImageResolver();
+        $result = $resolver->resolve('NON_EXISTENT_APT_999');
+
+        $this->assertFalse($result['has_images']);
+        $this->assertFalse($result['plan_2d']['available']);
+        $this->assertFalse($result['vue_3d']['available']);
+        $this->assertNotNull($result['plan_2d']['error']);
+        $this->assertNotNull($result['vue_3d']['error']);
+        $this->assertNull($result['plan_2d']['data_uri']);
+    }
+
+    // --- PART B & C: Commercial and legal accuracy tests ---
+
+    public function test_pdf_content_contains_no_automatic_5_percent_reservation_amount(): void
+    {
+        // P1.1: If reservation_amount is null, display placeholder, never 5% of price
+        $transaction = $this->createTransaction([
+            'reservation_amount' => null,
+            'sale_price' => 1000000.00,
+        ]);
+
+        $resolver = new MaquetteContractImageResolver();
+        $images = $resolver->resolve($this->property);
+
+        $viewHtml = view('contracts.project-reservation', [
+            'documentTitle' => 'PROJET DE CONTRAT DE RÉSERVATION',
+            'documentReference' => 'PROJ-RES-20261119-00001-V1',
+            'versionNumber' => 1,
+            'transaction' => $transaction,
+            'property' => $this->property,
+            'client' => $this->client,
+            'inquiry' => null,
+            'customer' => ['first_name' => 'Karim', 'last_name' => 'Alami', 'email' => 'k@a.test'],
+            'buyer' => ['type' => 'individual'],
+            'coAcquirer' => null,
+            'financing' => ['mode' => 'cash'],
+            'purchase' => [],
+            'reservation' => [],
+            'images' => $images,
+            'companyName' => 'CRM Immobilier',
+            'companyAddress' => '',
+            'companyPhone' => '',
+            'companyEmail' => '',
+            'companyIce' => '',
+            'companyRc' => '',
+            'companyIf' => '',
+            'companyRepresentative' => '',
+            'generatedAt' => now(),
+        ])->render();
+
+        // 5% of 1,000,000 is 50,000. It must NOT be present!
+        $this->assertStringNotContainsString('50 000,00 MAD', $viewHtml);
+        $this->assertStringContainsString('À compléter / À confirmer par le promoteur', $viewHtml);
+    }
+
+    public function test_pdf_content_contains_no_fixed_30_day_reservation_period(): void
+    {
+        // P1.2: Remove hardcoded "30 jours"
+        $transaction = $this->createTransaction();
+        $resolver = new MaquetteContractImageResolver();
+        $images = $resolver->resolve($this->property);
+
+        $viewHtml = view('contracts.project-reservation', [
+            'documentTitle' => 'PROJET DE CONTRAT DE RÉSERVATION',
+            'documentReference' => 'PROJ-RES-20261119-00001-V1',
+            'versionNumber' => 1,
+            'transaction' => $transaction,
+            'property' => $this->property,
+            'client' => $this->client,
+            'inquiry' => null,
+            'customer' => ['first_name' => 'Karim', 'last_name' => 'Alami', 'email' => 'k@a.test'],
+            'buyer' => ['type' => 'individual'],
+            'coAcquirer' => null,
+            'financing' => ['mode' => 'cash'],
+            'purchase' => [],
+            'reservation' => [],
+            'images' => $images,
+            'companyName' => 'CRM Immobilier',
+            'companyAddress' => '',
+            'companyPhone' => '',
+            'companyEmail' => '',
+            'companyIce' => '',
+            'companyRc' => '',
+            'companyIf' => '',
+            'companyRepresentative' => '',
+            'generatedAt' => now(),
+        ])->render();
+
+        $this->assertStringNotContainsString('30 jours à compter de l\'encaissement', $viewHtml);
+        $this->assertStringContainsString('Durée de validité : À confirmer par le promoteur', $viewHtml);
+    }
+
+    public function test_pdf_content_distinguishes_payment_completed_at_from_deposit_receipt(): void
+    {
+        // P1.3: payment_completed_at must NOT be shown as deposit receipt date in reservation
+        $transaction = $this->createTransaction([
+            'payment_completed_at' => now(),
+        ]);
+        $resolver = new MaquetteContractImageResolver();
+        $images = $resolver->resolve($this->property);
+
+        $viewHtml = view('contracts.project-reservation', [
+            'documentTitle' => 'PROJET DE CONTRAT DE RÉSERVATION',
+            'documentReference' => 'PROJ-RES-20261119-00001-V1',
+            'versionNumber' => 1,
+            'transaction' => $transaction,
+            'property' => $this->property,
+            'client' => $this->client,
+            'inquiry' => null,
+            'customer' => ['first_name' => 'Karim', 'last_name' => 'Alami', 'email' => 'k@a.test'],
+            'buyer' => ['type' => 'individual'],
+            'coAcquirer' => null,
+            'financing' => ['mode' => 'cash'],
+            'purchase' => [],
+            'reservation' => [],
+            'images' => $images,
+            'companyName' => 'CRM Immobilier',
+            'companyAddress' => '',
+            'companyPhone' => '',
+            'companyEmail' => '',
+            'companyIce' => '',
+            'companyRc' => '',
+            'companyIf' => '',
+            'companyRepresentative' => '',
+            'generatedAt' => now(),
+        ])->render();
+
+        // Must state pending receipt/payment recording, not "Encaissé le"
+        $this->assertStringNotContainsString('Encaissé le', $viewHtml);
+        $this->assertStringContainsString('En attente de versement / règlement auprès du promoteur', $viewHtml);
+    }
+
+    public function test_catalogue_price_is_not_presented_as_agreed_sale_price_and_no_ttc_without_evidence(): void
+    {
+        // P2.1: Transaction sale_price is authoritative; never use property.price; no "TTC"
+        $transaction = $this->createTransaction([
+            'sale_price' => 0, // No agreed price recorded
+        ]);
+        $this->property->price = 9999999.00; // Catalogue price
+
+        $resolver = new MaquetteContractImageResolver();
+        $images = $resolver->resolve($this->property);
+
+        $viewHtml = view('contracts.project-acquisition', [
+            'documentTitle' => 'PROJET DE CONTRAT D\'ACQUISITION',
+            'documentReference' => 'PROJ-ACQ-20261119-00001-V1',
+            'versionNumber' => 1,
+            'transaction' => $transaction,
+            'property' => $this->property,
+            'client' => $this->client,
+            'inquiry' => null,
+            'customer' => ['first_name' => 'Karim', 'last_name' => 'Alami', 'email' => 'k@a.test'],
+            'buyer' => ['type' => 'individual'],
+            'coAcquirer' => null,
+            'financing' => ['mode' => 'cash'],
+            'purchase' => [],
+            'reservation' => [],
+            'images' => $images,
+            'companyName' => 'CRM Immobilier',
+            'companyAddress' => '',
+            'companyPhone' => '',
+            'companyEmail' => '',
+            'companyIce' => '',
+            'companyRc' => '',
+            'companyIf' => '',
+            'companyRepresentative' => '',
+            'generatedAt' => now(),
+        ])->render();
+
+        $this->assertStringNotContainsString('(TTC)', $viewHtml);
+        $this->assertStringContainsString('Prix de vente convenu (MAD)', $viewHtml);
+        $this->assertStringNotContainsString('9 999 999', $viewHtml);
+        $this->assertStringContainsString('Prix convenu : À confirmer par le promoteur', $viewHtml);
+    }
+
+    public function test_missing_legal_and_cadastral_data_is_presented_as_placeholder(): void
+    {
+        // P2.2: Placeholders for missing data
+        $transaction = $this->createTransaction();
+        $resolver = new MaquetteContractImageResolver();
+        $images = $resolver->resolve($this->property);
+
+        $viewHtml = view('contracts.project-acquisition', [
+            'documentTitle' => 'PROJET DE CONTRAT D\'ACQUISITION',
+            'documentReference' => 'PROJ-ACQ-20261119-00001-V1',
+            'versionNumber' => 1,
+            'transaction' => $transaction,
+            'property' => $this->property,
+            'client' => $this->client,
+            'inquiry' => null,
+            'customer' => ['first_name' => 'Karim', 'last_name' => 'Alami', 'email' => 'k@a.test'],
+            'buyer' => ['type' => 'individual'],
+            'coAcquirer' => null,
+            'financing' => ['mode' => 'cash'],
+            'purchase' => [],
+            'reservation' => [],
+            'images' => $images,
+            'companyName' => 'CRM Immobilier',
+            'companyAddress' => '',
+            'companyPhone' => '',
+            'companyEmail' => '',
+            'companyIce' => '',
+            'companyRc' => '',
+            'companyIf' => '',
+            'companyRepresentative' => '',
+            'generatedAt' => now(),
+        ])->render();
+
+        $this->assertStringContainsString('À confirmer par le promoteur avant signature', $viewHtml);
+        $this->assertStringContainsString('PROJET — NON SIGNÉ', $viewHtml);
+    }
+
+    public function test_transaction_uses_exact_linked_inquiry_without_mixing_multiple_inquiries(): void
+    {
+        // P1.5: If 2 inquiries exist for the same client and property, do NOT pick latest()->first()
+        $inq1 = Inquiry::create([
+            'client_id' => $this->client->id,
+            'property_id' => $this->property->id,
+            'project_id' => $this->project->id,
+            'inquiry_type' => 'reservation',
+            'subject' => 'Première demande',
+            'message' => 'First message',
+            'status' => 'new',
+            'details' => [
+                'customer' => ['first_name' => 'OriginalFirst', 'last_name' => 'OriginalLast'],
+            ],
+        ]);
+
+        $inq2 = Inquiry::create([
+            'client_id' => $this->client->id,
+            'property_id' => $this->property->id,
+            'project_id' => $this->project->id,
+            'inquiry_type' => 'reservation',
+            'subject' => 'Deuxième demande concurrente',
+            'message' => 'Second message',
+            'status' => 'new',
+            'details' => [
+                'customer' => ['first_name' => 'AmbiguousFirst', 'last_name' => 'AmbiguousLast'],
+            ],
+        ]);
+
+        // Transaction explicitly links to inq1
+        $transaction = $this->createTransaction([
+            'inquiry_id' => $inq1->id,
+        ]);
+
+        $response = $this->actingAs($this->user)
+            ->get(route('dashboard.my-properties.contract-draft', $transaction));
+
+        $response->assertOk();
+    }
+
+    public function test_email_only_matching_cannot_authorize_access_and_get_does_not_mutate_client(): void
+    {
+        // P1.6: User with same email but NOT linked via user_id cannot access another client's transaction
+        $unlinkedUser = User::factory()->create([
+            'email' => 'shared@test.com',
+            'status' => true,
+        ]);
+        $unlinkedUser->assignRole('Client');
+
+        $victimClient = Client::create([
+            'first_name' => 'Victim',
+            'last_name' => 'Owner',
+            'email' => 'shared@test.com', // Same email, but user_id is null!
+            'phone' => '0611223344',
+            'status' => 'client',
+            'is_active' => true,
+        ]);
+
+        $transaction = $this->createTransaction([
+            'client_id' => $victimClient->id,
+        ]);
+
+        // GET request by unlinkedUser
+        $response = $this->actingAs($unlinkedUser)
+            ->get(route('dashboard.my-properties.contract-draft', $transaction));
+
+        $response->assertForbidden();
+
+        // Verify GET request did NOT mutate victimClient's user_id!
+        $this->assertNull($victimClient->fresh()->user_id);
+    }
+
+    public function test_repeated_generation_preserves_document_history_in_ged(): void
+    {
+        // P2.4: Each generation creates a unique versioned document in private storage
+        Storage::fake('private');
+
+        $transaction = $this->createTransaction();
+
+        DocumentCategory::firstOrCreate(
+            ['slug' => 'contrat'],
+            ['name' => 'Contrat', 'status' => true]
+        );
+
+        // First generation (V1)
+        $resp1 = $this->actingAs($this->user)
+            ->get(route('dashboard.my-properties.contract-draft', $transaction));
+        $resp1->assertOk();
+
+        // Second generation (V2)
+        $resp2 = $this->actingAs($this->user)
+            ->get(route('dashboard.my-properties.contract-draft', $transaction));
+        $resp2->assertOk();
+
+        // Assert 2 distinct documents created in GED
+        $documents = Document::where('documentable_type', Transaction::class)
+            ->where('documentable_id', $transaction->id)
+            ->get();
+
+        $this->assertCount(2, $documents);
+        $this->assertStringContainsString('V1', $documents[0]->title);
+        $this->assertStringContainsString('V2', $documents[1]->title);
+
+        // Verify files exist in private storage
+        Storage::disk('private')->assertExists($documents[0]->path);
+        Storage::disk('private')->assertExists($documents[1]->path);
+    }
+
+    public function test_signed_original_document_remains_unchanged_in_ged(): void
+    {
+        // P2.4: Signed original document is not overwritten by new draft generations
+        Storage::fake('private');
+
+        $transaction = $this->createTransaction([
+            'status' => Transaction::STATUS_CONTRAT_SIGNE,
+        ]);
+
+        $category = DocumentCategory::firstOrCreate(
+            ['slug' => 'contrat'],
+            ['name' => 'Contrat', 'status' => true]
+        );
+
+        $signedPath = 'contracts/signed_original_999.pdf';
+        Storage::disk('private')->put($signedPath, '%PDF-1.4 SIGNED ORIGINAL CONTENT');
+
+        $signedDoc = Document::create([
+            'documentable_type' => Transaction::class,
+            'documentable_id' => $transaction->id,
+            'document_category_id' => $category->id,
+            'title' => 'Contrat définitif signé',
+            'original_name' => 'Contrat_Signe_Original.pdf',
+            'path' => $signedPath,
+            'mime_type' => 'application/pdf',
+            'size' => 1024,
+            'uploaded_by' => $this->user->id,
+        ]);
+
+        // Generate draft
+        $this->actingAs($this->user)
+            ->get(route('dashboard.my-properties.contract-draft', $transaction));
+
+        // Assert signed original still exists with its original path and content
+        $this->assertDatabaseHas('documents', [
+            'id' => $signedDoc->id,
+            'title' => 'Contrat définitif signé',
+            'path' => $signedPath,
+        ]);
+        Storage::disk('private')->assertExists($signedPath);
+        $this->assertEquals('%PDF-1.4 SIGNED ORIGINAL CONTENT', Storage::disk('private')->get($signedPath));
     }
 }

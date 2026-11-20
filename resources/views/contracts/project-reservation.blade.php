@@ -5,14 +5,14 @@
     <title>{{ $documentTitle }} - {{ $transaction->reference }}</title>
     <style>
         @page {
-            margin: 25mm 20mm 25mm 20mm;
+            margin: 22mm 18mm 22mm 18mm;
             size: a4 portrait;
         }
 
         body {
             font-family: 'DejaVu Sans', 'Helvetica Neue', Arial, sans-serif;
-            font-size: 10.5pt;
-            line-height: 1.5;
+            font-size: 10pt;
+            line-height: 1.45;
             color: #1e293b;
             background: #ffffff;
             margin: 0;
@@ -26,9 +26,9 @@
             left: -5%;
             width: 110%;
             text-align: center;
-            font-size: 44pt;
+            font-size: 42pt;
             font-weight: 900;
-            color: rgba(220, 38, 38, 0.08);
+            color: rgba(220, 38, 38, 0.07);
             transform: rotate(-35deg);
             text-transform: uppercase;
             letter-spacing: 4px;
@@ -40,9 +40,9 @@
         .header-table {
             width: 100%;
             border-collapse: collapse;
-            margin-bottom: 20px;
+            margin-bottom: 16px;
             border-bottom: 2px solid #0f172a;
-            padding-bottom: 12px;
+            padding-bottom: 10px;
         }
 
         .header-table td {
@@ -51,7 +51,7 @@
         }
 
         .company-name {
-            font-size: 16pt;
+            font-size: 15pt;
             font-weight: 800;
             color: #0f172a;
             text-transform: uppercase;
@@ -60,14 +60,14 @@
         }
 
         .company-meta {
-            font-size: 8.5pt;
+            font-size: 8pt;
             color: #64748b;
             line-height: 1.4;
         }
 
         .doc-meta {
             text-align: right;
-            font-size: 8.5pt;
+            font-size: 8pt;
             color: #475569;
             line-height: 1.4;
         }
@@ -77,12 +77,12 @@
             background: #fef3c7;
             color: #b45309;
             font-weight: 700;
-            font-size: 8pt;
-            padding: 3px 8px;
+            font-size: 7.5pt;
+            padding: 2px 7px;
             border-radius: 3px;
             text-transform: uppercase;
             letter-spacing: 0.5px;
-            margin-bottom: 5px;
+            margin-bottom: 4px;
             border: 1px solid #fde68a;
         }
 
@@ -92,13 +92,13 @@
             background: #f8fafc;
             border: 1px solid #cbd5e1;
             border-left: 4px solid #b45309;
-            padding: 12px 16px;
-            margin-bottom: 22px;
+            padding: 10px 14px;
+            margin-bottom: 18px;
             border-radius: 2px;
         }
 
         .doc-title {
-            font-size: 14pt;
+            font-size: 13pt;
             font-weight: 800;
             color: #0f172a;
             text-transform: uppercase;
@@ -107,36 +107,36 @@
         }
 
         .doc-subtitle {
-            font-size: 9pt;
+            font-size: 8.5pt;
             color: #64748b;
-            margin-top: 4px;
+            margin-top: 3px;
             font-style: italic;
         }
 
         /* Section Headings */
         h2.section-title {
-            font-size: 11pt;
+            font-size: 10pt;
             font-weight: 700;
             color: #0f172a;
             text-transform: uppercase;
             letter-spacing: 0.5px;
             border-bottom: 1px solid #e2e8f0;
-            padding-bottom: 4px;
-            margin-top: 18px;
-            margin-bottom: 10px;
+            padding-bottom: 3px;
+            margin-top: 14px;
+            margin-bottom: 8px;
         }
 
         /* Tables */
         table.data-table {
             width: 100%;
             border-collapse: collapse;
-            margin-bottom: 14px;
-            font-size: 9.5pt;
+            margin-bottom: 12px;
+            font-size: 9pt;
         }
 
         table.data-table th,
         table.data-table td {
-            padding: 6px 10px;
+            padding: 5px 8px;
             border: 1px solid #e2e8f0;
             vertical-align: top;
         }
@@ -158,69 +158,170 @@
             font-style: italic;
         }
 
+        /* Annexe Page (Page finale dédiée aux illustrations 2D et 3D) */
+        .annexe-page {
+            page-break-before: always;
+            page-break-inside: avoid;
+        }
+
+        .annexe-header {
+            border-bottom: 2px solid #0f172a;
+            padding-bottom: 6px;
+            margin-bottom: 8px;
+        }
+
+        .annexe-badge {
+            display: inline-block;
+            background: #0f172a;
+            color: #ffffff;
+            font-size: 7pt;
+            font-weight: 800;
+            padding: 2px 7px;
+            border-radius: 3px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            margin-bottom: 3px;
+        }
+
+        .annexe-title {
+            font-size: 11pt;
+            font-weight: 800;
+            color: #0f172a;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            margin: 2px 0;
+        }
+
+        .annexe-subtitle {
+            font-size: 8pt;
+            color: #475569;
+        }
+
+        table.annexe-split-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 4px;
+        }
+
+        table.annexe-split-table td.annexe-half {
+            width: 100%;
+            padding: 5px 0;
+            vertical-align: top;
+        }
+
+        .annexe-item-header {
+            margin-bottom: 4px;
+        }
+
+        .annexe-item-badge {
+            display: inline-block;
+            background: #2563eb;
+            color: #ffffff;
+            font-size: 7pt;
+            font-weight: 700;
+            padding: 1px 6px;
+            border-radius: 2px;
+            text-transform: uppercase;
+            margin-right: 4px;
+        }
+
+        .annexe-item-title {
+            font-size: 8.5pt;
+            font-weight: 700;
+            color: #334155;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .annexe-image-box {
+            border: 1px solid #cbd5e1;
+            background: #f8fafc;
+            padding: 6px;
+            text-align: center;
+            height: 305px;
+            box-sizing: border-box;
+        }
+
+        .annexe-img {
+            max-width: 98%;
+            max-height: 290px;
+            width: auto;
+            height: auto;
+            display: block;
+            margin: 0 auto;
+            border: 1px solid #e2e8f0;
+            background: #ffffff;
+        }
+
+        .annexe-placeholder {
+            height: 290px;
+            border: 1px dashed #cbd5e1;
+            background: #ffffff;
+            font-size: 9pt;
+            color: #94a3b8;
+            font-style: italic;
+            text-align: center;
+            padding-top: 130px;
+            box-sizing: border-box;
+        }
+
+        .annexe-note {
+            font-size: 7pt;
+            color: #64748b;
+            font-style: italic;
+            text-align: center;
+            margin-top: 6px;
+        }
+
         /* Disclaimer Box */
         .disclaimer-box {
             background-color: #fffbeb;
             border: 1px solid #fef3c7;
             border-left: 3px solid #d97706;
-            padding: 8px 12px;
-            font-size: 8pt;
+            padding: 8px 10px;
+            font-size: 7.5pt;
             color: #92400e;
-            line-height: 1.45;
-            margin-top: 20px;
-            margin-bottom: 20px;
+            line-height: 1.4;
+            margin-top: 14px;
+            margin-bottom: 14px;
         }
 
         /* Signatures block */
         .signatures-table {
             width: 100%;
             border-collapse: collapse;
-            margin-top: 25px;
+            margin-top: 18px;
             page-break-inside: avoid;
         }
 
         .signatures-table td {
             width: 50%;
             vertical-align: top;
-            padding: 8px 12px;
+            padding: 8px 10px;
             border: 1px solid #cbd5e1;
             background: #ffffff;
         }
 
         .sig-role {
             font-weight: 700;
-            font-size: 9pt;
+            font-size: 8.5pt;
             color: #0f172a;
             text-transform: uppercase;
             margin-bottom: 2px;
         }
 
         .sig-sub {
-            font-size: 8pt;
+            font-size: 7.5pt;
             color: #64748b;
-            margin-bottom: 50px;
+            margin-bottom: 45px;
         }
 
         .sig-line {
             border-top: 1px dashed #94a3b8;
-            padding-top: 4px;
-            font-size: 7.5pt;
+            padding-top: 3px;
+            font-size: 7pt;
             color: #94a3b8;
             text-align: center;
-        }
-
-        .footer {
-            position: fixed;
-            bottom: 0mm;
-            left: 0;
-            right: 0;
-            height: 12mm;
-            border-top: 1px solid #e2e8f0;
-            font-size: 7.5pt;
-            color: #94a3b8;
-            padding-top: 4px;
-            display: flex;
-            justify-content: space-between;
         }
     </style>
 </head>
@@ -238,13 +339,16 @@
                     @if($companyAddress){{ $companyAddress }}<br>@endif
                     @if($companyPhone)Tél : {{ $companyPhone }}@endif
                     @if($companyEmail) · Email : {{ $companyEmail }}@endif
-                    @if($companyIce) · ICE : {{ $companyIce }}@endif
+                    @if($companyIce)<br>ICE : {{ $companyIce }}@endif
+                    @if(!empty($companyRc)) · RC : {{ $companyRc }}@endif
+                    @if(!empty($companyIf)) · IF : {{ $companyIf }}@endif
                 </div>
             </td>
             <td class="doc-meta">
                 <span class="doc-badge">Projet de contrat</span><br>
                 <strong>Réf. Document :</strong> {{ $documentReference }}<br>
                 <strong>Réf. Transaction :</strong> {{ $transaction->reference }}<br>
+                <strong>Version :</strong> V{{ $versionNumber ?? 1 }} (Document préparatoire)<br>
                 <strong>Date d'émission :</strong> {{ $generatedAt->format('d/m/Y à H:i') }}
             </td>
         </tr>
@@ -256,8 +360,12 @@
         <div class="doc-subtitle">Document préparatoire préalable à la signature de la convention de réservation</div>
     </div>
 
-    {{-- Section A: Identification du Candidat Acquéreur --}}
-    <h2 class="section-title">1. Identification du Candidat Réservataire</h2>
+    @php
+        $sec = 1;
+    @endphp
+
+    {{-- Section: Identification du Candidat Réservataire --}}
+    <h2 class="section-title">{{ $sec++ }}. Identification du Candidat Réservataire</h2>
     <table class="data-table">
         <tr>
             <th>Type d'acquéreur</th>
@@ -275,13 +383,13 @@
         @endif
         <tr>
             <th>Nom et Prénom</th>
-            <td><strong>{{ $customer['first_name'] ?? $client->first_name }} {{ $customer['last_name'] ?? $client->last_name }}</strong></td>
+            <td><strong>{{ $customer['first_name'] ?? $client?->first_name }} {{ $customer['last_name'] ?? $client?->last_name }}</strong></td>
         </tr>
         <tr>
             <th>Coordonnées de contact</th>
             <td>
-                Email : {{ $customer['email'] ?? $client->email }}<br>
-                Téléphone principal : {{ $customer['phone'] ?? $client->phone ?? '—' }}
+                Email : {{ $customer['email'] ?? $client?->email }}<br>
+                Téléphone principal : {{ $customer['phone'] ?? $client?->phone ?? '—' }}
                 @if(!empty($customer['secondary_phone']))
                     <br>Téléphone secondaire : {{ $customer['secondary_phone'] }}
                 @endif
@@ -290,15 +398,15 @@
         <tr>
             <th>Adresse de résidence</th>
             <td>
-                {{ $customer['address'] ?? $client->address ?? '—' }}<br>
-                {{ $customer['city'] ?? $client->city ?? '—' }}@if(!empty($customer['country_of_residence'])) ({{ $customer['country_of_residence'] }})@endif
+                {{ $customer['address'] ?? $client?->address ?? '—' }}<br>
+                {{ $customer['city'] ?? $client?->city ?? '—' }}@if(!empty($customer['country_of_residence'])) ({{ $customer['country_of_residence'] }})@endif
             </td>
         </tr>
     </table>
 
-    {{-- Section B: Co-Acquéreur (le cas échéant) --}}
+    {{-- Section: Co-Acquéreur (le cas échéant) --}}
     @if(!empty($coAcquirer['first_name']) || !empty($coAcquirer['last_name']))
-        <h2 class="section-title">2. Co-Acquéreur Déclaré</h2>
+        <h2 class="section-title">{{ $sec++ }}. Co-Acquéreur Déclaré</h2>
         <table class="data-table">
             <tr>
                 <th>Nom et Prénom</th>
@@ -316,7 +424,7 @@
                 <td>
                     @if(!empty($coAcquirer['consent_declared_by_primary']))
                         Consentement déclaré par le candidat réservataire principal le {{ isset($coAcquirer['declared_at']) ? \Carbon\Carbon::parse($coAcquirer['declared_at'])->format('d/m/Y') : '—' }}.
-                        <br><span style="font-size:8pt;color:#64748b;">(À confirmer par signature directe du co-acquéreur)</span>
+                        <br><span style="font-size:7.5pt;color:#64748b;">(À confirmer par signature directe du co-acquéreur)</span>
                     @else
                         Non spécifié
                     @endif
@@ -325,8 +433,8 @@
         </table>
     @endif
 
-    {{-- Section C: Désignation du Bien Immobilier --}}
-    <h2 class="section-title">{{ (!empty($coAcquirer['first_name']) || !empty($coAcquirer['last_name'])) ? '3' : '2' }}. Désignation du Bien Réservé</h2>
+    {{-- Section: Désignation du Bien Réservé --}}
+    <h2 class="section-title">{{ $sec++ }}. Désignation du Bien Réservé</h2>
     <table class="data-table">
         <tr>
             <th>Référence du bien</th>
@@ -354,7 +462,7 @@
             <td>Étage {{ $property->floor ?? $property->dynamic_fields['floor'] ?? 'RDC' }}</td>
         </tr>
         <tr>
-            <th>Superficie habitable indicative</th>
+            <th>Superficie indicative</th>
             <td>{{ number_format((float) $property->surface, 2, ',', ' ') }} m²</td>
         </tr>
         @if(isset($property->dynamic_fields['rooms']))
@@ -369,34 +477,42 @@
                 <td>{{ $property->address ? $property->address . ', ' : '' }}{{ $property->city }}</td>
             </tr>
         @endif
+        <tr>
+            <th>Titre foncier / Référence cadastrale</th>
+            <td><span class="placeholder-text">À confirmer par le promoteur avant signature</span></td>
+        </tr>
     </table>
 
-    {{-- Section D: Conditions Financières Commerciales --}}
-    <h2 class="section-title">{{ (!empty($coAcquirer['first_name']) || !empty($coAcquirer['last_name'])) ? '4' : '3' }}. Conditions Financières Convenues</h2>
+    {{-- Section: Conditions Financières Commerciales --}}
+    <h2 class="section-title">{{ $sec++ }}. Conditions Financières Convenues</h2>
     <table class="data-table">
         <tr>
-            <th>Prix de vente convenu (TTC)</th>
-            <td><strong style="font-size:11pt;color:#0f172a;">{{ number_format((float)$transaction->sale_price, 2, ',', ' ') }} MAD</strong></td>
+            <th>Prix de vente convenu (MAD)</th>
+            <td>
+                @if($transaction->sale_price && (float)$transaction->sale_price > 0)
+                    <strong style="font-size:10.5pt;color:#0f172a;">{{ number_format((float)$transaction->sale_price, 2, ',', ' ') }} MAD</strong>
+                @else
+                    <span class="placeholder-text">Prix convenu : À confirmer par le promoteur</span>
+                @endif
+            </td>
         </tr>
         <tr>
             <th>Montant de l'acompte de réservation convenu</th>
             <td>
-                @if($transaction->reservation_amount)
+                @if($transaction->reservation_amount && (float)$transaction->reservation_amount > 0)
                     <strong>{{ number_format((float)$transaction->reservation_amount, 2, ',', ' ') }} MAD</strong>
+                @elseif(!empty($reservation['amount']) && is_numeric($reservation['amount']) && (float)$reservation['amount'] > 0)
+                    <strong>{{ number_format((float)$reservation['amount'], 2, ',', ' ') }} MAD</strong> <span style="font-size:7.5pt;color:#64748b;">(Montant proposé)</span>
                 @else
                     <span class="placeholder-text">À compléter / À confirmer par le promoteur</span>
                 @endif
             </td>
         </tr>
         <tr>
-            <th>Statut de l'acompte</th>
+            <th>Statut de l'acompte de réservation</th>
             <td>
-                @if($transaction->payment_completed_at)
-                    <span style="color:#059669;font-weight:600;">Encaissé le {{ $transaction->payment_completed_at->format('d/m/Y') }}</span>
-                @else
-                    <span style="color:#d97706;font-weight:600;">En attente de versement / règlement</span>
-                    <br><span style="font-size:8pt;color:#64748b;">(La seule mention du montant ne vaut pas preuve de paiement)</span>
-                @endif
+                <span style="color:#d97706;font-weight:600;">En attente de versement / règlement auprès du promoteur</span>
+                <br><span style="font-size:7.5pt;color:#64748b;">(La date d'encaissement effectif n'est pas enregistrée. La seule mention d'un montant convenu ne vaut pas justificatif de paiement ni reçu d'acompte)</span>
             </td>
         </tr>
         <tr>
@@ -406,13 +522,13 @@
         @if(!empty($financing['estimated_budget']))
             <tr>
                 <th>Budget estimé déclaré par le client</th>
-                <td>{{ number_format((float)$financing['estimated_budget'], 2, ',', ' ') }} MAD <span style="font-size:8pt;color:#64748b;">(Estimation déclarative)</span></td>
+                <td>{{ number_format((float)$financing['estimated_budget'], 2, ',', ' ') }} MAD <span style="font-size:7.5pt;color:#64748b;">(Estimation déclarative — non contractuelle)</span></td>
             </tr>
         @endif
     </table>
 
-    {{-- Section E: Conditions et Délais de Réservation --}}
-    <h2 class="section-title">{{ (!empty($coAcquirer['first_name']) || !empty($coAcquirer['last_name'])) ? '5' : '4' }}. Modalités de Réservation</h2>
+    {{-- Section: Modalités de Réservation --}}
+    <h2 class="section-title">{{ $sec++ }}. Modalités de Réservation</h2>
     <table class="data-table">
         <tr>
             <th>Délai souhaité</th>
@@ -428,7 +544,13 @@
         </tr>
         <tr>
             <th>Délai de validité de la réservation</th>
-            <td><span class="placeholder-text">30 jours à compter de l'encaissement de l'acompte (sauf stipulation expresse contraire)</span></td>
+            <td>
+                @if(!empty($reservation['validity_period']))
+                    {{ $reservation['validity_period'] }}
+                @else
+                    <span class="placeholder-text">Durée de validité : À confirmer par le promoteur</span>
+                @endif
+            </td>
         </tr>
     </table>
 
@@ -448,7 +570,13 @@
             </td>
             <td>
                 <div class="sig-role">Pour la Société / Le Promoteur</div>
-                <div class="sig-sub">Représentant légal dument habilité</div>
+                <div class="sig-sub">
+                    @if(!empty($companyRepresentative))
+                        {{ $companyRepresentative }} (Représentant dument habilité)
+                    @else
+                        Représentant légal dument habilité
+                    @endif
+                </div>
                 <div class="sig-line">Date, cachet et signature</div>
             </td>
         </tr>
@@ -462,6 +590,52 @@
             </tr>
         @endif
     </table>
+
+    {{-- ANNEXE : Illustrations 2D & 3D (Page finale dédiée divisée entre les deux visuels) --}}
+    <div class="annexe-page">
+        <div class="annexe-header">
+            <span class="annexe-badge">ANNEXE CONTRACTUELLE</span>
+            <div class="annexe-title">PLANS ET VISUALISATIONS DU BIEN IMMOBILIER</div>
+            <div class="annexe-subtitle">Lot Réf. : <strong>{{ $property->reference }}</strong> · Projet : <strong>{{ $property->phase?->project?->label ?: $property->phase?->project?->name ?: 'Projet Immobilier' }}</strong></div>
+        </div>
+
+        <table class="annexe-split-table">
+            <tr>
+                <td class="annexe-half">
+                    <div class="annexe-item-header">
+                        <span class="annexe-item-badge">PLAN 2D</span>
+                        <span class="annexe-item-title">Plan d'architecte coté — Réf. {{ $property->reference }}</span>
+                    </div>
+                    <div class="annexe-image-box">
+                        @if(!empty($images['plan_2d']['available']) && !empty($images['plan_2d']['data_uri']))
+                            <img src="{{ $images['plan_2d']['data_uri'] }}" class="annexe-img" alt="Plan 2D {{ $property->reference }}">
+                        @else
+                            <div class="annexe-placeholder">Plan 2D non disponible pour ce bien</div>
+                        @endif
+                    </div>
+                </td>
+            </tr>
+            <tr>
+                <td class="annexe-half">
+                    <div class="annexe-item-header">
+                        <span class="annexe-item-badge" style="background:#7c3aed;">RENDU 3D</span>
+                        <span class="annexe-item-title">Visualisation 3D d'ambiance — Réf. {{ $property->reference }}</span>
+                    </div>
+                    <div class="annexe-image-box">
+                        @if(!empty($images['vue_3d']['available']) && !empty($images['vue_3d']['data_uri']))
+                            <img src="{{ $images['vue_3d']['data_uri'] }}" class="annexe-img" alt="Vue 3D {{ $property->reference }}">
+                        @else
+                            <div class="annexe-placeholder">Visualisation 3D non disponible pour ce bien</div>
+                        @endif
+                    </div>
+                </td>
+            </tr>
+        </table>
+
+        <div class="annexe-note">
+            Illustrations indicatives du bien {{ $property->reference }} annexées au projet {{ $transaction->reference }}. Les dimensions réelles et spécifications d'exécution des plans notariés prévalent.
+        </div>
+    </div>
 
 </body>
 </html>

@@ -5,7 +5,40 @@
 @section('content')
 
 @php
+    if (!isset($plan3dUrl) || !isset($plan2dUrl)) {
+        $plan3dUrl = $plan3dUrl ?? null;
+        $plan2dUrl = $plan2dUrl ?? null;
+
+        $codeCandidates = array_unique(array_filter([
+            $property->reference,
+            $property->maquette_reference,
+            preg_match('/(I[1-6][A-Za-z0-9]{2,3})/i', (string) $property->title, $m) ? strtoupper($m[1]) : null,
+            preg_match('/(I[1-6][A-Za-z0-9]{2,3})/i', (string) $property->reference, $m) ? strtoupper($m[1]) : null,
+            strtoupper(trim((string) $property->reference)),
+            strtoupper(trim((string) $property->title)),
+        ]));
+
+        foreach ($codeCandidates as $code) {
+            if (!$code || preg_match('/[\/\\\\]|\.\./', $code)) {
+                continue;
+            }
+
+            if (!$plan3dUrl && file_exists(public_path("plans/{$code}_3D.jpg"))) {
+                $plan3dUrl = asset("plans/{$code}_3D.jpg");
+            }
+
+            if (!$plan2dUrl && file_exists(public_path("plans/{$code}_2D.jpg"))) {
+                $plan2dUrl = asset("plans/{$code}_2D.jpg");
+            }
+
+            if ($plan3dUrl && $plan2dUrl) {
+                break;
+            }
+        }
+    }
+
     $heroImage = $property->coverImage?->url
+        ?? $plan3dUrl
         ?? 'https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?auto=format&fit=crop&w=1920&q=80';
 @endphp
 
@@ -42,43 +75,101 @@
     <div class="container">
         <div class="row g-5">
             <div class="col-lg-8">
-                {{-- Gallery --}}
-                <div class="detail-panel p-0 overflow-hidden">
+                {{-- Gallery / Plans 2D & 3D --}}
+                <div class="detail-panel p-0 overflow-hidden shadow-sm mb-4">
                     <div class="row g-0">
-                        <div class="col-lg-8">
-                            <div class="gallery-main">
-                                @if($property->coverImage)
-                                    <img src="{{ $property->coverImage->url }}" alt="{{ $property->title }}">
-                                @elseif($property->images->first())
-                                    <img src="{{ $property->images->first()->url }}" alt="{{ $property->title }}">
-                                @else
-                                    <div class="w-100 h-100 d-flex align-items-center justify-content-center text-muted-custom">
-                                        <i class="ri-home-5-line" style="font-size:4rem;"></i>
-                                    </div>
-                                @endif
-                            </div>
-                        </div>
-                        <div class="col-lg-4">
-                            <div class="p-3 h-100 overflow-auto" style="max-height:420px; background:var(--white);">
-                                <h4 class="h6 mb-3" style="font-family:var(--font-display); color:var(--navy); font-weight:500;">Galerie</h4>
-                                <div class="row g-2">
-                                    @forelse($property->images as $image)
-                                        <div class="col-6 col-lg-12">
-                                            <div class="gallery-thumb">
-                                                <img src="{{ $image->url }}" alt="{{ $image->original_name ?? $property->title }}">
-                                            </div>
+                        @if($plan3dUrl || $plan2dUrl)
+                            {{-- Cadre 1 (Grand, col-lg-8) : Visualisation 3D --}}
+                            <div class="col-lg-8">
+                                <div class="gallery-main position-relative" style="background:#0b1f33; height:440px; border-radius:0;">
+                                    <span class="badge position-absolute top-0 start-0 m-3 px-3 py-2 text-white shadow-sm" style="background:rgba(11,31,51,0.85); backdrop-filter:blur(4px); font-size:0.75rem; font-weight:600; letter-spacing:0.5px; border-radius:6px; z-index:3;">
+                                        <i class="ri-cube-line me-1" style="color:var(--gold);"></i>Visualisation 3D
+                                    </span>
+                                    @if($plan3dUrl)
+                                        <a href="{{ $plan3dUrl }}" target="_blank" class="position-absolute top-0 end-0 m-3 btn btn-sm shadow-sm py-1 px-3" style="background:rgba(255,255,255,0.92); font-size:0.75rem; font-weight:600; z-index:3; color:var(--navy); border-radius:6px;" title="Agrandir la vue 3D">
+                                            <i class="ri-fullscreen-line me-1"></i>Plein écran
+                                        </a>
+                                        <a href="{{ $plan3dUrl }}" target="_blank" class="d-block w-100 h-100">
+                                            <img src="{{ $plan3dUrl }}" alt="Vue 3D {{ $property->title }}" style="width:100%; height:100%; object-fit:cover;">
+                                        </a>
+                                    @else
+                                        <div class="w-100 h-100 d-flex flex-column align-items-center justify-content-center text-white-50">
+                                            <i class="ri-cube-line fs-1 mb-2"></i>
+                                            <small>Visualisation 3D non disponible</small>
                                         </div>
-                                    @empty
-                                        <div class="col-12">
-                                            <div class="text-center text-muted-custom py-4">
-                                                <i class="ri-image-line fs-2 mb-2 d-block"></i>
-                                                <small>Aucune photo disponible.</small>
-                                            </div>
-                                        </div>
-                                    @endforelse
+                                    @endif
                                 </div>
                             </div>
-                        </div>
+
+                            {{-- Cadre 2 (Petit, col-lg-4) : Plan 2D --}}
+                            <div class="col-lg-4">
+                                <div class="h-100 position-relative d-flex flex-column justify-content-between p-3" style="min-height:440px; background:var(--white); border-left:1px solid var(--line);">
+                                    <div class="d-flex justify-content-between align-items-center mb-2">
+                                        <span class="badge" style="background:var(--navy); color:var(--white); font-size:0.75rem; font-weight:600; padding:6px 10px; border-radius:6px;">
+                                            <i class="ri-layout-2-line text-info me-1"></i>Plan 2D
+                                        </span>
+                                        @if($plan2dUrl)
+                                            <a href="{{ $plan2dUrl }}" target="_blank" class="btn btn-sm btn-outline-secondary py-1 px-2" style="font-size:0.75rem; font-weight:500; border-radius:6px;" title="Ouvrir le plan en grand">
+                                                <i class="ri-zoom-in-line me-1"></i>Agrandir
+                                            </a>
+                                        @endif
+                                    </div>
+                                    <div class="flex-grow-1 d-flex align-items-center justify-content-center overflow-hidden rounded border bg-light p-2" style="min-height:330px;">
+                                        @if($plan2dUrl)
+                                            <a href="{{ $plan2dUrl }}" target="_blank" class="d-flex align-items-center justify-content-center w-100 h-100 text-decoration-none">
+                                                <img src="{{ $plan2dUrl }}" alt="Plan 2D {{ $property->title }}" style="max-width:100%; max-height:330px; width:auto; height:auto; object-fit:contain;" class="mx-auto d-block">
+                                            </a>
+                                        @else
+                                            <div class="text-center text-muted-custom py-4">
+                                                <i class="ri-layout-2-line fs-2 mb-2 d-block"></i>
+                                                <small>Plan 2D non disponible</small>
+                                            </div>
+                                        @endif
+                                    </div>
+                                    <div class="text-center mt-2">
+                                        <small class="text-muted" style="font-size:0.75rem;">
+                                            <i class="ri-information-line me-1 text-primary"></i>Plan d'architecte coté — {{ $property->reference }}
+                                        </small>
+                                    </div>
+                                </div>
+                            </div>
+                        @else
+                            {{-- Fallback classique : Cover et Galerie de photos CRM --}}
+                            <div class="col-lg-8">
+                                <div class="gallery-main">
+                                    @if($property->coverImage)
+                                        <img src="{{ $property->coverImage->url }}" alt="{{ $property->title }}">
+                                    @elseif($property->images->first())
+                                        <img src="{{ $property->images->first()->url }}" alt="{{ $property->title }}">
+                                    @else
+                                        <div class="w-100 h-100 d-flex align-items-center justify-content-center text-muted-custom">
+                                            <i class="ri-home-5-line" style="font-size:4rem;"></i>
+                                        </div>
+                                    @endif
+                                </div>
+                            </div>
+                            <div class="col-lg-4">
+                                <div class="p-3 h-100 overflow-auto" style="max-height:420px; background:var(--white);">
+                                    <h4 class="h6 mb-3" style="font-family:var(--font-display); color:var(--navy); font-weight:500;">Galerie</h4>
+                                    <div class="row g-2">
+                                        @forelse($property->images as $image)
+                                            <div class="col-6 col-lg-12">
+                                                <div class="gallery-thumb">
+                                                    <img src="{{ $image->url }}" alt="{{ $image->original_name ?? $property->title }}">
+                                                </div>
+                                            </div>
+                                        @empty
+                                            <div class="col-12">
+                                                <div class="text-center text-muted-custom py-4">
+                                                    <i class="ri-image-line fs-2 mb-2 d-block"></i>
+                                                    <small>Aucune photo disponible.</small>
+                                                </div>
+                                            </div>
+                                        @endforelse
+                                    </div>
+                                </div>
+                            </div>
+                        @endif
                     </div>
                 </div>
 
@@ -89,6 +180,22 @@
                         {{ $property->description ?? 'Aucune description disponible pour ce bien.' }}
                     </p>
                 </div>
+
+                {{-- Photos additionnelles du bien (si présentes avec plans) --}}
+                @if($property->images->count() > 0 && ($plan3dUrl || $plan2dUrl))
+                    <div class="detail-panel">
+                        <h2 class="panel-title mb-3"><i class="ri-image-line me-2 text-primary"></i>Photos du bien</h2>
+                        <div class="row g-3">
+                            @foreach($property->images as $image)
+                                <div class="col-6 col-md-4 col-lg-3">
+                                    <a href="{{ $image->url }}" target="_blank" class="d-block overflow-hidden rounded border shadow-sm" style="height:140px;">
+                                        <img src="{{ $image->url }}" alt="{{ $image->original_name ?? $property->title }}" style="width:100%; height:100%; object-fit:cover;">
+                                    </a>
+                                </div>
+                            @endforeach
+                        </div>
+                    </div>
+                @endif
 
                 {{-- Dynamic features --}}
                 @if($property->dynamic_fields && count($property->dynamic_fields))

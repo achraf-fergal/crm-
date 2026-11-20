@@ -48,6 +48,7 @@ class TransactionRequest extends FormRequest
             'user_id' => 'required|exists:users,id',
 
             'appointment_id' => 'nullable|exists:appointments,id',
+            'inquiry_id' => 'nullable|exists:inquiries,id',
             'payment_method_id' => 'nullable|exists:payment_methods,id',
 
             'status' => 'required|in:'.implode(',', [

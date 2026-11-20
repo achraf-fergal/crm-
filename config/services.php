@@ -39,6 +39,7 @@ return [
         'base_url' => env('MAQUETTE_API_BASE_URL', 'http://127.0.0.1:8000'),
         'status_url' => env('MAQUETTE_STATUS_API_URL'),
         'token' => env('MAQUETTE_API_TOKEN'),
+        'plans_path' => env('MAQUETTE_PLANS_PATH', dirname(base_path()) . '/interactive_mouzoune/vr/vr00/plans'),
     ],
 
 ];
