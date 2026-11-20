@@ -360,6 +360,21 @@
 
     </div>
 
+    @if(session('import_summary'))
+        <div class="alert {{ session('import_summary.imported') > 0 ? 'alert-success' : 'alert-warning' }}" role="status">
+            Importés : <strong>{{ session('import_summary.imported') }}</strong>
+            · Échecs : <strong>{{ session('import_summary.failed') }}</strong>
+        </div>
+    @endif
+
+    @if($errors->has('file'))
+        <div class="alert alert-danger" role="alert">
+            @foreach($errors->get('file') as $uploadError)
+                <div>{{ $uploadError }}</div>
+            @endforeach
+        </div>
+    @endif
+
     <div class="table-card">
 
         <div class="table-responsive">
@@ -516,8 +531,10 @@
             </div>
             <div class="modal-body">
                 <p class="small text-muted">
-                    Fichier accepté : CSV ou Excel (.xlsx).<br>
-                    <a href="{{ route('properties.import.template') }}">Télécharger le modèle CSV</a>.
+                    Formats acceptés : XLSX, XLS et CSV. Les colonnes obligatoires sont :
+                    Référence, Titre, Projet, Tranche, Type, Surface et Prix. Description et Statut sont facultatifs.<br>
+                    <a href="{{ route('properties.import.template') }}">Télécharger le modèle CSV</a>
+                    · <a href="{{ route('properties.import.template', ['format' => 'xlsx']) }}">Télécharger le modèle Excel (.xlsx)</a>
                 </p>
                 <div class="mb-3">
                     <label for="properties-import-file" class="form-label">Fichier</label>

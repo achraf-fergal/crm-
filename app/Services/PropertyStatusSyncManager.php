@@ -32,6 +32,7 @@ class PropertyStatusSyncManager
         $state = $etat === null ? 'unsupported_status' : (blank($maquetteRef) ? 'unmapped' : 'pending');
 
         return $property->maquetteStatusSyncs()->create([
+            'api_connection_id' => $property->maquette_api_connection_id,
             'user_id' => $userId,
             'crm_reference' => $property->reference,
             'maquette_reference' => $maquetteRef,

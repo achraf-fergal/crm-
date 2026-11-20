@@ -4,6 +4,7 @@ namespace App\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use App\Models\Phase;
 
 class PropertyRequest extends FormRequest
 {
@@ -21,6 +22,7 @@ class PropertyRequest extends FormRequest
     public function rules(): array
     {
         $property = $this->route('property');
+        $phase = Phase::find($this->input('phase_id'));
 
         return [
 
@@ -47,6 +49,12 @@ class PropertyRequest extends FormRequest
                 'max:100',
                 'regex:/\A[A-Za-z0-9_-]+\z/',
                 Rule::unique('properties', 'maquette_reference')->ignore($property),
+            ],
+
+            'maquette_api_connection_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('project_api_connections', 'id')->where('project_id', $phase?->project_id ?? 0),
             ],
 
             'title' => [

@@ -53,7 +53,7 @@ class PropertyImportExportTest extends TestCase
             'is_published' => true,
         ]);
 
-        $this->admin = User::factory()->create();
+        $this->admin = User::factory()->create(['status' => true]);
         $this->admin->assignRole('Test Admin');
         $this->project->agents()->attach($this->admin);
     }
@@ -133,7 +133,7 @@ class PropertyImportExportTest extends TestCase
             ->post(route('properties.import'), ['file' => $file]);
 
         $response->assertRedirect()
-            ->assertSessionHas('success')
+            ->assertSessionHas('error')
             ->assertSessionHas('import_errors');
     }
 }

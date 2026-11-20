@@ -56,6 +56,11 @@ class Project extends Model
         return $this->belongsToMany(User::class);
     }
 
+    public function apiConnections(): HasMany
+    {
+        return $this->hasMany(ProjectApiConnection::class);
+    }
+
     /**
      * Images du projet.
      */

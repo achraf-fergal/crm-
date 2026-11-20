@@ -7,6 +7,7 @@ use App\Http\Requests\UpdatePropertyStatusRequest;
 use App\Models\AuditLog;
 use App\Models\Phase;
 use App\Models\Project;
+use App\Models\ProjectApiConnection;
 use App\Models\Property;
 use App\Models\PropertyImage;
 use App\Models\PropertyStatus;
@@ -14,13 +15,14 @@ use App\Models\PropertyType;
 use App\Models\User;
 use App\Models\VisitReport;
 use App\Services\ExportService;
-use App\Services\ImportService;
+use App\Services\PropertyImportService;
 use App\Services\PropertyStatusSyncManager;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Routing\Controllers\Middleware;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 
 class PropertyController extends Controller implements HasMiddleware
@@ -150,13 +152,15 @@ class PropertyController extends Controller implements HasMiddleware
             ->get();
 
         $propertyStatuses = PropertyStatus::active()->orderBy('sort_order')->orderBy('name')->get();
+        $apiConnections = ProjectApiConnection::with('project')->where('publication_status', '!=', 'archived')->orderBy('name')->get();
 
         return view(
             'properties.create',
             compact(
                 'phases',
                 'propertyTypes',
-                'propertyStatuses'
+                'propertyStatuses',
+                'apiConnections'
             )
         );
     }
@@ -261,6 +265,7 @@ class PropertyController extends Controller implements HasMiddleware
             ->get();
 
         $propertyStatuses = PropertyStatus::active()->orderBy('sort_order')->orderBy('name')->get();
+        $apiConnections = ProjectApiConnection::with('project')->orderBy('name')->get();
 
         $property->load('images');
 
@@ -270,7 +275,8 @@ class PropertyController extends Controller implements HasMiddleware
                 'property',
                 'phases',
                 'propertyTypes',
-                'propertyStatuses'
+                'propertyStatuses',
+                'apiConnections'
             )
         );
     }
@@ -541,109 +547,170 @@ class PropertyController extends Controller implements HasMiddleware
             : $exportService->toExcel($data, $headers, $filename);
     }
 
-    public function import(Request $request, ImportService $importService)
+    public function import(Request $request, PropertyImportService $importService)
     {
         $this->authorize('create', Property::class);
 
-        $request->validate([
-            'file' => 'required|file|mimes:csv,xlsx,xls|max:5120',
+        $uploadValidator = Validator::make($request->all(), [
+            'file' => ['required', 'file', 'extensions:csv,xlsx,xls', 'max:5120'],
+        ], [
+            'file.required' => 'Veuillez sélectionner un fichier CSV ou Excel.',
+            'file.extensions' => 'Formats acceptés : CSV, XLSX et XLS.',
+            'file.max' => 'Le fichier ne doit pas dépasser 5 Mo.',
         ]);
 
-        $rows = $importService->toArray($request->file('file'));
+        if ($uploadValidator->fails()) {
+            return redirect()->route('properties.index')
+                ->withErrors($uploadValidator)
+                ->with('show_import_modal', true);
+        }
 
+        $parsed = $importService->read($request->file('file'));
         $imported = 0;
-        $errors = [];
+        $errors = $parsed['errors'];
 
-        foreach ($rows as $index => $row) {
-            $line = $index + 2;
+        foreach ($parsed['records'] as $row) {
+            $line = (int) ($row['_row_number'] ?? 0);
+            unset($row['_row_number']);
+
+            foreach (['reference', 'title', 'description', 'project', 'phase', 'type', 'status'] as $field) {
+                $row[$field] = $importService->normalizeText($row[$field] ?? null);
+            }
+            $row['surface'] = $importService->normalizeNumber($row['surface'] ?? null);
+            $row['price'] = $importService->normalizeNumber($row['price'] ?? null);
+
             $validator = Validator::make($row, [
-                'Référence' => 'required|string|max:255|unique:properties,reference',
-                'Titre' => 'required|string|max:255',
-                'Projet' => 'required|string',
-                'Tranche' => 'required|string',
-                'Type' => 'required|string',
-                'Statut' => 'nullable|string',
-                'Surface' => 'required|numeric|min:0',
-                'Prix' => 'required|numeric|min:0',
+                'reference' => 'required|string|max:50|unique:properties,reference',
+                'title' => 'required|string|max:255',
+                'description' => 'nullable|string',
+                'project' => 'required|string',
+                'phase' => 'required|string',
+                'type' => 'required|string',
+                'status' => 'nullable|string',
+                'surface' => 'required|numeric|min:0',
+                'price' => 'required|numeric|min:0',
+            ], [
+                'reference.required' => 'La référence est obligatoire.',
+                'reference.max' => 'La référence ne doit pas dépasser 50 caractères.',
+                'reference.unique' => 'Cette référence existe déjà.',
+                'title.required' => 'Le titre est obligatoire.',
+                'title.max' => 'Le titre ne doit pas dépasser 255 caractères.',
+                'project.required' => 'Le projet est obligatoire.',
+                'phase.required' => 'La tranche est obligatoire.',
+                'type.required' => 'Le type de bien est obligatoire.',
+                'surface.required' => 'La surface est obligatoire.',
+                'surface.numeric' => 'La surface doit être un nombre valide.',
+                'surface.min' => 'La surface doit être supérieure ou égale à zéro.',
+                'price.required' => 'Le prix est obligatoire.',
+                'price.numeric' => 'Le prix doit être un nombre valide.',
+                'price.min' => 'Le prix doit être supérieur ou égal à zéro.',
             ]);
 
             if ($validator->fails()) {
-                $errors[] = "Ligne {$line} : ".implode(', ', $validator->errors()->all());
-
+                $errors[] = "Ligne Excel {$line} : ".implode(' ', $validator->errors()->all());
                 continue;
             }
 
-            $project = Project::where('label', $row['Projet'])
-                ->orWhere('reference', $row['Projet'])
-                ->first();
+            $projectKey = $importService->normalizeMatch($row['project']);
+            $projects = Project::query()->get()->filter(fn (Project $candidate) =>
+                $importService->normalizeMatch($candidate->label) === $projectKey
+                || $importService->normalizeMatch($candidate->reference) === $projectKey
+            )->values();
 
-            if (! $project) {
-                $errors[] = "Ligne {$line} : le projet '{$row['Projet']}' n'existe pas.";
-
+            if ($projects->count() !== 1) {
+                $reason = $projects->isEmpty() ? 'est introuvable' : 'correspond à plusieurs projets';
+                $errors[] = "Ligne Excel {$line} : le projet « {$row['project']} » {$reason}.";
                 continue;
             }
+            $project = $projects->first();
 
-            $phase = Phase::where('project_id', $project->id)
-                ->where(function ($q) use ($row) {
-                    $q->where('name', $row['Tranche'])
-                        ->orWhere('reference', $row['Tranche']);
-                })
-                ->first();
+            $phaseKey = $importService->normalizeMatch($row['phase']);
+            $phases = $project->phases()->get()->filter(fn (Phase $candidate) =>
+                $importService->normalizeMatch($candidate->name) === $phaseKey
+                || $importService->normalizeMatch($candidate->reference) === $phaseKey
+            )->values();
 
-            if (! $phase) {
-                $errors[] = "Ligne {$line} : la tranche '{$row['Tranche']}' n'existe pas dans le projet '{$row['Projet']}'.";
-
+            if ($phases->count() !== 1) {
+                $reason = $phases->isEmpty() ? 'est introuvable dans le projet sélectionné' : 'correspond à plusieurs tranches du projet sélectionné';
+                $errors[] = "Ligne Excel {$line} : la tranche « {$row['phase']} » {$reason}.";
                 continue;
             }
+            $phase = $phases->first();
 
-            $propertyType = PropertyType::where('name', $row['Type'])->first();
-            if (! $propertyType) {
-                $errors[] = "Ligne {$line} : le type de bien '{$row['Type']}' n'existe pas.";
-
+            $typeKey = $importService->normalizeMatch($row['type']);
+            $propertyTypes = PropertyType::query()->get()->filter(fn (PropertyType $candidate) =>
+                $importService->normalizeMatch($candidate->name) === $typeKey
+            )->values();
+            if ($propertyTypes->count() !== 1) {
+                $reason = $propertyTypes->isEmpty() ? 'est introuvable' : 'correspond à plusieurs types de bien';
+                $errors[] = "Ligne Excel {$line} : le type « {$row['type']} » {$reason}.";
                 continue;
             }
+            $propertyType = $propertyTypes->first();
 
-            $propertyStatus = null;
-            if (! empty($row['Statut'])) {
-                $propertyStatus = PropertyStatus::where('name', $row['Statut'])
-                    ->orWhere('code', $row['Statut'])
-                    ->first();
-                if (! $propertyStatus) {
-                    $errors[] = "Ligne {$line} : le statut '{$row['Statut']}' n'existe pas.";
-
+            if ($row['status'] !== null) {
+                $statusKey = $importService->normalizeMatch($row['status']);
+                $statuses = PropertyStatus::query()->get()->filter(fn (PropertyStatus $candidate) =>
+                    $importService->normalizeMatch($candidate->name) === $statusKey
+                    || $importService->normalizeMatch($candidate->code) === $statusKey
+                )->values();
+                if ($statuses->count() !== 1) {
+                    $reason = $statuses->isEmpty() ? 'est introuvable' : 'correspond à plusieurs statuts';
+                    $errors[] = "Ligne Excel {$line} : le statut « {$row['status']} » {$reason}.";
                     continue;
                 }
+                $propertyStatus = $statuses->first();
             } else {
                 $propertyStatus = PropertyStatus::where('code', 'available')->first();
+                if (! $propertyStatus) {
+                    $errors[] = "Ligne Excel {$line} : le statut par défaut « available » est absent de la configuration.";
+                    continue;
+                }
             }
 
-            Property::create([
-                'reference' => $row['Référence'],
-                'title' => $row['Titre'],
-                'description' => $row['Description'] ?? null,
-                'phase_id' => $phase->id,
-                'property_type_id' => $propertyType->id,
-                'property_status_id' => $propertyStatus?->id,
-                'surface' => $row['Surface'],
-                'price' => $row['Prix'],
-            ]);
-
-            $imported++;
+            try {
+                DB::transaction(function () use ($row, $phase, $propertyType, $propertyStatus): void {
+                    Property::create([
+                        'reference' => $row['reference'],
+                        'title' => $row['title'],
+                        'description' => $row['description'],
+                        'phase_id' => $phase->id,
+                        'property_type_id' => $propertyType->id,
+                        'property_status_id' => $propertyStatus->id,
+                        'surface' => $row['surface'],
+                        'price' => $row['price'],
+                    ]);
+                });
+                $imported++;
+            } catch (\Throwable $exception) {
+                Log::error('A property import row failed to save.', [
+                    'excel_row' => $line,
+                    'exception_class' => $exception::class,
+                ]);
+                $errors[] = "Ligne Excel {$line} : le bien n’a pas pu être enregistré. Vérifiez les données de cette ligne.";
+            }
         }
 
-        $message = "{$imported} bien(s) importé(s).";
-        if (! empty($errors)) {
-            return redirect()->route('properties.index')
-                ->with('success', $message)
-                ->with('import_errors', $errors);
+        $failed = count($errors);
+        $redirect = redirect()->route('properties.index')
+            ->with('import_summary', ['imported' => $imported, 'failed' => $failed]);
+
+        if ($errors !== []) {
+            $redirect->with('import_errors', $errors);
+        }
+        if ($imported === 0) {
+            return $redirect->with('error', 'Aucun bien n’a été importé. Consultez les erreurs du fichier.');
         }
 
-        return redirect()->route('properties.index')->with('success', $message);
+        return $redirect->with('success', "{$imported} bien(s) importé(s), {$failed} ligne(s) en erreur.");
     }
 
-    public function importTemplate()
+    public function importTemplate(Request $request, ExportService $exportService)
     {
         $this->authorize('create', Property::class);
+
+        $format = strtolower((string) $request->query('format', 'csv'));
+        abort_unless(in_array($format, ['csv', 'xlsx'], true), 404);
 
         $headers = ['Référence', 'Titre', 'Description', 'Projet', 'Tranche', 'Type', 'Statut', 'Surface', 'Prix'];
         $example = [
@@ -658,11 +725,10 @@ class PropertyController extends Controller implements HasMiddleware
             1500000,
         ];
 
-        $exportService = app(ExportService::class);
-
-        return $exportService->toCsv([$example], $headers, 'modele_import_biens.csv');
+        return $format === 'csv'
+            ? $exportService->toCsv([$example], $headers, 'modele_import_biens.csv')
+            : $exportService->toExcel([$example], $headers, 'modele_import_biens.xlsx');
     }
-
     public function destroyImage(PropertyImage $image)
     {
         Storage::disk('public')->delete($image->path);
