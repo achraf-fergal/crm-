@@ -33,6 +33,7 @@ class Transaction extends Model
         'property_id',
         'user_id',
         'appointment_id',
+        'inquiry_id',
         'status',
         'payment_method_id',
         'sale_price',
@@ -184,6 +185,11 @@ class Transaction extends Model
     public function appointment(): BelongsTo
     {
         return $this->belongsTo(Appointment::class);
+    }
+
+    public function inquiry(): BelongsTo
+    {
+        return $this->belongsTo(Inquiry::class);
     }
 
     public function documents(): MorphMany

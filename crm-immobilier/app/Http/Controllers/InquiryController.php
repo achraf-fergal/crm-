@@ -37,6 +37,7 @@ class InquiryController extends Controller implements HasMiddleware
         $type = $request->type;
         $assigned = $request->assigned_to;
 
+        /** @var \App\Models\User $user */
         $user = Auth::user();
 
         $inquiries = Inquiry::with(['client', 'project', 'property', 'assignedTo'])
@@ -137,7 +138,7 @@ class InquiryController extends Controller implements HasMiddleware
 
         if ($inquiry->wasChanged('status')) {
             $statuses = $this->statuses();
-            $inquiry->recordActivity('status_changed', 'Statut modifié en : '.($statuses[$inquiry->status] ?? $inquiry->status), auth()->id());
+            $inquiry->recordActivity('status_changed', 'Statut modifié en : '.($statuses[$inquiry->status] ?? $inquiry->status), Auth::id());
         }
 
         if (array_key_exists('assigned_to', $data) && $inquiry->client) {
@@ -177,7 +178,7 @@ class InquiryController extends Controller implements HasMiddleware
             $inquiry->client->update(['assigned_to' => $commercial->id]);
         }
 
-        $inquiry->recordActivity('assigned', 'Affecté à '.$commercial->name, auth()->id());
+        $inquiry->recordActivity('assigned', 'Affecté à '.$commercial->name, Auth::id());
 
         return redirect()
             ->route('inquiries.show', $inquiry)
@@ -225,7 +226,7 @@ class InquiryController extends Controller implements HasMiddleware
                 'processed_at' => now(),
             ]);
 
-            $inquiry->recordActivity('confirmed', 'Rendez-vous confirmé'.($appointment ? ' : '.$appointment->reference : ''), auth()->id());
+            $inquiry->recordActivity('confirmed', 'Rendez-vous confirmé'.($appointment ? ' : '.$appointment->reference : ''), Auth::id());
         });
 
         if ($inquiry->client && $inquiry->client->email) {
@@ -263,7 +264,7 @@ class InquiryController extends Controller implements HasMiddleware
             'status' => 'reschedule_requested',
         ]);
 
-        $inquiry->recordActivity('proposed_date', 'Nouvelle date proposée : '.$validated['proposed_date'].' à '.substr($validated['proposed_time'], 0, 5), auth()->id());
+        $inquiry->recordActivity('proposed_date', 'Nouvelle date proposée : '.$validated['proposed_date'].' à '.substr($validated['proposed_time'], 0, 5), Auth::id());
 
         if ($inquiry->client && $inquiry->client->email) {
             $inquiry->client->notify(new InquiryRescheduled($inquiry));
@@ -307,7 +308,7 @@ class InquiryController extends Controller implements HasMiddleware
                     ->update(['status' => 'Annulé']);
             }
 
-            $inquiry->recordActivity('cancelled', $validated['cancellation_reason'], auth()->id());
+            $inquiry->recordActivity('cancelled', $validated['cancellation_reason'], Auth::id());
         });
 
         if ($inquiry->client && $inquiry->client->email) {
@@ -339,7 +340,7 @@ class InquiryController extends Controller implements HasMiddleware
             'processed_at' => now(),
         ]);
 
-        $inquiry->recordActivity('marked_processed', $notes, auth()->id());
+        $inquiry->recordActivity('marked_processed', $notes, Auth::id());
 
         return redirect()
             ->route('inquiries.show', $inquiry)
@@ -366,7 +367,7 @@ class InquiryController extends Controller implements HasMiddleware
             'processed_at' => now(),
         ]);
 
-        $inquiry->recordActivity('closed', $notes, auth()->id());
+        $inquiry->recordActivity('closed', $notes, Auth::id());
 
         return redirect()
             ->route('inquiries.show', $inquiry)
@@ -403,7 +404,7 @@ class InquiryController extends Controller implements HasMiddleware
                     ->subject($validated['subject']);
             });
 
-            $inquiry->recordActivity('responded_email', $validated['message'], auth()->id());
+            $inquiry->recordActivity('responded_email', $validated['message'], Auth::id());
 
             return redirect()
                 ->route('inquiries.show', $inquiry)
@@ -435,7 +436,7 @@ class InquiryController extends Controller implements HasMiddleware
 
         $notes = $request->input('notes');
 
-        $inquiry->recordActivity('called', $notes, auth()->id());
+        $inquiry->recordActivity('called', $notes, Auth::id());
 
         return redirect()
             ->route('inquiries.show', $inquiry)
@@ -478,6 +479,8 @@ class InquiryController extends Controller implements HasMiddleware
             'visit' => 'Visite',
             'info_project' => 'Info projet',
             'info_property' => 'Info bien',
+            'purchase' => "Demande d'achat",
+            'reservation' => 'Demande de réservation',
         ];
     }
 }

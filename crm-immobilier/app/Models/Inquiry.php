@@ -30,13 +30,15 @@ class Inquiry extends Model
         'notes',
         'processed_at',
         'reference',
+        'details',
     ];
 
-    protected $casts = [
-        'processed_at' => 'datetime',
-        'preferred_date' => 'date',
-        'proposed_date' => 'date',
-    ];
+protected $casts = [
+    'processed_at' => 'datetime',
+    'preferred_date' => 'date',
+    'proposed_date' => 'date',
+    'details' => 'array',
+];
 
     protected static function booted(): void
     {
@@ -72,6 +74,11 @@ class Inquiry extends Model
         return $this->hasMany(InquiryActivity::class)->latest();
     }
 
+    public function transactions(): HasMany
+    {
+        return $this->hasMany(Transaction::class);
+    }
+
     public function internalNotes(): MorphMany
     {
         return $this->morphMany(Note::class, 'noteable')->latest();
@@ -97,9 +104,24 @@ class Inquiry extends Model
         return $this->inquiry_type === 'info_project';
     }
 
+    public function isPurchase(): bool
+    {
+        return $this->inquiry_type === 'purchase';
+    }
+
+    public function isReservation(): bool
+    {
+        return $this->inquiry_type === 'reservation';
+    }
+
+    public function isAcquisition(): bool
+    {
+        return $this->isPurchase() || $this->isReservation();
+    }
+
     public function isCommunication(): bool
     {
-        return $this->isContact() || $this->isInfoProperty() || $this->isInfoProject();
+        return $this->isContact() || $this->isInfoProperty() || $this->isInfoProject() || $this->isAcquisition();
     }
 
     public function isNew(): bool

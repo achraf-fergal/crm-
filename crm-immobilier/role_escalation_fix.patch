@@ -1,0 +1,759 @@
+diff --git a/app/Http/Controllers/Api/PermissionController.php b/app/Http/Controllers/Api/PermissionController.php
+index 2a0b1ec..e010b61 100644
+--- a/app/Http/Controllers/Api/PermissionController.php
++++ b/app/Http/Controllers/Api/PermissionController.php
+@@ -55,6 +55,8 @@ class PermissionController extends Controller implements HasMiddleware
+      */
+     public function store(Request $request): JsonResponse
+     {
++        $this->authorize('create', Permission::class);
++
+         try {
+             $permission = DB::transaction(function () use ($request) {
+                 $validated = $request->validate([
+@@ -119,6 +121,8 @@ class PermissionController extends Controller implements HasMiddleware
+      */
+     public function update(Request $request, Permission $permission): JsonResponse
+     {
++        $this->authorize('update', $permission);
++
+         try {
+             $permission = DB::transaction(function () use ($request, $permission) {
+                 $validated = $request->validate([
+@@ -173,6 +177,8 @@ class PermissionController extends Controller implements HasMiddleware
+      */
+     public function destroy(Request $request, Permission $permission): JsonResponse
+     {
++        $this->authorize('delete', $permission);
++
+         try {
+             DB::transaction(function () use ($request, $permission) {
+                 $user = $request->user();
+diff --git a/app/Http/Controllers/Api/RoleController.php b/app/Http/Controllers/Api/RoleController.php
+index f0e8324..c3735fe 100644
+--- a/app/Http/Controllers/Api/RoleController.php
++++ b/app/Http/Controllers/Api/RoleController.php
+@@ -68,24 +68,31 @@ class RoleController extends Controller implements HasMiddleware
+      */
+     public function store(Request $request): JsonResponse
+     {
++        $this->authorize('create', Role::class);
++
++        $validated = $request->validate([
++            'name' => ['required', 'string', 'max:255', 'unique:roles,name'],
++            'permissions' => ['nullable', 'array'],
++            'permissions.*' => ['string', 'exists:permissions,name'],
++        ]);
++
++        $permissions = $validated['permissions'] ?? [];
++
++        $this->authorize('createWithPermissions', [Role::class, $permissions]);
++
+         try {
+ 
+-            $role = DB::transaction(function () use ($request) {
++            $role = DB::transaction(function () use ($request, $validated, $permissions) {
+ 
+                 $user = $request->user();
+ 
+-                $validated = $request->validate([
+-                    'name' => 'required|unique:roles,name',
+-                    'permissions' => 'nullable|array',
+-                    'permissions.*' => 'string|exists:permissions,name',
+-                ]);
+-
+                 $role = Role::create([
+                     'name' => $validated['name'],
++                    'guard_name' => 'web',
+                 ]);
+ 
+-                if (! empty($validated['permissions'])) {
+-                    $role->syncPermissions($validated['permissions']);
++                if (! empty($permissions)) {
++                    $role->syncPermissions($permissions);
+                 }
+ 
+                 $risk = AuditLog::riskLevel(AuditLog::ROLE_CREATED);
+@@ -145,18 +152,24 @@ class RoleController extends Controller implements HasMiddleware
+      */
+     public function update(Request $request, Role $role): JsonResponse
+     {
++        $this->authorize('update', $role);
++
++        $validated = $request->validate([
++            'name' => ['required', 'string', 'max:255', 'unique:roles,name,'.$role->id],
++            'permissions' => ['nullable', 'array'],
++            'permissions.*' => ['string', 'exists:permissions,name'],
++        ]);
++
++        $permissions = $validated['permissions'] ?? [];
++
++        $this->authorize('updatePermissions', [$role, $permissions]);
++
+         try {
+ 
+-            $role = DB::transaction(function () use ($request, $role) {
++            $role = DB::transaction(function () use ($request, $role, $validated, $permissions) {
+ 
+                 $user = $request->user();
+ 
+-                $validated = $request->validate([
+-                    'name' => 'required|unique:roles,name,'.$role->id,
+-                    'permissions' => 'nullable|array',
+-                    'permissions.*' => 'string|exists:permissions,name',
+-                ]);
+-
+                 $oldName = $role->name;
+                 $oldPermissions = $role->permissions->pluck('name')->toArray();
+ 
+@@ -164,7 +177,7 @@ class RoleController extends Controller implements HasMiddleware
+                     'name' => $validated['name'],
+                 ]);
+ 
+-                $role->syncPermissions($validated['permissions'] ?? []);
++                $role->syncPermissions($permissions);
+ 
+                 $risk = AuditLog::riskLevel(AuditLog::ROLE_UPDATED);
+ 
+@@ -184,7 +197,7 @@ class RoleController extends Controller implements HasMiddleware
+                         ],
+                         'after' => [
+                             'name' => $role->name,
+-                            'permissions' => $validated['permissions'] ?? [],
++                            'permissions' => $permissions,
+                         ],
+                         'risk_label' => $risk['label'],
+                     ],
+@@ -217,6 +230,8 @@ class RoleController extends Controller implements HasMiddleware
+      */
+     public function destroy(Request $request, Role $role): JsonResponse
+     {
++        $this->authorize('delete', $role);
++
+         try {
+ 
+             DB::transaction(function () use ($request, $role) {
+diff --git a/app/Http/Controllers/Api/UserController.php b/app/Http/Controllers/Api/UserController.php
+index a914d9c..b8e9d65 100644
+--- a/app/Http/Controllers/Api/UserController.php
++++ b/app/Http/Controllers/Api/UserController.php
+@@ -13,6 +13,8 @@ use Illuminate\Routing\Controllers\Middleware;
+ use Illuminate\Support\Facades\DB;
+ use Illuminate\Support\Facades\Hash;
+ use Illuminate\Support\Facades\Storage;
++use Illuminate\Validation\Rule;
++use Spatie\Permission\Models\Role;
+ 
+ class UserController extends Controller implements HasMiddleware
+ {
+@@ -78,14 +80,23 @@ class UserController extends Controller implements HasMiddleware
+                 'birth_date' => 'nullable|date',
+                 'gender' => 'nullable|in:Homme,Femme',
+                 'status' => 'required|boolean',
+-                'role' => 'required',
++                'role' => ['required', 'string', Rule::exists('roles', 'name')->where(fn ($query) => $query->where('guard_name', 'web'))],
+                 'avatar' => 'nullable|image|mimes:jpg,jpeg,png|max:2048',
+                 'password' => 'required|confirmed|min:8',
+             ]);
+ 
+-            $user = DB::transaction(function () use ($request, $data) {
++            $roleModel = Role::query()
++                ->where('name', $data['role'])
++                ->where('guard_name', 'web')
++                ->firstOrFail();
++
++            $this->authorize('assign', $roleModel);
++
++            unset($data['role']);
++
++            $user = DB::transaction(function () use ($request, $data, $roleModel) {
+                 $authUser = $request->user();
+-                $role = $data['role'];
++                $role = $roleModel->name;
+ 
+                 if ($request->hasFile('avatar')) {
+                     $data['avatar'] = $request->file('avatar')->store('avatars', 'public');
+@@ -94,7 +105,7 @@ class UserController extends Controller implements HasMiddleware
+                 $data['password'] = Hash::make($data['password']);
+ 
+                 $user = User::create($data);
+-                $user->assignRole($role);
++                $user->assignRole($roleModel);
+ 
+                 $risk = AuditLog::riskLevel(AuditLog::USER_CREATED);
+ 
+@@ -122,6 +133,8 @@ class UserController extends Controller implements HasMiddleware
+                 'data' => new UserResource($user->load('roles')),
+             ], 201);
+ 
++        } catch (\Illuminate\Auth\Access\AuthorizationException|\Illuminate\Validation\ValidationException $e) {
++            throw $e;
+         } catch (\Throwable $e) {
+             report($e);
+ 
+@@ -150,6 +163,8 @@ class UserController extends Controller implements HasMiddleware
+      */
+     public function update(Request $request, User $user): JsonResponse
+     {
++        $this->authorize('update', $user);
++
+         try {
+             $data = $request->validate([
+                 'name' => 'required|max:255',
+@@ -159,14 +174,23 @@ class UserController extends Controller implements HasMiddleware
+                 'birth_date' => 'nullable|date',
+                 'gender' => 'nullable|in:Homme,Femme',
+                 'status' => 'required|boolean',
+-                'role' => 'required',
++                'role' => ['required', 'string', Rule::exists('roles', 'name')->where(fn ($query) => $query->where('guard_name', 'web'))],
+                 'avatar' => 'nullable|image|mimes:jpg,jpeg,png|max:2048',
+                 'password' => 'nullable|confirmed|min:8',
+             ]);
+ 
+-            $user = DB::transaction(function () use ($request, $user, $data) {
++            $roleModel = Role::query()
++                ->where('name', $data['role'])
++                ->where('guard_name', 'web')
++                ->firstOrFail();
++
++            $this->authorize('assign', $roleModel);
++
++            unset($data['role']);
++
++            $user = DB::transaction(function () use ($request, $user, $data, $roleModel) {
+                 $authUser = $request->user();
+-                $role = $data['role'];
++                $role = $roleModel->name;
+ 
+                 if ($request->hasFile('avatar')) {
+                     if ($user->avatar) {
+@@ -188,7 +212,7 @@ class UserController extends Controller implements HasMiddleware
+                 unset($data['role']);
+ 
+                 $user->update($data);
+-                $user->syncRoles([$role]);
++                $user->syncRoles([$roleModel]);
+ 
+                 $risk = AuditLog::riskLevel(AuditLog::USER_UPDATED);
+ 
+@@ -236,6 +260,8 @@ class UserController extends Controller implements HasMiddleware
+                 'data' => new UserResource($user->load('roles')),
+             ]);
+ 
++        } catch (\Illuminate\Auth\Access\AuthorizationException|\Illuminate\Validation\ValidationException $e) {
++            throw $e;
+         } catch (\Throwable $e) {
+             report($e);
+ 
+@@ -251,6 +277,10 @@ class UserController extends Controller implements HasMiddleware
+      */
+     public function destroy(Request $request, User $user): JsonResponse
+     {
++        abort_if($request->user()->is($user), 403);
++
++        $this->authorize('delete', $user);
++
+         try {
+             DB::transaction(function () use ($request, $user) {
+                 $email = $user->email;
+diff --git a/app/Http/Controllers/PermissionController.php b/app/Http/Controllers/PermissionController.php
+index a7fbec0..e11cfbe 100644
+--- a/app/Http/Controllers/PermissionController.php
++++ b/app/Http/Controllers/PermissionController.php
+@@ -43,6 +43,8 @@ class PermissionController extends Controller implements HasMiddleware
+ 
+     public function store(Request $request)
+     {
++        $this->authorize('create', Permission::class);
++
+         $request->validate([
+             'name' => 'required|unique:permissions,name',
+         ]);
+@@ -91,6 +93,8 @@ class PermissionController extends Controller implements HasMiddleware
+     {
+         $permission = Permission::findOrFail($id);
+ 
++        $this->authorize('update', $permission);
++
+         $request->validate([
+             'name' => 'required|unique:permissions,name,'.$permission->id,
+         ]);
+@@ -127,6 +131,8 @@ class PermissionController extends Controller implements HasMiddleware
+     {
+         $permission = Permission::findOrFail($id);
+ 
++        $this->authorize('delete', $permission);
++
+         $name = $permission->name;
+ 
+         $permission->delete();
+diff --git a/app/Http/Controllers/RoleController.php b/app/Http/Controllers/RoleController.php
+index 381b6a3..14c3bb4 100644
+--- a/app/Http/Controllers/RoleController.php
++++ b/app/Http/Controllers/RoleController.php
+@@ -46,16 +46,25 @@ class RoleController extends Controller implements HasMiddleware
+ 
+     public function store(Request $request)
+     {
+-        $request->validate([
+-            'name' => 'required|unique:roles,name',
++        $this->authorize('create', Role::class);
++
++        $validated = $request->validate([
++            'name' => ['required', 'string', 'max:255', 'unique:roles,name'],
++            'permissions' => ['nullable', 'array'],
++            'permissions.*' => ['string', 'exists:permissions,name'],
+         ]);
+ 
++        $permissions = $validated['permissions'] ?? [];
++
++        $this->authorize('createWithPermissions', [Role::class, $permissions]);
++
+         $role = Role::create([
+-            'name' => $request->name,
++            'name' => $validated['name'],
++            'guard_name' => 'web',
+         ]);
+ 
+-        if ($request->permissions) {
+-            $role->syncPermissions($request->permissions);
++        if (! empty($permissions)) {
++            $role->syncPermissions($permissions);
+         }
+ 
+         $risk = AuditLog::riskLevel('role_created');
+@@ -70,7 +79,7 @@ class RoleController extends Controller implements HasMiddleware
+             'details' => [
+                 'created_by' => auth()->user()->name,
+                 'role' => $role->name,
+-                'permissions' => $request->permissions ?? [],
++                'permissions' => $permissions,
+                 'risk_label' => $risk['label'],
+             ],
+         ]);
+@@ -94,23 +103,30 @@ class RoleController extends Controller implements HasMiddleware
+ 
+         return view('roles.edit', compact('role', 'permissions'));
+     }
+-
+     public function update(Request $request, string $id)
+     {
+         $role = Role::findOrFail($id);
+ 
+-        $request->validate([
+-            'name' => 'required|unique:roles,name,'.$role->id,
++        $this->authorize('update', $role);
++
++        $validated = $request->validate([
++            'name' => ['required', 'string', 'max:255', 'unique:roles,name,'.$role->id],
++            'permissions' => ['nullable', 'array'],
++            'permissions.*' => ['string', 'exists:permissions,name'],
+         ]);
+ 
++        $permissions = $validated['permissions'] ?? [];
++
++        $this->authorize('updatePermissions', [$role, $permissions]);
++
+         $oldName = $role->name;
+         $oldPermissions = $role->permissions->pluck('name')->toArray();
+ 
+         $role->update([
+-            'name' => $request->name,
++            'name' => $validated['name'],
+         ]);
+ 
+-        $role->syncPermissions($request->permissions);
++        $role->syncPermissions($permissions);
+ 
+         $risk = AuditLog::riskLevel('role_updated');
+ 
+@@ -130,7 +146,7 @@ class RoleController extends Controller implements HasMiddleware
+                 ],
+                 'after' => [
+                     'name' => $role->name,
+-                    'permissions' => $request->permissions ?? [],
++                    'permissions' => $permissions,
+                 ],
+                 'risk_label' => $risk['label'],
+             ],
+diff --git a/app/Http/Controllers/UserController.php b/app/Http/Controllers/UserController.php
+index 6af357b..9855a93 100644
+--- a/app/Http/Controllers/UserController.php
++++ b/app/Http/Controllers/UserController.php
+@@ -12,6 +12,7 @@ use Illuminate\Routing\Controllers\Middleware;
+ use Illuminate\Support\Facades\Hash;
+ use Illuminate\Support\Facades\Storage;
+ use Illuminate\Support\Facades\Validator;
++use Illuminate\Validation\Rule;
+ use Spatie\Permission\Models\Role;
+ 
+ class UserController extends Controller implements HasMiddleware
+@@ -75,11 +76,18 @@ class UserController extends Controller implements HasMiddleware
+             'birth_date' => 'nullable|date',
+             'gender' => 'nullable|in:Homme,Femme',
+             'status' => 'required|boolean',
+-            'role' => 'required',
++            'role' => ['required', 'string', Rule::exists('roles', 'name')->where(fn ($query) => $query->where('guard_name', 'web'))],
+             'avatar' => 'nullable|image|mimes:jpg,jpeg,png|max:2048',
+             'password' => 'required|confirmed|min:8',
+         ]);
+ 
++        $role = Role::query()
++            ->where('name', $request->input('role'))
++            ->where('guard_name', 'web')
++            ->firstOrFail();
++
++        $this->authorize('assign', $role);
++
+         $avatar = null;
+ 
+         if ($request->hasFile('avatar')) {
+@@ -98,7 +106,7 @@ class UserController extends Controller implements HasMiddleware
+             'password' => Hash::make($request->password),
+         ]);
+ 
+-        $user->assignRole($request->role);
++        $user->assignRole($role);
+ 
+         $risk = AuditLog::riskLevel('user_created');
+ 
+@@ -175,11 +183,18 @@ class UserController extends Controller implements HasMiddleware
+             'birth_date' => 'nullable|date',
+             'gender' => 'nullable|in:Homme,Femme',
+             'status' => 'required|boolean',
+-            'role' => 'required',
++            'role' => ['required', 'string', Rule::exists('roles', 'name')->where(fn ($query) => $query->where('guard_name', 'web'))],
+             'avatar' => 'nullable|image|mimes:jpg,jpeg,png|max:2048',
+             'password' => 'nullable|confirmed|min:8',
+         ]);
+ 
++        $role = Role::query()
++            ->where('name', $request->input('role'))
++            ->where('guard_name', 'web')
++            ->firstOrFail();
++
++        $this->authorize('assign', $role);
++
+         if ($request->hasFile('avatar')) {
+ 
+             if ($user->avatar) {
+@@ -213,7 +228,7 @@ class UserController extends Controller implements HasMiddleware
+ 
+         $user->update($data);
+ 
+-        $user->syncRoles([$request->role]);
++        $user->syncRoles([$role]);
+ 
+         $risk = AuditLog::riskLevel('user_updated');
+ 
+@@ -261,6 +276,8 @@ class UserController extends Controller implements HasMiddleware
+     {
+         $user = User::findOrFail($id);
+ 
++        abort_if(auth()->user()->is($user), 403);
++
+         $this->authorize('delete', $user);
+ 
+         $email = $user->email;
+@@ -346,13 +363,21 @@ class UserController extends Controller implements HasMiddleware
+                 continue;
+             }
+ 
+-            $role = Role::where('name', $row['Rôle'])->first();
++            $role = Role::where('name', $row['Rôle'])
++                ->where('guard_name', 'web')
++                ->first();
+             if (! $role) {
+                 $errors[] = "Ligne {$line} : le rôle '{$row['Rôle']}' n'existe pas.";
+ 
+                 continue;
+             }
+ 
++            if (! $request->user()->can('assign', $role)) {
++                $errors[] = "Ligne {$line} : vous n'êtes pas autorisé à attribuer ce rôle.";
++
++                continue;
++            }
++
+             $status = in_array(strtolower($row['Statut'] ?? ''), ['actif', '1', 'true'], true);
+ 
+             $user = User::create([
+diff --git a/app/Policies/PermissionPolicy.php b/app/Policies/PermissionPolicy.php
+new file mode 100644
+index 0000000..1055f11
+--- /dev/null
++++ b/app/Policies/PermissionPolicy.php
+@@ -0,0 +1,42 @@
++<?php
++
++namespace App\Policies;
++
++use App\Models\User;
++use Spatie\Permission\Models\Permission;
++
++class PermissionPolicy
++{
++    public function viewAny(User $user): bool
++    {
++        return $user->hasPermissionTo('permissions.view');
++    }
++
++    public function view(User $user, Permission $permission): bool
++    {
++        return $user->hasPermissionTo('permissions.view');
++    }
++
++    /**
++     * La création ne confère aucun droit à elle seule. Elle reste soumise
++     * à la permission permissions.create déjà présente dans le système.
++     */
++    public function create(User $user): bool
++    {
++        return $user->hasPermissionTo('permissions.create');
++    }
++
++    /**
++     * Renommer/supprimer une permission change les capacités de tous les rôles
++     * qui la référencent. Ces opérations sont donc réservées au Super Admin.
++     */
++    public function update(User $user, Permission $permission): bool
++    {
++        return $user->hasRole('Super Administrateur');
++    }
++
++    public function delete(User $user, Permission $permission): bool
++    {
++        return $user->hasRole('Super Administrateur');
++    }
++}
+diff --git a/app/Policies/RolePolicy.php b/app/Policies/RolePolicy.php
+index e9cd324..2838dfb 100644
+--- a/app/Policies/RolePolicy.php
++++ b/app/Policies/RolePolicy.php
+@@ -8,7 +8,7 @@ use Spatie\Permission\Models\Role;
+ class RolePolicy
+ {
+     /**
+-     * Rôles protégés par défaut. Ils ne peuvent pas être supprimés.
++     * Rôles système protégés contre les modifications des administrateurs ordinaires.
+      */
+     public const PROTECTED_ROLES = [
+         'Super Administrateur',
+@@ -32,11 +32,62 @@ class RolePolicy
+         return $user->hasPermissionTo('roles.create');
+     }
+ 
++    /**
++     * Un rôle personnalisé ne peut recevoir que des permissions déjà détenues
++     * par l'acteur. Cela empêche la création d'un rôle "surpuissant".
++     */
++    public function createWithPermissions(User $user, array $permissionNames): bool
++    {
++        if ($user->hasRole('Super Administrateur')) {
++            return true;
++        }
++
++        return $user->hasPermissionTo('roles.create')
++            && $this->permissionsAreWithinActorScope($user, $permissionNames);
++    }
++
+     public function update(User $user, Role $role): bool
+     {
++        if (in_array($role->name, self::PROTECTED_ROLES, true)) {
++            return $user->hasRole('Super Administrateur');
++        }
++
+         return $user->hasPermissionTo('roles.edit');
+     }
+ 
++    /**
++     * Empêche l'ajout indirect de privilèges lors de la modification
++     * des permissions d'un rôle personnalisé.
++     */
++    public function updatePermissions(User $user, Role $role, array $permissionNames): bool
++    {
++        if (in_array($role->name, self::PROTECTED_ROLES, true)) {
++            return $user->hasRole('Super Administrateur');
++        }
++
++        return $user->hasPermissionTo('roles.edit')
++            && $this->permissionsAreWithinActorScope($user, $permissionNames);
++    }
++
++    /**
++     * Contrôle le rôle demandé lors de la création/modification d'un utilisateur.
++     */
++    public function assign(User $user, Role $role): bool
++    {
++        if ($user->hasRole('Super Administrateur')) {
++            return true;
++        }
++
++        if ($role->guard_name !== 'web' || $role->name === 'Super Administrateur') {
++            return false;
++        }
++
++        return $this->permissionsAreWithinActorScope(
++            $user,
++            $role->permissions()->pluck('name')->all()
++        );
++    }
++
+     public function delete(User $user, Role $role): bool
+     {
+         if (in_array($role->name, self::PROTECTED_ROLES, true)) {
+@@ -55,4 +106,16 @@ class RolePolicy
+     {
+         return $this->delete($user, $role);
+     }
++
++    private function permissionsAreWithinActorScope(User $user, array $permissionNames): bool
++    {
++        $requested = collect($permissionNames)
++            ->filter(fn ($name) => is_string($name) && $name !== '')
++            ->unique()
++            ->values();
++
++        $available = $user->getAllPermissions()->pluck('name');
++
++        return $requested->diff($available)->isEmpty();
++    }
+ }
+diff --git a/app/Policies/UserPolicy.php b/app/Policies/UserPolicy.php
+index 8cdf42e..c906c18 100644
+--- a/app/Policies/UserPolicy.php
++++ b/app/Policies/UserPolicy.php
+@@ -7,8 +7,8 @@ use App\Models\User;
+ class UserPolicy
+ {
+     /**
+-     * Utilisateurs de démonstration créés par les seeders.
+-     * Ils ne peuvent pas être supprimés pour garantir l'accès par défaut.
++     * Comptes de démonstration conservés par le projet.
++     * Cette liste existait déjà dans la politique locale.
+      */
+     public const PROTECTED_USERS = [
+         'admin@crm-immobilier.test',
+@@ -18,45 +18,46 @@ class UserPolicy
+         'sanaa@crm-immobilier.test',
+     ];
+ 
+-    /**
+-     * Determine whether the user can view any models.
+-     */
+     public function viewAny(User $user): bool
+     {
+         return $user->hasRole('Super Administrateur')
+             || $user->hasPermissionTo('users.view');
+     }
+ 
+-    /**
+-     * Determine whether the user can view the model.
+-     */
+     public function view(User $user, User $model): bool
+     {
+         return $user->hasPermissionTo('users.view');
+     }
+ 
+-    /**
+-     * Determine whether the user can create models.
+-     */
+     public function create(User $user): bool
+     {
+         return $user->hasPermissionTo('users.create');
+     }
+ 
+     /**
+-     * Determine whether the user can update the model.
++     * Un administrateur ordinaire ne peut pas modifier un compte Super Administrateur.
+      */
+     public function update(User $user, User $model): bool
+     {
++        if ($model->hasRole('Super Administrateur')
++            && ! $user->hasRole('Super Administrateur')) {
++            return false;
++        }
++
+         return $user->hasPermissionTo('users.edit');
+     }
+ 
+-    /**
+-     * Determine whether the user can delete the model.
+-     */
+     public function delete(User $user, User $model): bool
+     {
+-        if ($user->id === $model->id) {
++        // Le contrôle du compte courant est également effectué explicitement
++        // dans les deux contrôleurs, car Gate::before accorde les capacités globales
++        // au Super Administrateur avant l'appel des méthodes de Policy.
++        if ($user->is($model)) {
++            return false;
++        }
++
++        if ($model->hasRole('Super Administrateur')
++            && ! $user->hasRole('Super Administrateur')) {
+             return false;
+         }
+ 
+@@ -67,20 +68,23 @@ class UserPolicy
+         return $user->hasPermissionTo('users.delete');
+     }
+ 
+-    /**
+-     * Determine whether the user can restore the model.
+-     */
+     public function restore(User $user, User $model): bool
+     {
+         return $user->hasPermissionTo('users.edit');
+     }
+ 
+-    /**
+-     * Determine whether the user can permanently delete the model.
+-     */
+     public function forceDelete(User $user, User $model): bool
+     {
+-        if ($user->id === $model->id) {
++        if ($user->is($model)) {
++            return false;
++        }
++
++        if ($model->hasRole('Super Administrateur')
++            && ! $user->hasRole('Super Administrateur')) {
++            return false;
++        }
++
++        if (in_array($model->email, self::PROTECTED_USERS, true)) {
+             return false;
+         }
+ 
+diff --git a/app/Providers/AppServiceProvider.php b/app/Providers/AppServiceProvider.php
+index f5a386d..a5ed2be 100644
+--- a/app/Providers/AppServiceProvider.php
++++ b/app/Providers/AppServiceProvider.php
+@@ -23,6 +23,8 @@ use App\Policies\InquiryPolicy;
+ use App\Policies\PhasePolicy;
+ use App\Policies\ProjectPolicy;
+ use App\Policies\PropertyPolicy;
++use App\Policies\PermissionPolicy;
++use App\Policies\RolePolicy;
+ use App\Policies\TaskPolicy;
+ use App\Policies\TransactionPolicy;
+ use App\Policies\UserPolicy;
+@@ -34,6 +36,8 @@ use Illuminate\Cookie\Middleware\EncryptCookies;
+ use Illuminate\Support\Facades\Gate;
+ use Illuminate\Support\Facades\Schema;
+ use Illuminate\Support\ServiceProvider;
++use Spatie\Permission\Models\Permission;
++use Spatie\Permission\Models\Role;
+ 
+ class AppServiceProvider extends ServiceProvider
+ {
+@@ -72,6 +76,8 @@ class AppServiceProvider extends ServiceProvider
+         Gate::policy(Phase::class, PhasePolicy::class);
+         Gate::policy(Project::class, ProjectPolicy::class);
+         Gate::policy(Property::class, PropertyPolicy::class);
++        Gate::policy(Role::class, RolePolicy::class);
++        Gate::policy(Permission::class, PermissionPolicy::class);
+         Gate::policy(Task::class, TaskPolicy::class);
+         Gate::policy(Transaction::class, TransactionPolicy::class);
+         Gate::policy(User::class, UserPolicy::class);

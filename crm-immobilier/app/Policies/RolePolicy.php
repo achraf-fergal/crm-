@@ -34,6 +34,12 @@ class RolePolicy
 
     public function update(User $user, Role $role): bool
     {
+        // Keep the highest-privilege role editable only by Super Administrators.
+        if ($role->name === 'Super Administrateur') {
+            return $user->hasRole('Super Administrateur')
+                && $user->hasPermissionTo('roles.edit');
+        }
+
         return $user->hasPermissionTo('roles.edit');
     }
 
@@ -54,5 +60,19 @@ class RolePolicy
     public function forceDelete(User $user, Role $role): bool
     {
         return $this->delete($user, $role);
+    }
+
+    /**
+     * Determine whether the user can assign this role to another user.
+     * Prevents assigning protected roles by non-Super Administrateur users.
+     */
+    public function assignRole(User $user, Role $role): bool
+    {
+        if ($role->name === 'Super Administrateur') {
+            return $user->hasRole('Super Administrateur')
+                && $user->hasAnyPermission(['users.create', 'users.edit']);
+        }
+
+        return $user->hasAnyPermission(['users.create', 'users.edit']);
     }
 }

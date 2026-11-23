@@ -40,6 +40,13 @@
 
                         @csrf
 
+                        @php
+                            $intendedUrl = session('url.intended') ?: request('return_to');
+                        @endphp
+                        @if($intendedUrl)
+                            <input type="hidden" name="return_to" value="{{ $intendedUrl }}">
+                        @endif
+
                         <div class="mb-3">
 
                             <label class="form-label">
@@ -157,6 +164,11 @@
 
                 </div>
 
+            </div>
+
+            <div class="text-center mt-3">
+                <span class="text-muted">Pas encore de compte ?</span>
+                <a href="{{ route('register') }}" class="text-decoration-none">Créer un compte client</a>
             </div>
 
             <div class="text-center mt-4 text-muted">

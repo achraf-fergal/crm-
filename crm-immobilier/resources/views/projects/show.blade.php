@@ -398,6 +398,365 @@
 
     </div>
 
+    {{-- SECTION: MAQUETTE API CONNECTIONS --}}
+    @can('viewAny', [\App\Models\ProjectApiConnection::class, $project])
+    <div class="card mt-4" id="maquette-connections-card">
+        <div class="card-header bg-white d-flex justify-content-between align-items-center py-3 border-bottom">
+            <div class="d-flex align-items-center gap-2">
+                <i class="bi bi-diagram-3-fill fs-5 text-success"></i>
+                <h5 class="mb-0 fw-bold">Maquette API Connections</h5>
+                <span class="badge bg-secondary rounded-pill">{{ $project->apiConnections->count() }}</span>
+            </div>
+
+            @can('create', [\App\Models\ProjectApiConnection::class, $project])
+            <button type="button" class="btn btn-sm btn-success" data-bs-toggle="modal" data-bs-target="#modalAddConnection">
+                <i class="bi bi-plus-circle me-1"></i> Ajouter une connexion
+            </button>
+            @endcan
+        </div>
+
+        <div class="card-body p-0">
+            @if(session('success'))
+                <div class="alert alert-success m-3 mb-0 alert-dismissible fade show" role="alert">
+                    <i class="bi bi-check-circle me-1"></i> {{ session('success') }}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                </div>
+            @endif
+            @if(session('error'))
+                <div class="alert alert-danger m-3 mb-0 alert-dismissible fade show" role="alert">
+                    <i class="bi bi-exclamation-triangle me-1"></i> {{ session('error') }}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                </div>
+            @endif
+            @if(session('warning'))
+                <div class="alert alert-warning m-3 mb-0 alert-dismissible fade show" role="alert">
+                    <i class="bi bi-exclamation-circle me-1"></i> {{ session('warning') }}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                </div>
+            @endif
+
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th class="ps-4">Connexion</th>
+                            <th>Provider / Mode</th>
+                            <th>Base URL</th>
+                            <th>Publication</th>
+                            <th>Santé</th>
+                            <th>Biens liés</th>
+                            <th>Dernier test / Succès</th>
+                            <th class="text-end pe-4">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @forelse($project->apiConnections as $conn)
+                            <tr>
+                                <td class="ps-4">
+                                    <div class="fw-bold text-dark">{{ $conn->name }}</div>
+                                    <small class="text-muted font-monospace" title="Public ID : {{ $conn->public_id }}">
+                                        {{ Str::limit($conn->public_id, 13) }}
+                                    </small>
+                                </td>
+                                <td>
+                                    <span class="badge bg-light text-dark border">{{ strtoupper($conn->provider) }}</span>
+                                    <span class="badge bg-light text-secondary border">{{ $conn->endpoint_mode }}</span>
+                                </td>
+                                <td>
+                                    <div class="text-truncate" style="max-width: 200px;" title="{{ $conn->masked_base_url }}">
+                                        {{ $conn->masked_base_url }}
+                                    </div>
+                                    @if($conn->status_url)
+                                        <small class="text-muted d-block text-truncate" style="max-width: 200px;" title="Status: {{ $conn->status_url }}">
+                                            Status: {{ $conn->status_url }}
+                                        </small>
+                                    @endif
+                                </td>
+                                <td>
+                                    @if($conn->publication_status === 'published')
+                                        <span class="badge bg-success">Publiée</span>
+                                    @elseif($conn->publication_status === 'paused')
+                                        <span class="badge bg-warning text-dark">Suspendue</span>
+                                    @elseif($conn->publication_status === 'archived')
+                                        <span class="badge bg-dark">Archivée</span>
+                                    @else
+                                        <span class="badge bg-secondary">Brouillon</span>
+                                    @endif
+                                </td>
+                                <td>
+                                    @if($conn->health_status === 'healthy')
+                                        <span class="text-success fw-semibold"><i class="bi bi-check-circle-fill"></i> En ligne</span>
+                                    @elseif($conn->health_status === 'error')
+                                        <span class="text-danger fw-semibold" title="{{ $conn->last_error_message }}">
+                                            <i class="bi bi-x-circle-fill"></i> Erreur
+                                        </span>
+                                    @else
+                                        <span class="text-muted"><i class="bi bi-question-circle"></i> Inconnu</span>
+                                    @endif
+                                </td>
+                                <td>
+                                    <span class="badge bg-info text-dark">{{ $conn->properties_count }} bien(s)</span>
+                                </td>
+                                <td>
+                                    <small class="d-block text-muted">
+                                        Test : {{ $conn->last_tested_at ? $conn->last_tested_at->format('d/m/Y H:i') : 'Jamais' }}
+                                    </small>
+                                    <small class="d-block text-success">
+                                        Succès : {{ $conn->last_success_at ? $conn->last_success_at->format('d/m/Y H:i') : '—' }}
+                                    </small>
+                                </td>
+                                <td class="text-end pe-4">
+                                    <div class="d-flex justify-content-end gap-1 flex-wrap">
+                                        {{-- Tester --}}
+                                        @can('test', $conn)
+                                        <form action="{{ route('projects.api-connections.test', [$project, $conn]) }}" method="POST" class="d-inline">
+                                            @csrf
+                                            <button type="submit" class="btn btn-sm btn-outline-primary" title="Tester la connexion">
+                                                <i class="bi bi-arrow-repeat"></i>
+                                            </button>
+                                        </form>
+                                        @endcan
+
+                                        {{-- Publier --}}
+                                        @can('publish', $conn)
+                                        @if($conn->publication_status !== 'published' && $conn->publication_status !== 'archived')
+                                        <form action="{{ route('projects.api-connections.publish', [$project, $conn]) }}" method="POST" class="d-inline">
+                                            @csrf
+                                            <button type="submit" class="btn btn-sm btn-outline-success" title="Publier">
+                                                <i class="bi bi-play-circle"></i>
+                                            </button>
+                                        </form>
+                                        @endif
+                                        @endcan
+
+                                        {{-- Suspendre --}}
+                                        @can('pause', $conn)
+                                        @if($conn->publication_status === 'published')
+                                        <form action="{{ route('projects.api-connections.pause', [$project, $conn]) }}" method="POST" class="d-inline">
+                                            @csrf
+                                            <button type="submit" class="btn btn-sm btn-outline-warning" title="Suspendre">
+                                                <i class="bi bi-pause-circle"></i>
+                                            </button>
+                                        </form>
+                                        @endif
+                                        @endcan
+
+                                        {{-- Modifier --}}
+                                        @can('update', $conn)
+                                        @if($conn->publication_status !== 'archived')
+                                        <button type="button" class="btn btn-sm btn-outline-secondary btn-edit-conn"
+                                                data-id="{{ $conn->id }}"
+                                                data-name="{{ $conn->name }}"
+                                                data-provider="{{ $conn->provider }}"
+                                                data-base-url="{{ $conn->base_url }}"
+                                                data-status-url="{{ $conn->status_url }}"
+                                                data-endpoint-mode="{{ $conn->endpoint_mode }}"
+                                                data-update-url="{{ route('projects.api-connections.update', [$project, $conn]) }}"
+                                                title="Modifier">
+                                            <i class="bi bi-pencil"></i>
+                                        </button>
+                                        @endif
+                                        @endcan
+
+                                        {{-- Archiver --}}
+                                        @can('archive', $conn)
+                                        @if($conn->publication_status !== 'archived')
+                                        <form action="{{ route('projects.api-connections.archive', [$project, $conn]) }}" method="POST" class="d-inline"
+                                              onsubmit="return confirm('Archiver cette connexion API ? Les nouvelles synchronisations ne pourront plus l\'utiliser.')">
+                                            @csrf
+                                            <button type="submit" class="btn btn-sm btn-outline-dark" title="Archiver">
+                                                <i class="bi bi-archive"></i>
+                                            </button>
+                                        </form>
+                                        @endif
+                                        @endcan
+
+                                        {{-- Supprimer --}}
+                                        @can('archive', $conn)
+                                        @if($conn->properties_count === 0 && $conn->status_syncs_count === 0)
+                                        <form action="{{ route('projects.api-connections.destroy', [$project, $conn]) }}" method="POST" class="d-inline"
+                                              onsubmit="return confirm('Supprimer définitivement cette connexion ?')">
+                                            @csrf
+                                            @method('DELETE')
+                                            <button type="submit" class="btn btn-sm btn-outline-danger" title="Supprimer">
+                                                <i class="bi bi-trash"></i>
+                                            </button>
+                                        </form>
+                                        @endif
+                                        @endcan
+                                    </div>
+
+                                    @if($conn->last_error_message)
+                                        <div class="mt-1 small text-danger text-start">
+                                            <i class="bi bi-info-circle"></i> {{ Str::limit($conn->last_error_message, 60) }}
+                                        </div>
+                                    @endif
+                                </td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="8" class="text-center py-4 text-muted">
+                                    <i class="bi bi-info-circle me-1"></i> Aucune connexion Maquette API configurée pour ce projet.
+                                </td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    {{-- MODAL AJOUT CONNEXION --}}
+    @can('create', [\App\Models\ProjectApiConnection::class, $project])
+    <div class="modal fade" id="modalAddConnection" tabindex="-1" aria-labelledby="modalAddConnectionLabel" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <form action="{{ route('projects.api-connections.store', $project) }}" method="POST">
+                    @csrf
+                    <div class="modal-header">
+                        <h5 class="modal-title fw-bold" id="modalAddConnectionLabel">Nouvelle connexion Maquette API</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold">Nom de la connexion <span class="text-danger">*</span></label>
+                            <input type="text" name="name" class="form-control" required placeholder="Ex : Maquette Tranche 1">
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold">Base URL <span class="text-danger">*</span></label>
+                            <input type="url" name="base_url" class="form-control" required placeholder="https://maquette.domain.com/interactive">
+                            <div class="form-text">URL de base de la maquette (HTTPS obligatoire en production).</div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold">Status URL (optionnel)</label>
+                            <input type="url" name="status_url" class="form-control" placeholder="https://maquette.domain.com/admin/api_status.php">
+                            <div class="form-text">Laissez vide si identique à la Base URL.</div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold">Token d'authentification</label>
+                            <input type="password" name="token" class="form-control" placeholder="Clé secrète / Bearer Token" autocomplete="new-password">
+                            <div class="form-text">Ce token est stocké de manière chiffrée.</div>
+                        </div>
+
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label class="form-label fw-semibold">Provider</label>
+                                <select name="provider" class="form-select">
+                                    <option value="maquette" selected>Maquette</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6 mb-3">
+                                <label class="form-label fw-semibold">Endpoint Mode</label>
+                                <select name="endpoint_mode" class="form-select">
+                                    <option value="v1" selected>v1</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Annuler</button>
+                        <button type="submit" class="btn btn-success">Enregistrer la connexion</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+    @endcan
+
+    {{-- MODAL MODIFICATION CONNEXION --}}
+    @can('viewAny', [\App\Models\ProjectApiConnection::class, $project])
+    <div class="modal fade" id="modalEditConnection" tabindex="-1" aria-labelledby="modalEditConnectionLabel" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <form id="formEditConnection" method="POST">
+                    @csrf
+                    @method('PUT')
+                    <div class="modal-header">
+                        <h5 class="modal-title fw-bold" id="modalEditConnectionLabel">Modifier la connexion API</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold">Nom de la connexion <span class="text-danger">*</span></label>
+                            <input type="text" id="edit_name" name="name" class="form-control" required>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold">Base URL <span class="text-danger">*</span></label>
+                            <input type="url" id="edit_base_url" name="base_url" class="form-control" required>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold">Status URL (optionnel)</label>
+                            <input type="url" id="edit_status_url" name="status_url" class="form-control">
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold">Nouveau Token d'authentification</label>
+                            <input type="password" id="edit_token" name="token" class="form-control" placeholder="Laissez vide pour conserver le token actuel" autocomplete="new-password">
+                            <div class="form-text">Laissez vide si vous ne souhaitez pas modifier le token existant.</div>
+                        </div>
+
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label class="form-label fw-semibold">Provider</label>
+                                <select id="edit_provider" name="provider" class="form-select">
+                                    <option value="maquette">Maquette</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6 mb-3">
+                                <label class="form-label fw-semibold">Endpoint Mode</label>
+                                <select id="edit_endpoint_mode" name="endpoint_mode" class="form-select">
+                                    <option value="v1">v1</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Annuler</button>
+                        <button type="submit" class="btn btn-primary">Mettre à jour</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            const editButtons = document.querySelectorAll('.btn-edit-conn');
+            const editModalEl = document.getElementById('modalEditConnection');
+            const editForm = document.getElementById('formEditConnection');
+            const editName = document.getElementById('edit_name');
+            const editBaseUrl = document.getElementById('edit_base_url');
+            const editStatusUrl = document.getElementById('edit_status_url');
+            const editProvider = document.getElementById('edit_provider');
+            const editEndpointMode = document.getElementById('edit_endpoint_mode');
+            const editToken = document.getElementById('edit_token');
+
+            if (editButtons.length && editModalEl) {
+                const modalInstance = new bootstrap.Modal(editModalEl);
+                editButtons.forEach(btn => {
+                    btn.addEventListener('click', function () {
+                        editForm.action = this.dataset.updateUrl;
+                        editName.value = this.dataset.name || '';
+                        editBaseUrl.value = this.dataset.baseUrl || '';
+                        editStatusUrl.value = this.dataset.statusUrl || '';
+                        editProvider.value = this.dataset.provider || 'maquette';
+                        editEndpointMode.value = this.dataset.endpointMode || 'v1';
+                        editToken.value = '';
+                        modalInstance.show();
+                    });
+                });
+            }
+        });
+    </script>
+    @endcan
+
+    </div>
+
 </div>
 
 @endsection

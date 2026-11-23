@@ -13,6 +13,7 @@ use Illuminate\Routing\Controllers\Middleware;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
+use Spatie\Permission\Models\Role;
 
 class UserController extends Controller implements HasMiddleware
 {
@@ -83,9 +84,12 @@ class UserController extends Controller implements HasMiddleware
                 'password' => 'required|confirmed|min:8',
             ]);
 
-            $user = DB::transaction(function () use ($request, $data) {
+            $roleModel = Role::where('name', $data['role'])->where('guard_name', 'web')->firstOrFail();
+            $this->authorize('assignRole', $roleModel);
+
+            $user = DB::transaction(function () use ($request, $data, $roleModel) {
                 $authUser = $request->user();
-                $role = $data['role'];
+                $role = $roleModel->name;
 
                 if ($request->hasFile('avatar')) {
                     $data['avatar'] = $request->file('avatar')->store('avatars', 'public');
@@ -94,7 +98,7 @@ class UserController extends Controller implements HasMiddleware
                 $data['password'] = Hash::make($data['password']);
 
                 $user = User::create($data);
-                $user->assignRole($role);
+                $user->assignRole($roleModel);
 
                 $risk = AuditLog::riskLevel(AuditLog::USER_CREATED);
 
@@ -150,6 +154,8 @@ class UserController extends Controller implements HasMiddleware
      */
     public function update(Request $request, User $user): JsonResponse
     {
+        $this->authorize('update', $user);
+
         try {
             $data = $request->validate([
                 'name' => 'required|max:255',
@@ -164,9 +170,12 @@ class UserController extends Controller implements HasMiddleware
                 'password' => 'nullable|confirmed|min:8',
             ]);
 
-            $user = DB::transaction(function () use ($request, $user, $data) {
+            $roleModel = Role::where('name', $data['role'])->where('guard_name', 'web')->firstOrFail();
+            $this->authorize('assignRole', $roleModel);
+
+            $user = DB::transaction(function () use ($request, $user, $data, $roleModel) {
                 $authUser = $request->user();
-                $role = $data['role'];
+                $role = $roleModel->name;
 
                 if ($request->hasFile('avatar')) {
                     if ($user->avatar) {
@@ -188,7 +197,7 @@ class UserController extends Controller implements HasMiddleware
                 unset($data['role']);
 
                 $user->update($data);
-                $user->syncRoles([$role]);
+                $user->syncRoles([$roleModel]);
 
                 $risk = AuditLog::riskLevel(AuditLog::USER_UPDATED);
 
@@ -251,6 +260,8 @@ class UserController extends Controller implements HasMiddleware
      */
     public function destroy(Request $request, User $user): JsonResponse
     {
+        $this->authorize('delete', $user);
+
         try {
             DB::transaction(function () use ($request, $user) {
                 $email = $user->email;
@@ -304,7 +315,7 @@ class UserController extends Controller implements HasMiddleware
             $risk = AuditLog::riskLevel(AuditLog::MFA_REQUIRED);
 
             AuditLog::create([
-                'user_id' => auth()->id(),
+                'user_id' => $this->currentUser()->getKey(),
                 'action' => AuditLog::MFA_REQUIRED,
                 'risk_score' => $risk['score'],
                 'details' => [
@@ -345,7 +356,7 @@ class UserController extends Controller implements HasMiddleware
             $risk = AuditLog::riskLevel(AuditLog::MFA_DISABLED);
 
             AuditLog::create([
-                'user_id' => auth()->id(),
+                'user_id' => $this->currentUser()->getKey(),
                 'action' => AuditLog::MFA_DISABLED,
                 'risk_score' => $risk['score'],
                 'details' => [
@@ -367,5 +378,13 @@ class UserController extends Controller implements HasMiddleware
                 'message' => 'Une erreur est survenue lors de la désactivation du MFA.',
             ], 500);
         }
+    }
+
+    private function currentUser(): User
+    {
+        /** @var User $user */
+        $user = request()->user();
+
+        return $user;
     }
 }

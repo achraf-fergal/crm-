@@ -12,7 +12,7 @@ use Illuminate\Notifications\Notifiable;
 use Laravel\Fortify\TwoFactorAuthenticatable;
 use Laravel\Sanctum\HasApiTokens;
 use Spatie\Permission\Traits\HasRoles;
-
+use Illuminate\Database\Eloquent\Relations\HasOne;
 class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
@@ -107,4 +107,8 @@ class User extends Authenticatable
     {
         return $this->belongsToMany(Project::class);
     }
+    public function client(): HasOne
+{
+    return $this->hasOne(Client::class, 'user_id', 'id');
+}
 }

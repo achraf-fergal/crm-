@@ -26,7 +26,18 @@ class AuthenticatedSessionController extends Controller
     {
         $request->authenticate();
 
+        $returnTo = $request->input('return_to') ?: session('url.intended');
+
         $request->session()->regenerate();
+
+        if ($returnTo) {
+            $parsedHost = parse_url($returnTo, PHP_URL_HOST);
+            $appHost = $request->getHost();
+            $isLocalDev = in_array($parsedHost, ['localhost', '127.0.0.1', $appHost], true);
+            if (empty($parsedHost) || $isLocalDev) {
+                return redirect()->to($returnTo);
+            }
+        }
 
         return redirect()->intended(route('dashboard', absolute: false));
     }

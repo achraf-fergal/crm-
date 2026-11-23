@@ -9,13 +9,13 @@ use App\Models\AuditLog;
 use App\Models\Property;
 use App\Models\PropertyImage;
 use App\Models\VisitReport;
+use App\Services\MaquettePropertyLookupService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Routing\Controllers\Middleware;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
-
 class PropertyController extends Controller implements HasMiddleware
 {
     public static function middleware(): array
@@ -104,6 +104,7 @@ class PropertyController extends Controller implements HasMiddleware
                 return $property;
             });
 
+            // Si le statut a été modifié, synchroniser vers la Maquette Interactive
             return response()->json([
                 'success' => true,
                 'message' => 'Bien immobilier ajouté avec succès.',
@@ -148,20 +149,52 @@ class PropertyController extends Controller implements HasMiddleware
         ]);
     }
 
+    /** Return the latest CRM status for a Maquette CodeBien. */
+    public function showByCodeBien(
+        Request $request,
+        string $codeBien,
+        MaquettePropertyLookupService $lookup
+    ): JsonResponse {
+        $user = $request->user();
+
+        abort_unless($user, 401);
+
+        $property = $lookup->findForUser($codeBien, $user);
+
+        return response()->json([
+            'success' => true,
+            'data' => $lookup->toMaquetteData($property),
+        ]);
+    }
+
     /**
      * Modifier un bien immobilier
      */
     public function update(PropertyRequest $request, Property $property): JsonResponse
     {
         try {
-            $property = DB::transaction(function () use ($request, $property) {
+            $statusSync = null;
+            $property = DB::transaction(function () use ($request, $property, &$statusSync) {
                 $user = $request->user();
                 $original = $property->getOriginal();
+                $oldStatusId = $property->property_status_id;
+                $oldStatus = $property->propertyStatus;
 
                 $data = $request->validated();
                 $data['dynamic_fields'] = $this->filterDynamicFields($request);
 
                 $property->update($data);
+
+                if ((int) $oldStatusId !== (int) $property->property_status_id) {
+                    $property->load('propertyStatus');
+                    $statusSync = app(\App\Services\PropertyStatusSyncManager::class)->record(
+                        $property,
+                        $oldStatus,
+                        $property->propertyStatus,
+                        $user->id,
+                        $request->ip()
+                    );
+                }
 
                 if ($request->filled('delete_images')) {
                     $images = PropertyImage::whereIn('id', $request->delete_images)
@@ -209,6 +242,11 @@ class PropertyController extends Controller implements HasMiddleware
 
                 return $property;
             });
+
+            // Si le statut a été modifié, synchroniser vers la Maquette Interactive
+            if ($statusSync) {
+                app(\App\Services\PropertyStatusSyncManager::class)->dispatch($statusSync);
+            }
 
             return response()->json([
                 'success' => true,

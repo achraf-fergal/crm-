@@ -99,7 +99,10 @@ class ProjectController extends Controller implements HasMiddleware
     {
         $this->authorize('view', $project);
 
-        $project->load('images');
+        $project->load([
+            'images',
+            'apiConnections' => fn ($q) => $q->withCount(['properties', 'statusSyncs'])->with(['createdBy', 'publishedBy'])->latest(),
+        ]);
 
         return view('projects.show', compact('project'));
     }

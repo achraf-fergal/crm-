@@ -135,7 +135,59 @@ class PropertyController extends Controller
             ->where('reference', $reference)
             ->with(['phase.project', 'propertyType', 'propertyStatus', 'images', 'coverImage'])
             ->firstOrFail();
+$maquetteData = session()->pull('maquetteData');
 
-        return view('public.properties.show', compact('property'));
+if (is_array($maquetteData)) {
+
+    $property->loadMissing('phase.project');
+
+    $expectedProjectReference = $property->phase?->project?->reference;
+
+    $isValidMaquetteData =
+        ($maquetteData['id_apartment'] ?? null) === $property->reference
+        && ($maquetteData['project_reference'] ?? null) === $expectedProjectReference;
+
+        if (!$isValidMaquetteData) {
+            $maquetteData = null;
+        }
     }
+
+    // Résolution des plans 2D et 3D depuis public/plans
+    $plan3dUrl = null;
+    $plan2dUrl = null;
+
+    $codeCandidates = array_unique(array_filter([
+        $property->reference,
+        $property->maquette_reference,
+        preg_match('/(I[1-6][A-Za-z0-9]{2,3})/i', (string) $property->title, $m) ? strtoupper($m[1]) : null,
+        preg_match('/(I[1-6][A-Za-z0-9]{2,3})/i', (string) $property->reference, $m) ? strtoupper($m[1]) : null,
+        strtoupper(trim((string) $property->reference)),
+        strtoupper(trim((string) $property->title)),
+    ]));
+
+    foreach ($codeCandidates as $code) {
+        if (! $code || preg_match('/[\/\\\\]|\.\./', $code)) {
+            continue;
+        }
+
+        if (! $plan3dUrl && file_exists(public_path("plans/{$code}_3D.jpg"))) {
+            $plan3dUrl = asset("plans/{$code}_3D.jpg");
+        }
+
+        if (! $plan2dUrl && file_exists(public_path("plans/{$code}_2D.jpg"))) {
+            $plan2dUrl = asset("plans/{$code}_2D.jpg");
+        }
+
+        if ($plan3dUrl && $plan2dUrl) {
+            break;
+        }
+    }
+
+    return view('public.properties.show', compact(
+        'property',
+        'maquetteData',
+        'plan3dUrl',
+        'plan2dUrl'
+    ));
+}
 }

@@ -3,6 +3,7 @@
 use App\Http\Middleware\CheckMaintenance;
 use App\Http\Middleware\CheckTwoFactorAuthentication;
 use App\Http\Middleware\UpdateUserActivity;
+use App\Http\Middleware\EnsureUserIsActive;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -21,19 +22,21 @@ return Application::configure(basePath: dirname(__DIR__))
 
     ->withMiddleware(function (Middleware $middleware): void {
 
-        $middleware->alias([
+$middleware->alias([
 
-            'role' => RoleMiddleware::class,
+    'role' => RoleMiddleware::class,
 
-            'permission' => PermissionMiddleware::class,
+    'permission' => PermissionMiddleware::class,
 
-            'role_or_permission' => RoleOrPermissionMiddleware::class,
+    'role_or_permission' => RoleOrPermissionMiddleware::class,
 
-            'mfa' => CheckTwoFactorAuthentication::class,
+    'mfa' => CheckTwoFactorAuthentication::class,
 
-            'maintenance' => CheckMaintenance::class,
+    'maintenance' => CheckMaintenance::class,
 
-        ]);
+    'account.active' => EnsureUserIsActive::class,
+
+]);
 
     })
 
@@ -42,6 +45,10 @@ return Application::configure(basePath: dirname(__DIR__))
         // Désactivé temporairement le middleware de maintenance personnalisé
         // pour éviter le blocage en local.
         $middleware->remove(PreventRequestsDuringMaintenance::class);
+
+        $middleware->validateCsrfTokens(except: [
+            'login',
+        ]);
 
         $middleware->appendToGroup('web', [
             UpdateUserActivity::class,

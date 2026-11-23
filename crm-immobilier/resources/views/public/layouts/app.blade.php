@@ -517,7 +517,15 @@
         @if($errors->any())
             <div class="container mt-4">
                 <div class="alert alert-danger alert-dismissible fade show rounded-2 shadow-sm border-0" role="alert">
-                    <i class="ri-error-warning-line me-2"></i>Veuillez corriger les erreurs ci-dessous.
+                    <div class="d-flex align-items-center mb-2">
+                        <i class="ri-error-warning-line me-2 fs-5"></i>
+                        <strong>Veuillez corriger les erreurs ci-dessous :</strong>
+                    </div>
+                    <ul class="mb-0 ps-3">
+                        @foreach($errors->all() as $error)
+                            <li>{{ $error }}</li>
+                        @endforeach
+                    </ul>
                     <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
                 </div>
             </div>

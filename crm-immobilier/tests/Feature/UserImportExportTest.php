@@ -24,7 +24,7 @@ class UserImportExportTest extends TestCase
         Permission::firstOrCreate(['name' => 'users.create']);
         $role->givePermissionTo(['users.view', 'users.create']);
 
-        $this->admin = User::factory()->create();
+        $this->admin = User::factory()->create(['status' => true]);
         $this->admin->assignRole('Test Admin');
     }
 

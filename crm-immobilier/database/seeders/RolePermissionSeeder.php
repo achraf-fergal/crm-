@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use Illuminate\Database\Seeder;
+use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 
 class RolePermissionSeeder extends Seeder
@@ -16,9 +17,27 @@ class RolePermissionSeeder extends Seeder
      */
     public function run(): void
     {
-        Role::findOrCreate('Super Administrateur', 'web');
-        Role::findOrCreate('Administrateur', 'web');
-        Role::findOrCreate('Commercial', 'web');
+        $superAdmin = Role::findOrCreate('Super Administrateur', 'web');
+        $admin = Role::findOrCreate('Administrateur', 'web');
+        $commercial = Role::findOrCreate('Commercial', 'web');
         Role::findOrCreate('Comptable', 'web');
+        Role::findOrCreate('Client', 'web');
+
+        $apiPermissions = [
+            'project-api-connections.view',
+            'project-api-connections.create',
+            'project-api-connections.edit',
+            'project-api-connections.test',
+            'project-api-connections.publish',
+            'project-api-connections.pause',
+            'project-api-connections.archive',
+        ];
+
+        foreach ($apiPermissions as $name) {
+            $perm = Permission::findOrCreate($name, 'web');
+            $superAdmin->givePermissionTo($perm);
+            $admin->givePermissionTo($perm);
+            $commercial->givePermissionTo($perm);
+        }
     }
 }

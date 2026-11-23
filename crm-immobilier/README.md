@@ -83,12 +83,7 @@ DB_PASSWORD=votre_mot_de_passe
 
 ```bash
 php artisan migrate
-```
-
-Pour créer les comptes de démonstration, définissez d'abord `DEMO_USER_PASSWORD` dans `.env`, puis lancez :
-
-```bash
-php artisan db:seed
+php artisan db:seed   # optionnel, si des seeders sont définis
 ```
 
 ### 5. Compiler les assets
@@ -205,3 +200,32 @@ Les contributions sont les bienvenues. Pour proposer une modification :
 ## Licence
 
 Ce projet est sous licence [MIT](https://opensource.org/licenses/MIT).
+
+
+
+
+
+
+
+
+
+http://127.0.0.1:8000/maquette/apartments/BIEN-001
+
+
+
+new 
+http://127.0.0.1:8000/maquette/BIEN-001
+
+## Synchronisation du statut avec Maquette
+
+La synchronisation utilise le champ `maquette_reference` du bien. Renseignez l'identifiant exact existant dans Maquette depuis le formulaire de modification; le CRM ne déduit jamais cet identifiant depuis sa référence locale.
+
+Configurez `MAQUETTE_STATUS_API_URL` (racine de l'application qui expose `/admin/api_status.php`) et `MAQUETTE_API_TOKEN` dans l'environnement serveur. Gardez le jeton hors du dépôt et des paramètres visibles dans le CRM. Sans jeton configuré, les changements CRM sont conservés et la tentative est marquée comme échouée.
+
+Les mises à jour distantes sont placées dans la file Laravel après validation de la transaction CRM. En production, utilisez une connexion de file persistante, par exemple `QUEUE_CONNECTION=database`, puis exécutez un worker supervisé :
+
+```sh
+php artisan queue:work database --tries=4 --backoff=10
+```
+
+Le worker applique les délais progressifs configurés dans le job (10, 60 puis 300 secondes). Les états de synchronisation sont visibles dans la liste des biens. Le changement CRM reste enregistré même si Maquette est indisponible.

@@ -35,4 +35,15 @@ return [
         ],
     ],
 
+    'maquette' => [
+        'base_url' => env('MAQUETTE_API_BASE_URL', 'http://127.0.0.1:8000'),
+        'status_url' => env('MAQUETTE_STATUS_API_URL'),
+        'allowed_hosts' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('MAQUETTE_ALLOWED_HOSTS', ''))
+        ))),
+        'token' => env('MAQUETTE_API_TOKEN', 'MouzouneSecretSyncKey2026'),
+        'plans_path' => env('MAQUETTE_PLANS_PATH', dirname(base_path()) . '/interactive_mouzoune/vr/vr00/plans'),
+    ],
+
 ];

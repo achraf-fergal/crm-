@@ -15,7 +15,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Jenssegers\Agent\Agent;
 use PragmaRX\Google2FA\Google2FA;
-
+use Illuminate\Contracts\Encryption\DecryptException;
 class AuthController extends Controller
 {
     /**
@@ -32,28 +32,61 @@ class AuthController extends Controller
 
         $user = User::where('email', $request->email)->first();
 
-        if (! $user || ! Hash::check($request->password, $user->password)) {
-            $this->logLoginFailed($request, $user?->email ?? $request->email, $user?->id);
+if (
+    ! $user ||
+    ! (bool) $user->status ||
+    ! Hash::check($request->password, $user->password)
+) {
+    $this->logLoginFailed(
+        $request,
+        $user?->email ?? $request->email,
+        $user?->id
+    );
 
-            throw ValidationException::withMessages([
-                'email' => ['Les identifiants sont incorrects.'],
-            ]);
-        }
+    throw ValidationException::withMessages([
+        'email' => ['Les identifiants sont incorrects.'],
+    ]);
+}
 
-        if ($user->mfa_enabled && ! empty($user->two_factor_secret)) {
-            $loginToken = Str::random(64);
+$hasConfirmedMfa = filled($user->two_factor_secret)
+    && $user->two_factor_confirmed_at !== null;
 
-            Cache::put("mfa_login_{$loginToken}", $user->id, now()->addMinutes(5));
+$hasIncompleteMfaState = (bool) $user->mfa_enabled
+    || $user->two_factor_confirmed_at !== null;
 
-            $this->logMfaRequired($request, $user);
+// MFA obligatoire mais configuration incomplète.
+if ($hasIncompleteMfaState && ! $hasConfirmedMfa) {
+    $this->logMfaRequired($request, $user);
 
-            return response()->json([
-                'success' => true,
-                'message' => 'Veuillez valider le code MFA.',
-                'mfa_required' => true,
-                'login_token' => $loginToken,
-            ]);
-        }
+    return response()->json([
+        'success' => false,
+        'code' => 'mfa_setup_required',
+        'mfa_required' => true,
+        'mfa_setup_required' => true,
+        'message' => 'La configuration MFA doit être terminée avant la connexion.',
+    ], 403);
+}
+
+// MFA activé et confirmé, que ce soit par l'utilisateur
+// ou rendu obligatoire par l'administrateur.
+if ($hasConfirmedMfa) {
+    $loginToken = Str::random(64);
+
+    Cache::put(
+        "mfa_login_{$loginToken}",
+        $user->id,
+        now()->addMinutes(5)
+    );
+
+    $this->logMfaRequired($request, $user);
+
+    return response()->json([
+        'success' => true,
+        'message' => 'Veuillez valider le code MFA.',
+        'mfa_required' => true,
+        'login_token' => $loginToken,
+    ]);
+}
 
         $token = $user->createToken('crm-api')->plainTextToken;
 
@@ -71,70 +104,118 @@ class AuthController extends Controller
     /**
      * Vérifie le code MFA et retourne le token Sanctum définitif.
      */
-    public function verifyMfa(Request $request): JsonResponse
-    {
-        $request->validate([
-            'login_token' => ['required', 'string'],
-            'code' => ['required', 'digits:6'],
-        ]);
 
-        $cacheKey = "mfa_login_{$request->login_token}";
-        $userId = Cache::get($cacheKey);
+public function verifyMfa(Request $request): JsonResponse
+{
+    $request->validate([
+        'login_token' => ['required', 'string'],
+        'code' => ['required', 'digits:6'],
+    ]);
 
-        if (! $userId) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Session MFA expirée ou invalide.',
-            ], 422);
-        }
+    $cacheKey = "mfa_login_{$request->login_token}";
+    $userId = Cache::get($cacheKey);
 
-        $user = User::find($userId);
+    // Vérifier le token temporaire MFA.
+    if (! $userId) {
+        return response()->json([
+            'success' => false,
+            'message' => 'Session MFA expirée ou invalide.',
+        ], 422);
+    }
 
-        if (! $user) {
-            Cache::forget($cacheKey);
+    $user = User::find($userId);
 
-            return response()->json([
-                'success' => false,
-                'message' => 'Utilisateur introuvable.',
-            ], 422);
-        }
-
-        if (empty($user->two_factor_secret)) {
-            Cache::forget($cacheKey);
-
-            return response()->json([
-                'success' => false,
-                'message' => 'Le MFA n\'est pas configuré pour cet utilisateur.',
-            ], 422);
-        }
-
-        $google2fa = new Google2FA;
-        $secret = decrypt($user->two_factor_secret);
-        $valid = $google2fa->verifyKey($secret, $request->code);
-
-        if (! $valid) {
-            $this->logMfaFailed($request, $user);
-
-            return response()->json([
-                'success' => false,
-                'message' => 'Code MFA incorrect.',
-            ], 422);
-        }
-
+    // Vérifier que l'utilisateur existe.
+    if (! $user) {
         Cache::forget($cacheKey);
 
-        $token = $user->createToken('crm-api')->plainTextToken;
+        return response()->json([
+            'success' => false,
+            'message' => 'Utilisateur introuvable.',
+        ], 422);
+    }
 
-        $this->createLoginHistory($request, $user);
-        $this->logMfaSuccess($request, $user);
+    // Refuser la connexion si le compte est désactivé.
+    if (! (bool) $user->status) {
+        Cache::forget($cacheKey);
+
+        $this->logLoginFailed(
+            $request,
+            $user->email,
+            $user->id
+        );
 
         return response()->json([
-            'success' => true,
-            'message' => 'Connexion réussie.',
-            'token' => $token,
-            'user' => new UserResource($user),
-        ]);
+            'success' => false,
+            'message' => 'Ce compte est désactivé.',
+        ], 403);
     }
+
+    // Vérifier que le MFA est configuré et confirmé.
+    if (
+        blank($user->two_factor_secret) ||
+        ! $user->two_factor_confirmed_at
+    ) {
+        Cache::forget($cacheKey);
+
+        return response()->json([
+            'success' => false,
+            'message' => 'Le MFA n\'est pas configuré ou confirmé.',
+        ], 422);
+    }
+
+    // Déchiffrer le secret MFA.
+    try {
+        $secret = decrypt($user->two_factor_secret);
+    } catch (DecryptException $exception) {
+        Cache::forget($cacheKey);
+        report($exception);
+
+        return response()->json([
+            'success' => false,
+            'message' => 'La configuration MFA est invalide. Veuillez contacter l’administrateur.',
+        ], 422);
+    }
+
+    if (! is_string($secret) || $secret === '') {
+        Cache::forget($cacheKey);
+
+        return response()->json([
+            'success' => false,
+            'message' => 'La configuration MFA est invalide.',
+        ], 422);
+    }
+
+    // Vérifier le code Google Authenticator.
+    $google2fa = new Google2FA;
+    $valid = $google2fa->verifyKey($secret, $request->code);
+
+    if (! $valid) {
+        $this->logMfaFailed($request, $user);
+
+        return response()->json([
+            'success' => false,
+            'message' => 'Code MFA incorrect.',
+        ], 422);
+    }
+
+    // Le MFA est validé : supprimer le token temporaire.
+    Cache::forget($cacheKey);
+
+    // Créer le token API définitif.
+    $token = $user->createToken('crm-api')->plainTextToken;
+
+    $this->createLoginHistory($request, $user);
+    $this->logMfaSuccess($request, $user);
+
+    return response()->json([
+        'success' => true,
+        'message' => 'Connexion réussie.',
+        'token' => $token,
+        'user' => new UserResource($user),
+    ]);
+}
+
 
     /**
      * Déconnexion API.

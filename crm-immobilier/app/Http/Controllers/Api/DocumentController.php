@@ -13,7 +13,14 @@ use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Routing\Controllers\Middleware;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
-
+use App\Models\Appointment;
+use App\Models\Client;
+use App\Models\Property;
+use App\Models\Transaction;
+use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\UploadedFile;
 class DocumentController extends Controller implements HasMiddleware
 {
     public static function middleware(): array
@@ -36,22 +43,25 @@ class DocumentController extends Controller implements HasMiddleware
         $documentableType = $request->documentable_type;
         $documentableId = $request->documentable_id;
 
-        $documents = Document::with(['category', 'uploader'])
-            ->when($search, function ($query) use ($search) {
-                $query->where('title', 'like', "%{$search}%")
-                    ->orWhere('original_name', 'like', "%{$search}%")
-                    ->orWhere('reference', 'like', "%{$search}%");
-            })
-            ->when($categoryId, function ($query) use ($categoryId) {
-                $query->where('document_category_id', $categoryId);
-            })
-            ->when($documentableType && $documentableId, function ($query) use ($documentableType, $documentableId) {
-                $query->where('documentable_type', $documentableType)
-                    ->where('documentable_id', $documentableId);
-            })
-            ->latest()
-            ->paginate(10)
-            ->withQueryString();
+$documents = $this->documentsVisibleTo($request->user())
+    ->with(['category', 'uploader', 'documentable'])
+    ->when($search, function ($query) use ($search) {
+        $query->where(function ($q) use ($search) {
+            $q->where('title', 'like', "%{$search}%")
+                ->orWhere('original_name', 'like', "%{$search}%")
+                ->orWhere('reference', 'like', "%{$search}%");
+        });
+    })
+    ->when($categoryId, function ($query) use ($categoryId) {
+        $query->where('document_category_id', $categoryId);
+    })
+    ->when($documentableType && $documentableId, function ($query) use ($documentableType, $documentableId) {
+        $query->where('documentable_type', $documentableType)
+            ->where('documentable_id', $documentableId);
+    })
+    ->latest()
+    ->paginate(10)
+    ->withQueryString();
 
         return response()->json([
             'success' => true,
@@ -68,54 +78,81 @@ class DocumentController extends Controller implements HasMiddleware
     /**
      * Créer un document.
      */
-    public function store(DocumentRequest $request): JsonResponse
-    {
-        try {
-            $document = DB::transaction(function () use ($request) {
-                $file = $request->file('file');
-                $documentable = $this->resolveDocumentable($request);
+public function store(DocumentRequest $request): JsonResponse
+{
+    $documentable = $this->resolveDocumentable($request);
 
-                $path = $this->storeFile($file, $documentable);
+    $this->authorize('createFor', [
+        Document::class,
+        $documentable,
+    ]);
 
-                $document = Document::create([
-                    'documentable_type' => get_class($documentable),
-                    'documentable_id' => $documentable->id,
-                    'document_category_id' => $request->document_category_id,
-                    'title' => $request->title,
-                    'original_name' => $file->getClientOriginalName(),
-                    'path' => $path,
-                    'mime_type' => $file->getMimeType(),
-                    'size' => $file->getSize(),
-                    'notes' => $request->notes,
-                    'uploaded_by' => $request->user()->id,
-                ]);
+    $path = null;
 
-                $this->logAction($request, AuditLog::DOCUMENT_CREATED, 'Création du document : '.$document->reference, $document);
+    try {
+        $document = DB::transaction(function () use (
+            $request,
+            $documentable,
+            &$path
+        ) {
+            $file = $request->file('file');
 
-                return $document;
-            });
+            $path = $this->storeFile($file, $documentable);
 
-            return response()->json([
-                'success' => true,
-                'message' => 'Document créé avec succès.',
-                'data' => new DocumentResource($document->load(['category', 'uploader'])),
-            ], 201);
+            if (! $path) {
+                throw new \RuntimeException('File storage failed.');
+            }
 
-        } catch (\Throwable $e) {
-            report($e);
+            $document = Document::create([
+                'documentable_type' => get_class($documentable),
+                'documentable_id' => $documentable->id,
+                'document_category_id' => $request->document_category_id,
+                'title' => $request->title,
+                'original_name' => $file->getClientOriginalName(),
+                'path' => $path,
+                'mime_type' => $file->getMimeType(),
+                'size' => $file->getSize(),
+                'notes' => $request->notes,
+                'uploaded_by' => $request->user()->id,
+            ]);
 
-            return response()->json([
-                'success' => false,
-                'message' => $e->getMessage(),
-            ], 500);
+            $this->logAction(
+                $request,
+                AuditLog::DOCUMENT_CREATED,
+                'Création du document : '.$document->reference,
+                $document
+            );
+
+            return $document;
+        });
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Document créé avec succès.',
+            'data' => new DocumentResource(
+                $document->load(['category', 'uploader'])
+            ),
+        ], 201);
+
+    } catch (\Throwable $e) {
+        if ($path) {
+            Storage::disk('local')->delete($path);
         }
+
+        report($e);
+
+        return response()->json([
+            'success' => false,
+            'message' => 'Une erreur est survenue lors de la création du document.',
+        ], 500);
     }
+}
 
     /**
      * Afficher un document.
      */
     public function show(Document $document): JsonResponse
-    {
+    {$this->authorize('view', $document);
         $document->load(['category', 'uploader', 'documentable']);
 
         return response()->json([
@@ -127,52 +164,102 @@ class DocumentController extends Controller implements HasMiddleware
     /**
      * Modifier un document.
      */
-    public function update(DocumentRequest $request, Document $document): JsonResponse
-    {
-        try {
-            $document = DB::transaction(function () use ($request, $document) {
-                $data = $request->only(['document_category_id', 'title', 'notes']);
+public function update(
+    DocumentRequest $request,
+    Document $document
+): JsonResponse {
+    $this->authorize('update', $document);
 
-                if ($request->hasFile('file')) {
-                    $this->deleteFile($document);
+    $oldPath = null;
+    $newPath = null;
 
-                    $file = $request->file('file');
-                    $documentable = $document->documentable;
-
-                    $data['original_name'] = $file->getClientOriginalName();
-                    $data['path'] = $this->storeFile($file, $documentable);
-                    $data['mime_type'] = $file->getMimeType();
-                    $data['size'] = $file->getSize();
-                }
-
-                $document->update($data);
-
-                $this->logAction($request, AuditLog::DOCUMENT_UPDATED, 'Modification du document : '.$document->reference, $document);
-
-                return $document;
-            });
-
-            return response()->json([
-                'success' => true,
-                'message' => 'Document modifié avec succès.',
-                'data' => new DocumentResource($document->load(['category', 'uploader'])),
+    try {
+        $document = DB::transaction(function () use (
+            $request,
+            $document,
+            &$oldPath,
+            &$newPath
+        ) {
+            $data = $request->only([
+                'document_category_id',
+                'title',
+                'notes',
             ]);
 
-        } catch (\Throwable $e) {
-            report($e);
+            if ($request->hasFile('file')) {
+                $file = $request->file('file');
+                $documentable = $document->documentable;
 
-            return response()->json([
-                'success' => false,
-                'message' => $e->getMessage(),
-            ], 500);
+                if (! $documentable) {
+                    throw new \RuntimeException(
+                        'Document parent resource not found.'
+                    );
+                }
+
+                // تخزين الملف الجديد أولًا.
+                $newPath = $this->storeFile($file, $documentable);
+
+                if (! $newPath) {
+                    throw new \RuntimeException('File storage failed.');
+                }
+
+                $oldPath = $document->path;
+
+                $data['original_name'] = $file->getClientOriginalName();
+                $data['path'] = $newPath;
+                $data['mime_type'] = $file->getMimeType();
+                $data['size'] = $file->getSize();
+            }
+
+            $document->update($data);
+
+            $this->logAction(
+                $request,
+                AuditLog::DOCUMENT_UPDATED,
+                'Modification du document : '.$document->reference,
+                $document
+            );
+
+            return $document;
+        });
+
+        // حذف الملف القديم بعد نجاح المعاملة فقط.
+        if ($oldPath && $oldPath !== $newPath) {
+            try {
+                Storage::disk('local')->delete($oldPath);
+            } catch (\Throwable $cleanupError) {
+                report($cleanupError);
+            }
         }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Document modifié avec succès.',
+            'data' => new DocumentResource(
+                $document->load(['category', 'uploader'])
+            ),
+        ]);
+
+    } catch (\Throwable $e) {
+        // في حالة فشل التحديث نحذف الملف الجديد فقط.
+        if ($newPath) {
+            Storage::disk('local')->delete($newPath);
+        }
+
+        report($e);
+
+        return response()->json([
+            'success' => false,
+            'message' => 'Une erreur est survenue lors de la modification du document.',
+        ], 500);
     }
+}
 
     /**
      * Supprimer un document.
      */
     public function destroy(Request $request, Document $document): JsonResponse
-    {
+    {$this->authorize('delete', $document);
         try {
             DB::transaction(function () use ($request, $document) {
                 $documentId = $document->id;
@@ -216,39 +303,111 @@ class DocumentController extends Controller implements HasMiddleware
      * Télécharger un document.
      */
     public function download(Document $document)
-    {
+    {$this->authorize('view', $document);
         if (! Storage::disk('local')->exists($document->path)) {
             abort(404, 'Fichier introuvable.');
         }
 
-        return Storage::disk('local')->download($document->path, $document->original_name);
+        /** @var \Illuminate\Filesystem\FilesystemAdapter $disk */
+        $disk = Storage::disk('local');
+
+        return $disk->download($document->path, $document->original_name);
+    }
+protected function documentsVisibleTo(User $user): Builder
+{
+    $query = Document::query();
+
+    if ($user->hasAnyRole([
+        'Super Administrateur',
+        'Administrateur',
+    ])) {
+        return $query;
     }
 
+    $userId = $user->getKey();
+
+    return $query->where(function (Builder $q) use ($userId) {
+
+        $q->where('uploaded_by', $userId)
+
+            ->orWhereHasMorph(
+                'documentable',
+                [Client::class],
+                function ($subQuery) use ($userId) {
+                    $subQuery->where(function ($clientQuery) use ($userId) {
+                        $clientQuery->where('assigned_to', $userId)
+                            ->orWhere('created_by', $userId);
+                    });
+                }
+            )
+
+            ->orWhereHasMorph(
+                'documentable',
+                [Property::class],
+                function ($subQuery) use ($userId) {
+                    $subQuery->whereHas(
+                        'phase.project.agents',
+                        fn ($agentQuery) => $agentQuery->where('users.id', $userId)
+                    );
+                }
+            )
+
+            ->orWhereHasMorph(
+                'documentable',
+                [Appointment::class],
+                function ($subQuery) use ($userId) {
+                    $subQuery->where('user_id', $userId)
+                        ->orWhereHas(
+                            'property.phase.project.agents',
+                            fn ($agentQuery) => $agentQuery->where('users.id', $userId)
+                        );
+                }
+            )
+
+            ->orWhereHasMorph(
+                'documentable',
+                [Transaction::class],
+                function ($subQuery) use ($userId) {
+                    $subQuery->where(function ($transactionQuery) use ($userId) {
+                        $transactionQuery->where('user_id', $userId)
+                            ->orWhere('created_by', $userId);
+                    })->orWhereHas(
+                        'property.phase.project.agents',
+                        fn ($agentQuery) => $agentQuery->where('users.id', $userId)
+                    );
+                }
+            );
+    });
+}
     /**
      * Résout le modèle parent depuis la requête.
      */
-    protected function resolveDocumentable(Request $request): object
-    {
-        $class = $request->documentable_type;
-        $id = $request->documentable_id;
+protected function resolveDocumentable(Request $request): Model
+{
+    $allowedTypes = [
+        Client::class,
+        Property::class,
+        Transaction::class,
+        Appointment::class,
+    ];
 
-        if (! class_exists($class)) {
-            throw new \InvalidArgumentException('Type de parent invalide.');
-        }
+    $class = $request->input('documentable_type');
 
-        $model = $class::find($id);
+    abort_unless(
+        in_array($class, $allowedTypes, true),
+        422,
+        'Type de parent invalide.'
+    );
 
-        if (! $model) {
-            throw new \InvalidArgumentException('Parent introuvable.');
-        }
-
-        return $model;
-    }
+    return $class::query()->findOrFail(
+        $request->input('documentable_id')
+    );
+}
 
     /**
      * Stocke le fichier et retourne le chemin.
      */
-    protected function storeFile($file, object $documentable): string
+    protected function storeFile(UploadedFile $file, object $documentable): string
     {
         $folder = 'documents/'.strtolower(class_basename($documentable)).'s/'.$documentable->id;
 

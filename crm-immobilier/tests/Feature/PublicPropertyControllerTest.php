@@ -211,4 +211,34 @@ class PublicPropertyControllerTest extends TestCase
             ->assertOk()
             ->assertSee(route('public.properties.index'));
     }
+
+    public function test_show_displays_3d_and_2d_plans_when_available(): void
+    {
+        $property = $this->createProperty([
+            'reference' => 'I1A02',
+            'title' => 'Appartement I1A02 (F4 - RDC)',
+        ]);
+
+        $response = $this->get(route('public.properties.show', $property->reference));
+
+        $response->assertOk();
+        $response->assertSee('plans/I1A02_3D.jpg');
+        $response->assertSee('plans/I1A02_2D.jpg');
+        $response->assertSee('Visualisation 3D');
+        $response->assertSee('Plan 2D');
+    }
+
+    public function test_show_falls_back_to_gallery_when_plans_not_available(): void
+    {
+        $property = $this->createProperty([
+            'reference' => 'BIEN-NO-PLANS-999',
+            'title' => 'Bien sans plans',
+        ]);
+
+        $response = $this->get(route('public.properties.show', $property->reference));
+
+        $response->assertOk();
+        $response->assertSee('Galerie');
+        $response->assertDontSee('plans/BIEN-NO-PLANS-999_3D.jpg');
+    }
 }

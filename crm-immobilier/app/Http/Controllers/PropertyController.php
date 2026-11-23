@@ -7,18 +7,22 @@ use App\Http\Requests\UpdatePropertyStatusRequest;
 use App\Models\AuditLog;
 use App\Models\Phase;
 use App\Models\Project;
+use App\Models\ProjectApiConnection;
 use App\Models\Property;
 use App\Models\PropertyImage;
 use App\Models\PropertyStatus;
 use App\Models\PropertyType;
+use App\Models\User;
 use App\Models\VisitReport;
 use App\Services\ExportService;
-use App\Services\ImportService;
+use App\Services\PropertyImportService;
+use App\Services\PropertyStatusSyncManager;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Routing\Controllers\Middleware;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 
 class PropertyController extends Controller implements HasMiddleware
@@ -39,6 +43,7 @@ class PropertyController extends Controller implements HasMiddleware
 
     public function index(Request $request)
     {
+        $user = $this->authenticatedUser($request);
         $search = $request->search;
         $projectId = $request->project_id;
         $phaseId = $request->phase_id;
@@ -50,8 +55,9 @@ class PropertyController extends Controller implements HasMiddleware
         $surfaceMax = $request->surface_max;
         $sort = $request->sort;
 
-        $projects = Project::orderBy('label')->get(['id', 'label']);
+        $projects = Project::forUser($user)->orderBy('label')->get(['id', 'label']);
         $phases = Phase::with('project')
+            ->whereHas('project', fn ($q) => $q->forUser($user))
             ->when($projectId, function ($query) use ($projectId) {
                 $query->where('project_id', $projectId);
             })
@@ -66,8 +72,9 @@ class PropertyController extends Controller implements HasMiddleware
             'propertyType',
             'propertyStatus',
             'coverImage',
+            'latestMaquetteStatusSync',
         ])
-            ->forUser(auth()->user())
+            ->forUser($user)
             ->when($search, function ($query) use ($search) {
                 $query->where(function ($q) use ($search) {
                     $q->where('reference', 'like', "%{$search}%")
@@ -135,10 +142,15 @@ class PropertyController extends Controller implements HasMiddleware
         ));
     }
 
-    public function create()
+    public function create(Request $request)
     {
+        $user = $this->authenticatedUser($request);
+        $projectQuery = Project::forUser($user);
+
         $phases = Phase::with('project')
+            ->whereIn('project_id', $projectQuery->select('id'))
             ->where('status', 1)
+            ->orderBy('name')
             ->get();
 
         $propertyTypes = PropertyType::where('status', 1)
@@ -146,19 +158,26 @@ class PropertyController extends Controller implements HasMiddleware
             ->get();
 
         $propertyStatuses = PropertyStatus::active()->orderBy('sort_order')->orderBy('name')->get();
+        $apiConnections = ProjectApiConnection::with('project')
+            ->whereIn('project_id', $projectQuery->select('id'))
+            ->where('publication_status', '!=', 'archived')
+            ->orderBy('name')
+            ->get();
 
         return view(
             'properties.create',
             compact(
                 'phases',
                 'propertyTypes',
-                'propertyStatuses'
+                'propertyStatuses',
+                'apiConnections'
             )
         );
     }
 
     public function store(PropertyRequest $request)
     {
+        $user = $this->authenticatedUser($request);
         $data = $request->validated();
 
         $dynamicFields = [];
@@ -187,7 +206,7 @@ class PropertyController extends Controller implements HasMiddleware
 
         AuditLog::create([
 
-            'user_id' => auth()->id(),
+            'user_id' => (int) $user->getAuthIdentifier(),
 
             'action' => 'property_created',
 
@@ -198,7 +217,7 @@ class PropertyController extends Controller implements HasMiddleware
             'risk_score' => $risk['score'],
 
             'details' => [
-                'created_by' => auth()->user()->name,
+                'created_by' => $user->name,
                 'property_id' => $property->id,
                 'reference' => $property->reference,
                 'risk_label' => $risk['label'],
@@ -227,6 +246,7 @@ class PropertyController extends Controller implements HasMiddleware
             'propertyStatus',
 
             'images',
+            'latestMaquetteStatusSync',
 
         ]);
 
@@ -241,11 +261,14 @@ class PropertyController extends Controller implements HasMiddleware
         );
     }
 
-    public function edit(Property $property)
+    public function edit(Request $request, Property $property)
     {
         $this->authorize('update', $property);
+        $user = $this->authenticatedUser($request);
+        $projectQuery = Project::forUser($user);
 
         $phases = Phase::with('project')
+            ->whereIn('project_id', $projectQuery->select('id'))
             ->where('status', 1)
             ->orderBy('name')
             ->get();
@@ -255,6 +278,16 @@ class PropertyController extends Controller implements HasMiddleware
             ->get();
 
         $propertyStatuses = PropertyStatus::active()->orderBy('sort_order')->orderBy('name')->get();
+        $apiConnections = ProjectApiConnection::with('project')
+            ->whereIn('project_id', $projectQuery->select('id'))
+            ->where(function ($q) use ($property) {
+                $q->where('publication_status', '!=', 'archived');
+                if ($property->maquette_api_connection_id) {
+                    $q->orWhere('id', $property->maquette_api_connection_id);
+                }
+            })
+            ->orderBy('name')
+            ->get();
 
         $property->load('images');
 
@@ -264,7 +297,8 @@ class PropertyController extends Controller implements HasMiddleware
                 'property',
                 'phases',
                 'propertyTypes',
-                'propertyStatuses'
+                'propertyStatuses',
+                'apiConnections'
             )
         );
     }
@@ -272,6 +306,7 @@ class PropertyController extends Controller implements HasMiddleware
     public function update(PropertyRequest $request, Property $property)
     {
         $this->authorize('update', $property);
+        $user = $this->authenticatedUser($request);
 
         $original = $property->getOriginal();
 
@@ -295,7 +330,13 @@ class PropertyController extends Controller implements HasMiddleware
 
         $data['dynamic_fields'] = $dynamicFields;
 
+        $oldStatusId = $property->property_status_id;
         $property->update($data);
+        $statusSync = null;
+        if ((int) $oldStatusId !== (int) $property->property_status_id) {
+            $property->load('propertyStatus');
+            $statusSync = $this->createStatusSyncRecord($property, PropertyStatus::find($oldStatusId), $property->propertyStatus, (int) $user->getAuthIdentifier(), $request->ip());
+        }
 
         if ($request->filled('delete_images')) {
 
@@ -329,7 +370,7 @@ class PropertyController extends Controller implements HasMiddleware
 
         AuditLog::create([
 
-            'user_id' => auth()->id(),
+            'user_id' => (int) $user->getAuthIdentifier(),
 
             'action' => 'property_updated',
 
@@ -340,7 +381,7 @@ class PropertyController extends Controller implements HasMiddleware
             'risk_score' => $risk['score'],
 
             'details' => [
-                'updated_by' => auth()->user()->name,
+                'updated_by' => $user->name,
                 'property_id' => $property->id,
                 'before' => [
                     'reference' => $original['reference'] ?? null,
@@ -355,6 +396,11 @@ class PropertyController extends Controller implements HasMiddleware
 
         ]);
 
+        // Si le statut a changé, synchroniser vers la Maquette Interactive
+        if ($statusSync !== null && $statusSync->status === 'pending') {
+            app(PropertyStatusSyncManager::class)->dispatch($statusSync);
+        }
+
         return redirect()
             ->route('properties.index')
             ->with('success', 'Bien immobilier modifié avec succès.');
@@ -363,11 +409,13 @@ class PropertyController extends Controller implements HasMiddleware
     public function updateStatus(UpdatePropertyStatusRequest $request, Property $property)
     {
         $this->authorize('update', $property);
+        $user = $this->authenticatedUser($request);
 
         $validated = $request->validated();
 
+        $statusSync = null;
         try {
-            DB::transaction(function () use ($request, $property, $validated): void {
+            DB::transaction(function () use ($request, $property, $validated, $user, &$statusSync): void {
                 $lockedProperty = Property::query()
                     ->with('propertyStatus')
                     ->lockForUpdate()
@@ -387,10 +435,13 @@ class PropertyController extends Controller implements HasMiddleware
                     ->where('id', $lockedProperty->getKey())
                     ->update(['property_status_id' => $newStatus->id]);
 
+                $lockedProperty->property_status_id = $newStatus->id;
+                $statusSync = $this->createStatusSyncRecord($lockedProperty, $oldStatus, $newStatus, (int) $user->getAuthIdentifier(), $request->ip());
+
                 $risk = AuditLog::riskLevel(AuditLog::PROPERTY_STATUS_CHANGED);
 
                 AuditLog::create([
-                    'user_id' => $request->user()->id,
+                    'user_id' => (int) $user->getAuthIdentifier(),
                     'action' => AuditLog::PROPERTY_STATUS_CHANGED,
                     'description' => 'Changement du statut du bien : '.$lockedProperty->reference,
                     'ip_address' => $request->ip(),
@@ -422,14 +473,33 @@ class PropertyController extends Controller implements HasMiddleware
                 ->with('error', 'Le statut du bien n’a pas pu être modifié. Veuillez réessayer.');
         }
 
+        // Synchronisation non-bloquante vers la Maquette Interactive
+        if ($statusSync !== null && $statusSync->status === 'pending') {
+            app(PropertyStatusSyncManager::class)->dispatch($statusSync);
+        }
+
         return redirect()
             ->route('properties.index')
             ->with('success', 'Le statut du bien a été modifié avec succès.');
     }
 
-    public function destroy(Property $property)
+    private function authenticatedUser(Request $request): User
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 401);
+
+        return $user;
+    }
+
+    private function createStatusSyncRecord(Property $property, ?PropertyStatus $oldStatus, PropertyStatus $newStatus, ?int $userId, ?string $ipAddress): \App\Models\MaquetteStatusSync
+    {
+        return app(PropertyStatusSyncManager::class)->record($property, $oldStatus, $newStatus, $userId, $ipAddress);
+    }
+
+    public function destroy(Request $request, Property $property)
     {
         $this->authorize('delete', $property);
+        $user = $this->authenticatedUser($request);
 
         $reference = $property->reference;
         $propertyId = $property->id;
@@ -446,7 +516,7 @@ class PropertyController extends Controller implements HasMiddleware
 
         AuditLog::create([
 
-            'user_id' => auth()->id(),
+            'user_id' => (int) $user->getAuthIdentifier(),
 
             'action' => 'property_deleted',
 
@@ -457,7 +527,7 @@ class PropertyController extends Controller implements HasMiddleware
             'risk_score' => $risk['score'],
 
             'details' => [
-                'deleted_by' => auth()->user()->name,
+                'deleted_by' => $user->name,
                 'property_id' => $propertyId,
                 'reference' => $reference,
                 'risk_label' => $risk['label'],
@@ -473,9 +543,10 @@ class PropertyController extends Controller implements HasMiddleware
     public function export(Request $request, ExportService $exportService, string $format)
     {
         $this->authorize('viewAny', Property::class);
+        $user = $this->authenticatedUser($request);
 
         $properties = Property::with(['phase.project', 'propertyType', 'propertyStatus'])
-            ->forUser(auth()->user())
+            ->forUser($user)
             ->get();
 
         $headers = ['Référence', 'Titre', 'Description', 'Projet', 'Tranche', 'Type', 'Statut', 'Surface', 'Prix'];
@@ -498,113 +569,211 @@ class PropertyController extends Controller implements HasMiddleware
             : $exportService->toExcel($data, $headers, $filename);
     }
 
-    public function import(Request $request, ImportService $importService)
+    public function import(Request $request, PropertyImportService $importService)
     {
         $this->authorize('create', Property::class);
 
-        $request->validate([
-            'file' => 'required|file|mimes:csv,xlsx,xls|max:5120',
+        $uploadValidator = Validator::make($request->all(), [
+            'file' => ['required', 'file', 'extensions:csv,xlsx,xls', 'max:5120'],
+        ], [
+            'file.required' => 'Veuillez sélectionner un fichier CSV ou Excel.',
+            'file.extensions' => 'Formats acceptés : CSV, XLSX et XLS.',
+            'file.max' => 'Le fichier ne doit pas dépasser 5 Mo.',
         ]);
 
-        $rows = $importService->toArray($request->file('file'));
+        if ($uploadValidator->fails()) {
+            return redirect()->route('properties.index')
+                ->withErrors($uploadValidator)
+                ->with('show_import_modal', true);
+        }
 
+        $parsed = $importService->read($request->file('file'));
+        $user = $request->user();
+        abort_unless($user !== null, 401);
+        $allowedProjects = Project::forUser($user)->with('apiConnections')->get();
         $imported = 0;
-        $errors = [];
+        $errors = $parsed['errors'];
 
-        foreach ($rows as $index => $row) {
-            $line = $index + 2;
+        foreach ($parsed['records'] as $row) {
+            $line = (int) ($row['_row_number'] ?? 0);
+            unset($row['_row_number']);
+
+            foreach (['reference', 'title', 'description', 'project', 'phase', 'type', 'status', 'maquette_reference', 'maquette_api_connection'] as $field) {
+                $row[$field] = $importService->normalizeText($row[$field] ?? null);
+            }
+            $row['surface'] = $importService->normalizeNumber($row['surface'] ?? null);
+            $row['price'] = $importService->normalizeNumber($row['price'] ?? null);
+
             $validator = Validator::make($row, [
-                'Référence' => 'required|string|max:255|unique:properties,reference',
-                'Titre' => 'required|string|max:255',
-                'Projet' => 'required|string',
-                'Tranche' => 'required|string',
-                'Type' => 'required|string',
-                'Statut' => 'nullable|string',
-                'Surface' => 'required|numeric|min:0',
-                'Prix' => 'required|numeric|min:0',
+                'reference' => 'required|string|max:50|unique:properties,reference',
+                'title' => 'required|string|max:255',
+                'description' => 'nullable|string',
+                'project' => 'required|string',
+                'phase' => 'required|string',
+                'type' => 'required|string',
+                'status' => 'nullable|string',
+                'maquette_reference' => ['nullable', 'string', 'max:100', 'regex:/\A[A-Za-z0-9_-]+\z/'],
+                'maquette_api_connection' => ['nullable', 'uuid'],
+                'surface' => 'required|numeric|min:0',
+                'price' => 'required|numeric|min:0',
+            ], [
+                'reference.required' => 'La référence est obligatoire.',
+                'reference.max' => 'La référence ne doit pas dépasser 50 caractères.',
+                'reference.unique' => 'Cette référence existe déjà.',
+                'title.required' => 'Le titre est obligatoire.',
+                'title.max' => 'Le titre ne doit pas dépasser 255 caractères.',
+                'project.required' => 'Le projet est obligatoire.',
+                'phase.required' => 'La tranche est obligatoire.',
+                'type.required' => 'Le type de bien est obligatoire.',
+                'surface.required' => 'La surface est obligatoire.',
+                'surface.numeric' => 'La surface doit être un nombre valide.',
+                'surface.min' => 'La surface doit être supérieure ou égale à zéro.',
+                'price.required' => 'Le prix est obligatoire.',
+                'price.numeric' => 'Le prix doit être un nombre valide.',
+                'price.min' => 'Le prix doit être supérieur ou égal à zéro.',
             ]);
 
             if ($validator->fails()) {
-                $errors[] = "Ligne {$line} : ".implode(', ', $validator->errors()->all());
-
+                $errors[] = "Ligne Excel {$line} : ".implode(' ', $validator->errors()->all());
                 continue;
             }
 
-            $project = Project::where('label', $row['Projet'])
-                ->orWhere('reference', $row['Projet'])
-                ->first();
+            $projectKey = $importService->normalizeMatch($row['project']);
+            $projects = $allowedProjects->filter(fn (Project $candidate) =>
+                $importService->normalizeMatch($candidate->label) === $projectKey
+                || $importService->normalizeMatch($candidate->reference) === $projectKey
+            )->values();
 
-            if (! $project) {
-                $errors[] = "Ligne {$line} : le projet '{$row['Projet']}' n'existe pas.";
-
+            if ($projects->count() !== 1) {
+                $reason = $projects->isEmpty() ? 'est introuvable' : 'correspond à plusieurs projets';
+                $errors[] = "Ligne Excel {$line} : le projet « {$row['project']} » {$reason}.";
                 continue;
             }
+            $project = $projects->first();
 
-            $phase = Phase::where('project_id', $project->id)
-                ->where(function ($q) use ($row) {
-                    $q->where('name', $row['Tranche'])
-                        ->orWhere('reference', $row['Tranche']);
-                })
-                ->first();
+            $phaseKey = $importService->normalizeMatch($row['phase']);
+            $phases = $project->phases()->get()->filter(fn (Phase $candidate) =>
+                $importService->normalizeMatch($candidate->name) === $phaseKey
+                || $importService->normalizeMatch($candidate->reference) === $phaseKey
+            )->values();
 
-            if (! $phase) {
-                $errors[] = "Ligne {$line} : la tranche '{$row['Tranche']}' n'existe pas dans le projet '{$row['Projet']}'.";
-
+            if ($phases->count() !== 1) {
+                $reason = $phases->isEmpty() ? 'est introuvable dans le projet sélectionné' : 'correspond à plusieurs tranches du projet sélectionné';
+                $errors[] = "Ligne Excel {$line} : la tranche « {$row['phase']} » {$reason}.";
                 continue;
             }
+            $phase = $phases->first();
 
-            $propertyType = PropertyType::where('name', $row['Type'])->first();
-            if (! $propertyType) {
-                $errors[] = "Ligne {$line} : le type de bien '{$row['Type']}' n'existe pas.";
+            $maquetteReference = $row['maquette_reference'] ?? null;
+            $connectionPublicId = $row['maquette_api_connection'] ?? null;
+            $apiConnection = null;
+            $projectConnections = $project->apiConnections;
+            $availableConnections = $projectConnections->filter(fn ($connection) => ! $connection->isArchived())->values();
 
-                continue;
-            }
-
-            $propertyStatus = null;
-            if (! empty($row['Statut'])) {
-                $propertyStatus = PropertyStatus::where('name', $row['Statut'])
-                    ->orWhere('code', $row['Statut'])
-                    ->first();
-                if (! $propertyStatus) {
-                    $errors[] = "Ligne {$line} : le statut '{$row['Statut']}' n'existe pas.";
-
+            if ($maquetteReference !== null) {
+                if ($connectionPublicId !== null) {
+                    $matches = $availableConnections->filter(fn ($connection) => hash_equals((string) $connection->public_id, $connectionPublicId));
+                    if ($matches->count() !== 1) {
+                        $errors[] = "Ligne Excel {$line} : la connexion Maquette n'appartient pas à ce projet ou est introuvable.";
+                        continue;
+                    }
+                    $apiConnection = $matches->first();
+                } elseif ($availableConnections->count() === 1) {
+                    $apiConnection = $availableConnections->first();
+                } elseif ($availableConnections->count() > 1) {
+                    $errors[] = "Ligne Excel {$line} : plusieurs connexions Maquette existent. Indiquez le Maquette API Public ID.";
+                    continue;
+                } elseif ($projectConnections->isNotEmpty()) {
+                    $errors[] = "Ligne Excel {$line} : aucune connexion Maquette utilisable n'est disponible.";
                     continue;
                 }
-            } else {
-                $propertyStatus = PropertyStatus::where('code', 'available')->first();
+            } elseif ($connectionPublicId !== null) {
+                $errors[] = "Ligne Excel {$line} : indiquez la référence Maquette avec le Maquette API Public ID.";
+                continue;
             }
 
-            Property::create([
-                'reference' => $row['Référence'],
-                'title' => $row['Titre'],
-                'description' => $row['Description'] ?? null,
-                'phase_id' => $phase->id,
-                'property_type_id' => $propertyType->id,
-                'property_status_id' => $propertyStatus?->id,
-                'surface' => $row['Surface'],
-                'price' => $row['Prix'],
-            ]);
+            $typeKey = $importService->normalizeMatch($row['type']);
+            $propertyTypes = PropertyType::query()->get()->filter(fn (PropertyType $candidate) =>
+                $importService->normalizeMatch($candidate->name) === $typeKey
+            )->values();
+            if ($propertyTypes->count() !== 1) {
+                $reason = $propertyTypes->isEmpty() ? 'est introuvable' : 'correspond à plusieurs types de bien';
+                $errors[] = "Ligne Excel {$line} : le type « {$row['type']} » {$reason}.";
+                continue;
+            }
+            $propertyType = $propertyTypes->first();
 
-            $imported++;
+            if ($row['status'] !== null) {
+                $statusKey = $importService->normalizeMatch($row['status']);
+                $statuses = PropertyStatus::query()->get()->filter(fn (PropertyStatus $candidate) =>
+                    $importService->normalizeMatch($candidate->name) === $statusKey
+                    || $importService->normalizeMatch($candidate->code) === $statusKey
+                )->values();
+                if ($statuses->count() !== 1) {
+                    $reason = $statuses->isEmpty() ? 'est introuvable' : 'correspond à plusieurs statuts';
+                    $errors[] = "Ligne Excel {$line} : le statut « {$row['status']} » {$reason}.";
+                    continue;
+                }
+                $propertyStatus = $statuses->first();
+            } else {
+                $propertyStatus = PropertyStatus::where('code', 'available')->first();
+                if (! $propertyStatus) {
+                    $errors[] = "Ligne Excel {$line} : le statut par défaut « available » est absent de la configuration.";
+                    continue;
+                }
+            }
+
+            try {
+                DB::transaction(function () use ($row, $phase, $propertyType, $propertyStatus, $maquetteReference, $apiConnection): void {
+                    Property::create([
+                        'reference' => $row['reference'],
+                        'maquette_reference' => $maquetteReference,
+                        'maquette_api_connection_id' => $apiConnection?->id,
+                        'title' => $row['title'],
+                        'description' => $row['description'],
+                        'phase_id' => $phase->id,
+                        'property_type_id' => $propertyType->id,
+                        'property_status_id' => $propertyStatus->id,
+                        'surface' => $row['surface'],
+                        'price' => $row['price'],
+                    ]);
+                });
+                $imported++;
+            } catch (\Throwable $exception) {
+                Log::error('A property import row failed to save.', [
+                    'excel_row' => $line,
+                    'exception_class' => $exception::class,
+                ]);
+                $errors[] = "Ligne Excel {$line} : le bien n’a pas pu être enregistré. Vérifiez les données de cette ligne.";
+            }
         }
 
-        $message = "{$imported} bien(s) importé(s).";
-        if (! empty($errors)) {
-            return redirect()->route('properties.index')
-                ->with('success', $message)
-                ->with('import_errors', $errors);
+        $failed = count($errors);
+        $redirect = redirect()->route('properties.index')
+            ->with('import_summary', ['imported' => $imported, 'failed' => $failed]);
+
+        if ($errors !== []) {
+            $redirect->with('import_errors', $errors);
+        }
+        if ($imported === 0) {
+            return $redirect->with('error', 'Aucun bien n’a été importé. Consultez les erreurs du fichier.');
         }
 
-        return redirect()->route('properties.index')->with('success', $message);
+        return $redirect->with('success', "{$imported} bien(s) importé(s), {$failed} ligne(s) en erreur.");
     }
 
-    public function importTemplate()
+    public function importTemplate(Request $request, ExportService $exportService)
     {
         $this->authorize('create', Property::class);
 
-        $headers = ['Référence', 'Titre', 'Description', 'Projet', 'Tranche', 'Type', 'Statut', 'Surface', 'Prix'];
+        $format = strtolower((string) $request->query('format', 'csv'));
+        abort_unless(in_array($format, ['csv', 'xlsx'], true), 404);
+
+        $headers = ['Référence', 'Référence Maquette', 'Maquette API Public ID', 'Titre', 'Description', 'Projet', 'Tranche', 'Type', 'Statut', 'Surface', 'Prix'];
         $example = [
             'PROP-0001',
+            'APT-01',
+            'UUID-API-A',
             'Appartement T3 avec terrasse',
             'Superbe appartement lumineux',
             'Résidence Atlas',
@@ -615,11 +784,10 @@ class PropertyController extends Controller implements HasMiddleware
             1500000,
         ];
 
-        $exportService = app(ExportService::class);
-
-        return $exportService->toCsv([$example], $headers, 'modele_import_biens.csv');
+        return $format === 'csv'
+            ? $exportService->toCsv([$example], $headers, 'modele_import_biens.csv')
+            : $exportService->toExcel([$example], $headers, 'modele_import_biens.xlsx');
     }
-
     public function destroyImage(PropertyImage $image)
     {
         Storage::disk('public')->delete($image->path);

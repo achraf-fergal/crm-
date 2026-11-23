@@ -300,12 +300,12 @@
                         </tr>
                         <tr>
                             <th>Créé le</th>
-                            <td>{{ $user->created_at->format('d/m/Y H:i') }}</td>
+                            <td>{{ $user->created_at?->format('d/m/Y H:i') ?? '-' }}</td>
                         </tr>
 
                         <tr>
                             <th>Modifié le</th>
-                            <td>{{ $user->updated_at->format('d/m/Y H:i') }}</td>
+                            <td>{{ $user->updated_at?->format('d/m/Y H:i') ?? '-' }}</td>
                         </tr>
 
                     </table>
@@ -399,7 +399,7 @@
                                 <tbody>
                                     @forelse($user->loginHistories as $session)
                                     <tr>
-                                        <td>{{ $session->created_at->format('d/m/Y H:i:s') }}</td>
+                                        <td>{{ $session->created_at?->format('d/m/Y H:i:s') ?? '-' }}</td>
                                         <td>{{ $session->logout_at?->format('d/m/Y H:i:s') ?? '-' }}</td>
                                         <td>{{ $session->ip_address ?? '-' }}</td>
                                         <td>{{ $session->formatted_duration }}</td>
@@ -434,7 +434,7 @@
                                 <tbody>
                                     @forelse($loginAttempts as $attempt)
                                     <tr>
-                                        <td>{{ $attempt->created_at->format('d/m/Y H:i:s') }}</td>
+                                        <td>{{ $attempt->created_at?->format('d/m/Y H:i:s') ?? '-' }}</td>
                                         <td>{{ $attempt->ip_address ?? '-' }}</td>
                                         <td>
                                             @if($attempt->status === 'success')
@@ -471,7 +471,7 @@
                                 <tbody>
                                     @forelse($passwordHistory ?? [] as $entry)
                                     <tr>
-                                        <td>{{ $entry->created_at->format('d/m/Y H:i:s') }}</td>
+                                        <td>{{ $entry->created_at?->format('d/m/Y H:i:s') ?? '-' }}</td>
                                         <td>{{ $entry->ip_address ?? '-' }}</td>
                                         <td>{{ $entry->reason ?? 'Mot de passe changé' }}</td>
                                     </tr>
@@ -501,7 +501,7 @@
                                 <tbody>
                                     @forelse($recentActivities ?? [] as $activity)
                                     <tr>
-                                        <td>{{ $activity->created_at->format('d/m/Y H:i:s') }}</td>
+                                        <td>{{ $activity->created_at?->format('d/m/Y H:i:s') ?? '-' }}</td>
                                         <td>{{ $activity->action }}</td>
                                         <td>
                                             <small class="text-muted">

@@ -11,7 +11,6 @@ use Illuminate\Notifications\Notifiable;
 
 class Client extends Model
 {
-    /** @use HasFactory<ClientFactory> */
     use HasFactory, Notifiable;
 
     protected $fillable = [
@@ -86,6 +85,11 @@ class Client extends Model
         return $this->hasMany(Transaction::class);
     }
 
+    public function inquiries(): HasMany
+    {
+        return $this->hasMany(Inquiry::class);
+    }
+
     public function documents(): MorphMany
     {
         return $this->morphMany(Document::class, 'documentable');
@@ -95,4 +99,8 @@ class Client extends Model
     {
         return $this->morphMany(Note::class, 'noteable')->latest();
     }
+    public function user(): BelongsTo
+{
+    return $this->belongsTo(User::class, 'user_id', 'id');
+}
 }

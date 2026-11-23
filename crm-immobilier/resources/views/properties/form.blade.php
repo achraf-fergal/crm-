@@ -20,6 +20,20 @@
             </div>
         @enderror
 
+        @isset($property)
+            <div class="mt-3">
+                <label for="maquette_reference" class="form-label fw-semibold">Référence Maquette</label>
+                <input id="maquette_reference" type="text" name="maquette_reference"
+                       class="form-control @error('maquette_reference') is-invalid @enderror"
+                       value="{{ old('maquette_reference', $property->maquette_reference) }}"
+                       maxlength="100" pattern="[A-Za-z0-9_-]+" autocomplete="off">
+                <div class="form-text">Identifiant exact du bien dans Maquette. Laissez vide si le bien n'y est pas associé.</div>
+                @error('maquette_reference')
+                    <div class="invalid-feedback">{{ $message }}</div>
+                @enderror
+            </div>
+        @endisset
+
     </div>
 
 
@@ -54,6 +68,7 @@
         </label>
 
         <select
+            id="phase_id"
             name="phase_id"
             class="form-select @error('phase_id') is-invalid @enderror">
 
@@ -63,6 +78,7 @@
 
                 <option
                     value="{{ $phase->id }}"
+                    data-project-id="{{ $phase->project_id }}"
                     {{ old('phase_id',$property->phase_id ?? '') == $phase->id ? 'selected' : '' }}>
 
                     {{ $phase->project->label }} - {{ $phase->name }}
@@ -77,6 +93,21 @@
             <div class="invalid-feedback">
                 {{ $message }}
             </div>
+        @enderror
+
+        <label for="maquette_api_connection_id" class="form-label fw-semibold mt-3">Connexion API du projet</label>
+        <select id="maquette_api_connection_id" name="maquette_api_connection_id" class="form-select @error('maquette_api_connection_id') is-invalid @enderror">
+            <option value="">Aucune connexion</option>
+            @foreach($apiConnections as $connection)
+                <option value="{{ $connection->id }}" data-project-id="{{ $connection->project_id }}"
+                    {{ (string) old('maquette_api_connection_id', $property->maquette_api_connection_id ?? '') === (string) $connection->id ? 'selected' : '' }}>
+                    {{ $connection->project->label }} — {{ $connection->name }} ({{ $connection->publication_status }})
+                </option>
+            @endforeach
+        </select>
+        <div class="form-text">Optionnel. Choisissez une connexion du meme projet. La reference Maquette reste independante.</div>
+        @error('maquette_api_connection_id')
+            <div class="invalid-feedback">{{ $message }}</div>
         @enderror
 
     </div>
@@ -402,10 +433,19 @@
     Paramètres spécifiques
 </h5>
 
-<div id="dynamic-fields">
-
+<div
+    id="dynamic-fields"
+    data-property-types="{{ json_encode(
+        $propertyTypes->map(function ($type) {
+            return [
+                'id' => $type->id,
+                'fields' => $type->fields,
+            ];
+        })->values()
+    ) }}"
+    data-old-values="{{ json_encode(old('dynamic_fields', $property->dynamic_fields ?? [])) }}"
+>
     {{-- Les champs du type de bien seront ajoutés ici avec JavaScript --}}
-
 </div>
 
 <hr>
@@ -425,20 +465,7 @@
 </div>
 <script>
 
-const propertyTypes = @json(
-    $propertyTypes->map(function($type){
 
-        return [
-            'id' => $type->id,
-            'fields' => $type->fields,
-        ];
-
-    })
-);
-
-const oldValues = @json(
-    old('dynamic_fields', $property->dynamic_fields ?? [])
-);
 
 const select = document.getElementById('property_type_id');
 
@@ -545,6 +572,22 @@ if(select.value){
 
 
 // Aperçu des nouvelles photos sélectionnées
+
+const phaseSelect = document.getElementById('phase_id');
+const connectionSelect = document.getElementById('maquette_api_connection_id');
+function filterApiConnections() {
+    const phase = phaseSelect.options[phaseSelect.selectedIndex];
+    const projectId = phase?.dataset.projectId || '';
+    Array.from(connectionSelect.options).forEach(option => {
+        if (!option.value) return;
+        const visible = option.dataset.projectId === projectId;
+        option.hidden = !visible;
+        option.disabled = !visible;
+        if (!visible && option.selected) connectionSelect.value = '';
+    });
+}
+phaseSelect.addEventListener('change', filterApiConnections);
+filterApiConnections();
 
 document.getElementById('images-input').addEventListener('change', function(e){
 

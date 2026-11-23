@@ -915,15 +915,16 @@ $isDark = $currentTheme === 'dark';
             <li class="menu-label">Gestion</li>
 
             @if($canClients || $canClientFields || $canInquiries)
-            <li class="has-submenu {{ request()->routeIs('clients.*','client-fields.*','inquiries.*') ? 'open' : '' }}">
+            <li class="has-submenu {{ request()->routeIs('clients.*','client-fields.*','inquiries.*','commercial.acquisitions.*') ? 'open' : '' }}">
                 <button type="button" onclick="toggleSubmenu(this)">
                     <i class="ri-contacts-book-2-line"></i>
-                    <span>Clients</span>
+                    <span>Clients & Demandes</span>
                     <i class="ri-arrow-right-s-line chevron"></i>
                 </button>
-                <ul class="submenu {{ request()->routeIs('clients.*','client-fields.*','inquiries.*') ? 'open' : '' }}">
+                <ul class="submenu {{ request()->routeIs('clients.*','client-fields.*','inquiries.*','commercial.acquisitions.*') ? 'open' : '' }}">
                     @if($canClients)<li><a class="{{ request()->routeIs('clients.*') ? 'active' : '' }}" href="{{ route('clients.index') }}">Tous les clients</a></li>@endif
                     @if($canInquiries)<li><a class="{{ request()->routeIs('inquiries.*') ? 'active' : '' }}" href="{{ route('inquiries.index') }}">Demandes portail</a></li>@endif
+                    @if($canInquiries || $canTransactions)<li><a class="{{ request()->routeIs('commercial.acquisitions.*') ? 'active' : '' }}" href="{{ route('commercial.acquisitions.index') }}"><i class="ri-shield-check-line me-1 text-success"></i>Validations Achats / Réservations</a></li>@endif
                     @if($canClientFields)<li><a class="{{ request()->routeIs('client-fields.*') ? 'active' : '' }}" href="{{ route('client-fields.index') }}">Champs personnalisés</a></li>@endif
                 </ul>
             </li>
@@ -941,6 +942,14 @@ $isDark = $currentTheme === 'dark';
             <li>
                 <a class="{{ request()->routeIs('transactions.*') ? 'active' : '' }}" href="{{ route('transactions.index') }}">
                     <i class="ri-exchange-dollar-line"></i> Transactions
+                </a>
+            </li>
+            @endif
+
+            @if(auth()->user()->hasRole('Client'))
+            <li>
+                <a class="{{ request()->routeIs('dashboard.my-properties') ? 'active' : '' }}" href="{{ route('dashboard.my-properties') }}">
+                    <i class="ri-building-2-line"></i> Mes biens
                 </a>
             </li>
             @endif
@@ -1020,6 +1029,15 @@ $isDark = $currentTheme === 'dark';
                     <i class="ri-settings-3-line"></i> Paramètres généraux
                 </a>
             </li>
+            <li>
+    <a class="{{ request()->routeIs('maquette-api.*') ? 'active' : '' }}"
+       href="{{ route('maquette-api.index') }}">
+
+        <i class="ri-box-3-line"></i>
+        <span>Maquette API</span>
+
+    </a>
+</li>
             @endif
 
             @can('dashboard-widgets.view')
@@ -1216,8 +1234,7 @@ $isDark = $currentTheme === 'dark';
                     <li><hr class="dropdown-divider"></li>
                     @forelse(Auth::user()->notifications->take(8) as $notification)
                         <li>
-                            <a href="{{ route('notifications.read', $notification->id) }}" class="dropdown-item" style="white-space:normal; {{ $notification->read_at ? 'opacity:.55;' : '' }}">
-                                @if($notification->data['type'] === 'appointment_reminder')
+<a href="{{ route('notifications.read', $notification->id) }}" class="dropdown-item {{ $notification->read_at ? 'opacity-50' : '' }}" style="white-space:normal;">                                @if($notification->data['type'] === 'appointment_reminder')
                                     <i class="ri-calendar-event-line" style="color:var(--primary);"></i>
                                     <span><strong>RDV {{ $notification->data['timing'] === '1h' ? 'dans 1h' : 'demain' }}</strong> — {{ $notification->data['client_name'] }}</span>
                                 @elseif($notification->data['type'] === 'follow_up_reminder')
@@ -1372,7 +1389,7 @@ $isDark = $currentTheme === 'dark';
 
                 var token = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
                 if (token) {
-                    fetch('{{ route('settings.theme.toggle') }}', {
+                    fetch('{{ route("settings.theme.toggle") }}', {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/json',

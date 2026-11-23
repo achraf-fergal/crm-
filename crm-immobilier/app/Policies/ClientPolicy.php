@@ -18,16 +18,18 @@ class ClientPolicy
     /**
      * Determine whether the user can view the model.
      */
-    public function view(User $user, Client $client): bool
-    {
-        if (! $user->hasPermissionTo('clients.view')) {
-            return false;
-        }
-
-        return $client->created_by === $user->id
-            || $client->assigned_to === $user->id
-            || $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
+public function view(User $user, Client $client): bool
+{
+    if (! $user->hasPermissionTo('clients.view')) {
+        return false;
     }
+
+    return $this->ownsOrIsAssigned($user, $client)
+        || $user->hasAnyRole([
+            'Super Administrateur',
+            'Administrateur',
+        ]);
+}
 
     /**
      * Determine whether the user can create models.
@@ -40,30 +42,31 @@ class ClientPolicy
     /**
      * Determine whether the user can update the model.
      */
-    public function update(User $user, Client $client): bool
-    {
-        if (! $user->hasPermissionTo('clients.edit')) {
-            return false;
-        }
-
-        return $client->created_by === $user->id
-            || $client->assigned_to === $user->id
-            || $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
+public function update(User $user, Client $client): bool
+{
+    if (! $user->hasPermissionTo('clients.edit')) {
+        return false;
     }
 
-    /**
-     * Determine whether the user can delete the model.
-     */
-    public function delete(User $user, Client $client): bool
-    {
-        if (! $user->hasPermissionTo('clients.delete')) {
-            return false;
-        }
+    return $this->ownsOrIsAssigned($user, $client)
+        || $user->hasAnyRole([
+            'Super Administrateur',
+            'Administrateur',
+        ]);
+}
 
-        return $client->created_by === $user->id
-            || $client->assigned_to === $user->id
-            || $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
+public function delete(User $user, Client $client): bool
+{
+    if (! $user->hasPermissionTo('clients.delete')) {
+        return false;
     }
+
+    return $this->ownsOrIsAssigned($user, $client)
+        || $user->hasAnyRole([
+            'Super Administrateur',
+            'Administrateur',
+        ]);
+}
 
     /**
      * Determine whether the user can restore the model.
@@ -80,4 +83,11 @@ class ClientPolicy
     {
         return $user->hasPermissionTo('clients.delete');
     }
+    private function ownsOrIsAssigned(User $user, Client $client): bool
+{
+    $userId = (int) $user->getKey();
+
+    return (int) $client->created_by === $userId
+        || (int) $client->assigned_to === $userId;
+}
 }

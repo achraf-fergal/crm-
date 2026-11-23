@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\AuditLog;
+use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Routing\Controllers\Middleware;
@@ -50,6 +51,7 @@ class RoleController extends Controller implements HasMiddleware
             'name' => 'required|unique:roles,name',
         ]);
 
+        /** @var Role $role */
         $role = Role::create([
             'name' => $request->name,
         ]);
@@ -60,15 +62,17 @@ class RoleController extends Controller implements HasMiddleware
 
         $risk = AuditLog::riskLevel('role_created');
 
+        $user = $this->currentUser();
+
         AuditLog::create([
-            'user_id' => auth()->id(),
+            'user_id' => $user->getKey(),
             'action' => 'role_created',
             'description' => 'Création du rôle : '.$role->name,
             'ip_address' => $request->ip(),
             'user_agent' => $request->userAgent(),
             'risk_score' => $risk['score'],
             'details' => [
-                'created_by' => auth()->user()->name,
+                'created_by' => $user->name,
                 'role' => $role->name,
                 'permissions' => $request->permissions ?? [],
                 'risk_label' => $risk['label'],
@@ -81,6 +85,7 @@ class RoleController extends Controller implements HasMiddleware
 
     public function show(string $id)
     {
+        /** @var Role $role */
         $role = Role::findOrFail($id);
 
         return view('roles.show', compact('role'));
@@ -88,6 +93,7 @@ class RoleController extends Controller implements HasMiddleware
 
     public function edit(string $id)
     {
+        /** @var Role $role */
         $role = Role::findOrFail($id);
 
         $permissions = Permission::orderBy('name')->get();
@@ -98,6 +104,8 @@ class RoleController extends Controller implements HasMiddleware
     public function update(Request $request, string $id)
     {
         $role = Role::findOrFail($id);
+
+        $this->authorize('update', $role);
 
         $request->validate([
             'name' => 'required|unique:roles,name,'.$role->id,
@@ -114,15 +122,17 @@ class RoleController extends Controller implements HasMiddleware
 
         $risk = AuditLog::riskLevel('role_updated');
 
+        $user = $this->currentUser();
+
         AuditLog::create([
-            'user_id' => auth()->id(),
+            'user_id' => $user->getKey(),
             'action' => 'role_updated',
             'description' => 'Modification du rôle : '.$role->name,
             'ip_address' => $request->ip(),
             'user_agent' => $request->userAgent(),
             'risk_score' => $risk['score'],
             'details' => [
-                'modified_by' => auth()->user()->name,
+                'modified_by' => $user->name,
                 'role' => $role->name,
                 'before' => [
                     'name' => $oldName,
@@ -142,6 +152,7 @@ class RoleController extends Controller implements HasMiddleware
 
     public function destroy(string $id)
     {
+        /** @var Role $role */
         $role = Role::findOrFail($id);
 
         $this->authorize('delete', $role);
@@ -152,15 +163,17 @@ class RoleController extends Controller implements HasMiddleware
 
         $risk = AuditLog::riskLevel('role_deleted');
 
+        $user = $this->currentUser();
+
         AuditLog::create([
-            'user_id' => auth()->id(),
+            'user_id' => $user->getKey(),
             'action' => 'role_deleted',
             'description' => 'Suppression du rôle : '.$name,
             'ip_address' => request()->ip(),
             'user_agent' => request()->userAgent(),
             'risk_score' => $risk['score'],
             'details' => [
-                'deleted_by' => auth()->user()->name,
+                'deleted_by' => $user->name,
                 'role' => $name,
                 'risk_label' => $risk['label'],
             ],
@@ -168,5 +181,13 @@ class RoleController extends Controller implements HasMiddleware
 
         return redirect()->route('roles.index')
             ->with('success', 'Rôle supprimé.');
+    }
+
+    private function currentUser(): User
+    {
+        /** @var User $user */
+        $user = request()->user();
+
+        return $user;
     }
 }

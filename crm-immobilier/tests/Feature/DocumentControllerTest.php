@@ -183,7 +183,7 @@ class DocumentControllerTest extends TestCase
             ->assertSessionHas('success');
 
         $document->refresh();
-        Storage::disk('local')->assertExists($document->path);
+        Storage::assertExists($document->path);
     }
 
     public function test_destroy_deletes_document_and_file(): void
@@ -201,7 +201,7 @@ class DocumentControllerTest extends TestCase
             'id' => $document->id,
         ]);
 
-        Storage::disk('local')->assertMissing($path);
+        Storage::assertMissing($path);
 
         $this->assertDatabaseHas('audit_logs', [
             'action' => 'document_deleted',

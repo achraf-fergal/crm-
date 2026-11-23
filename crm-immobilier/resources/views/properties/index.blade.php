@@ -360,6 +360,21 @@
 
     </div>
 
+    @if(session('import_summary'))
+        <div class="alert {{ session('import_summary.imported') > 0 ? 'alert-success' : 'alert-warning' }}" role="status">
+            Importés : <strong>{{ session('import_summary.imported') }}</strong>
+            · Échecs : <strong>{{ session('import_summary.failed') }}</strong>
+        </div>
+    @endif
+
+    @if($errors->has('file'))
+        <div class="alert alert-danger" role="alert">
+            @foreach($errors->get('file') as $uploadError)
+                <div>{{ $uploadError }}</div>
+            @endforeach
+        </div>
+    @endif
+
     <div class="table-card">
 
         <div class="table-responsive">
@@ -412,6 +427,21 @@
 </span>
                                 @else
                                     <span class="badge bg-secondary">—</span>
+                                @endif
+
+                                @if($property->latestMaquetteStatusSync)
+                                    @php($sync = $property->latestMaquetteStatusSync)
+                                    <div class="small mt-1" title="{{ $sync->failure_message }}">
+                                        Maquette:
+                                        <span class="badge {{ $sync->status === 'synchronized' ? 'bg-success' : ($sync->status === 'pending' ? 'bg-warning text-dark' : 'bg-secondary') }}">
+                                            {{ $sync->status }}
+                                        </span>
+                                        @if($sync->last_attempt_at)
+                                            <span class="text-muted">{{ $sync->last_attempt_at->format('d/m/Y H:i') }}</span>
+                                        @endif
+                                    </div>
+                                @elseif($property->maquette_reference)
+                                    <div class="small text-muted mt-1">Maquette: en attente de synchronisation</div>
                                 @endif
 
                                 @can('update', $property)
@@ -501,8 +531,10 @@
             </div>
             <div class="modal-body">
                 <p class="small text-muted">
-                    Fichier accepté : CSV ou Excel (.xlsx).<br>
-                    <a href="{{ route('properties.import.template') }}">Télécharger le modèle CSV</a>.
+                    Formats acceptés : XLSX, XLS et CSV. Les colonnes obligatoires sont :
+                    Référence, Titre, Projet, Tranche, Type, Surface et Prix. Description et Statut sont facultatifs.<br>
+                    <a href="{{ route('properties.import.template') }}">Télécharger le modèle CSV</a>
+                    · <a href="{{ route('properties.import.template', ['format' => 'xlsx']) }}">Télécharger le modèle Excel (.xlsx)</a>
                 </p>
                 <div class="mb-3">
                     <label for="properties-import-file" class="form-label">Fichier</label>

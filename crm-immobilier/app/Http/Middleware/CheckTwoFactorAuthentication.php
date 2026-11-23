@@ -25,24 +25,40 @@ class CheckTwoFactorAuthentication
             return $next($request);
         }
 
-        // Cas 1 : MFA rendu obligatoire par l'admin, mais jamais configuré par l'utilisateur
-        if ($user->mfa_enabled && ! $user->two_factor_confirmed_at) {
+$hasSecret = filled($user->two_factor_secret);
+$isConfirmed = $user->two_factor_confirmed_at !== null;
 
-            return redirect()
-                ->route('security.index')
-                ->with('warning', 'La configuration du MFA est obligatoire. Veuillez le configurer pour continuer.');
+// MFA imposé par l'administrateur : la configuration doit être complète.
+if ($user->mfa_enabled && (! $hasSecret || ! $isConfirmed)) {
+    return redirect()
+        ->route('security.index')
+        ->with(
+            'warning',
+            'La configuration du MFA est obligatoire. Veuillez le configurer pour continuer.'
+        );
+}
 
-        }
+// État incohérent : confirmation présente, mais secret absent.
+if ($isConfirmed && ! $hasSecret) {
+    return redirect()
+        ->route('security.index')
+        ->with(
+            'warning',
+            'La configuration MFA doit être vérifiée.'
+        );
+}
 
-        // Cas 2 : MFA non configuré du tout (ni obligatoire, ni activé par l'utilisateur) -> on laisse passer
-        if (! $user->two_factor_secret || ! $user->two_factor_confirmed_at) {
-            return $next($request);
-        }
+            // MFA non configuré ou configuration en cours, sans obligation administrative.
+            if (! $hasSecret || ! $isConfirmed) {
+                return $next($request);
+            }
 
-        // Cas 3 : MFA configuré et déjà vérifié pour cette session
-        if (session('mfa_passed')) {
-            return $next($request);
-        }
+            // MFA confirmé et déjà validé dans cette session.
+            if (session('mfa_passed')) {
+                return $next($request);
+            }
+
+
 
         // Cas 4 : MFA configuré, session non vérifiée -> demander le code
         session()->put('url.intended', $request->fullUrl());

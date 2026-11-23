@@ -1,8 +1,7 @@
 @extends('layouts.admin-pro')
 
 @section('page-eyebrow', 'Transactions')
-@section('page-title', 'Nouvelle transaction')
-
+@section('page-title', 'Acheter / Réserver un Bien')
 @section('content')
 
 <style>
@@ -184,12 +183,13 @@
 
             @endif
 
-            <form action="{{ route('transactions.store') }}"
-                  method="POST">
+<form action="{{ route('transactions.store') }}" method="POST">
 
-                @include('transactions._form')
+    @csrf
 
-            </form>
+    @include('transactions._form')
+
+</form>
 
         </div>
 

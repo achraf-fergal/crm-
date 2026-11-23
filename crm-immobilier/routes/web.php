@@ -8,6 +8,7 @@ use App\Http\Controllers\ClientController;
 use App\Http\Controllers\ClientFieldController;
 use App\Http\Controllers\ClientReportController;
 use App\Http\Controllers\ClientSourceController;
+use App\Http\Controllers\CommercialAcquisitionController;
 use App\Http\Controllers\ConversationController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DashboardWidgetController;
@@ -42,8 +43,13 @@ use App\Http\Controllers\TransactionController;
 use App\Http\Controllers\TwoFactorController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\VisitReportController;
+use App\Http\Controllers\MockMaquetteController;
 use Illuminate\Support\Facades\Route;
-
+use App\Http\Controllers\Public\MaquetteController as PublicMaquetteController;
+use App\Http\Controllers\MaquetteApiSettingsController;
+use App\Http\Controllers\Public\AcquisitionRequestController
+    as PublicAcquisitionRequestController;
+use App\Http\Controllers\ProjectApiConnectionController;
 Route::get('/', [PublicHomeController::class, 'index'])
     ->name('public.home');
 
@@ -59,6 +65,122 @@ Route::get('/biens', [PublicPropertyController::class, 'index'])
 Route::get('/biens/{reference}', [PublicPropertyController::class, 'show'])
     ->name('public.properties.show');
 
+Route::get('/biens/{reference}/reserver', [
+    PublicAcquisitionRequestController::class,
+    'create'
+])
+    ->where('reference', '[A-Za-z0-9_-]{1,64}')
+    ->middleware(['throttle:30,1', 'auth'])
+    ->name('public.acquisition-requests.create');
+
+Route::post('/biens/{reference}/reserver', [
+    PublicAcquisitionRequestController::class,
+    'store'
+])
+    ->where('reference', '[A-Za-z0-9_-]{1,64}')
+    ->middleware(['throttle:15,1', 'auth'])
+    ->name('public.acquisition-requests.store-by-reference');
+
+Route::get('/maquette/{apartmentId}/reserver', function (
+    string $apartmentId,
+    \App\Services\MaquettePropertyResolver $resolver
+) {
+    $resolved = $resolver->resolve($apartmentId);
+
+    session()->put('maquetteData', $resolved['maquetteViewData']);
+
+    return redirect()->route('public.properties.show', [
+        'reference' => $resolved['property']->reference,
+    ]);
+})
+    ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
+    ->middleware(['throttle:30,1', 'auth'])
+    ->name('public.maquette.reserver');
+
+Route::get('/maquette/{apartmentId}/acquisition-request', function (
+    string $apartmentId,
+    \App\Services\MaquettePropertyResolver $resolver
+) {
+    $resolved = $resolver->resolve($apartmentId);
+
+    return redirect()->route('public.acquisition-requests.create', [
+        'reference' => $resolved['property']->reference,
+    ]);
+})
+    ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
+    ->middleware(['throttle:30,1', 'auth']);
+
+Route::post('/maquette/{apartmentId}/acquisition-request', [
+    PublicAcquisitionRequestController::class,
+    'store',
+])
+    ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
+    ->middleware(['throttle:15,1', 'auth'])
+    ->name('public.acquisition-requests.store');
+
+/*
+|--------------------------------------------------------------------------
+| Maquette Integration (Connection-Scoped & Legacy)
+|--------------------------------------------------------------------------
+*/
+
+Route::get('/maquette/{connectionPublicId}/apartments/{apartmentId}', [
+    PublicMaquetteController::class,
+    'showConnection',
+])
+    ->where('connectionPublicId', '[A-Za-z0-9_-]{1,64}')
+    ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
+    ->middleware(['throttle:30,1', 'auth'])
+    ->name('public.maquette.connection.apartments.show');
+
+Route::get('/maquette/{connectionPublicId}/apartments/{apartmentId}/reserver', function (
+    string $connectionPublicId,
+    string $apartmentId,
+    \App\Services\MaquettePropertyResolver $resolver
+) {
+    $connection = \App\Models\ProjectApiConnection::where('public_id', $connectionPublicId)->first();
+    abort_unless($connection !== null, 404, 'Connexion Maquette introuvable.');
+
+    $resolved = $resolver->resolve($apartmentId, false, $connection);
+
+    session()->put('maquetteData', $resolved['maquetteViewData']);
+    session()->put('maquetteConnectionPublicId', $connection->public_id);
+
+    return redirect()->route('public.properties.show', [
+        'reference' => $resolved['property']->reference,
+    ]);
+})
+    ->where('connectionPublicId', '[A-Za-z0-9_-]{1,64}')
+    ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
+    ->middleware(['throttle:30,1', 'auth'])
+    ->name('public.maquette.connection.reserver');
+
+Route::get('/maquette/{connectionPublicId}/apartments/{apartmentId}/acquisition-request', [
+    PublicAcquisitionRequestController::class,
+    'createFromConnection',
+])
+    ->where('connectionPublicId', '[A-Za-z0-9_-]{1,64}')
+    ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
+    ->middleware(['throttle:30,1', 'auth'])
+    ->name('public.maquette.connection.acquisition-request');
+
+Route::post('/maquette/{connectionPublicId}/apartments/{apartmentId}/acquisition-request', [
+    PublicAcquisitionRequestController::class,
+    'storeFromConnection',
+])
+    ->where('connectionPublicId', '[A-Za-z0-9_-]{1,64}')
+    ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
+    ->middleware(['throttle:15,1', 'auth'])
+    ->name('public.maquette.connection.acquisition-request.store');
+
+Route::get('/maquette/{apartmentId}', [
+    PublicMaquetteController::class,
+    'show'
+])
+    ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
+    ->middleware(['throttle:30,1', 'auth'])
+    ->name('public.maquette.apartments.show');
+
 Route::get('/a-propos', [PublicAboutController::class, 'index'])
     ->name('public.about');
 
@@ -67,19 +189,38 @@ Route::post('/contact', [PublicInquiryController::class, 'store'])
 
 Route::post('/demande-visite', [PublicInquiryController::class, 'store'])
     ->name('public.inquiry.store');
-
 /*
 |--------------------------------------------------------------------------
 | Dashboard
 |--------------------------------------------------------------------------
 */
 
+Route::get('/dashboard/mes-biens', [DashboardController::class, 'myProperties'])
+    ->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance'])
+    ->name('dashboard.my-properties');
+
+Route::get('/dashboard/mes-biens/{property}/download-pdf', [DashboardController::class, 'downloadCartoushPdf'])
+    ->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance'])
+    ->name('dashboard.my-properties.download-pdf');
+
+Route::get('/dashboard/mes-biens/{transaction}/projet-contrat', [DashboardController::class, 'downloadContractDraftPdf'])
+    ->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance'])
+    ->name('dashboard.my-properties.contract-draft');
+
+Route::get('/dashboard/mes-biens/demande/{inquiry}/projet-contrat', [DashboardController::class, 'downloadInquiryContractDraftPdf'])
+    ->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance'])
+    ->name('dashboard.my-properties.inquiry-contract-draft');
+
+Route::get('/dashboard/mes-biens/{transaction}/contrat-signe', [DashboardController::class, 'downloadSignedContract'])
+    ->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance'])
+    ->name('dashboard.my-properties.signed-contract');
+
 Route::get('/dashboard', [DashboardController::class, 'index'])
-    ->middleware(['auth', 'verified', 'mfa', 'maintenance'])
+->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance'])
     ->name('dashboard');
 
 Route::get('/search', SearchController::class)
-    ->middleware(['auth', 'mfa', 'maintenance'])
+    ->middleware(['auth', 'account.active', 'mfa', 'maintenance'])
     ->name('search');
 
 /*
@@ -88,14 +229,30 @@ Route::get('/search', SearchController::class)
 |--------------------------------------------------------------------------
 */
 
-Route::middleware(['auth', 'mfa', 'maintenance'])->group(function () {
+Route::middleware(['auth', 'account.active', 'mfa', 'maintenance'])->group(function () {
+    Route::get('/maquette-mock', [MockMaquetteController::class, 'index'])
+        ->middleware('permission:properties.view')
+        ->name('maquette-mock.index');
 
     /*
     |--------------------------------------------------------------------------
     | Audit Logs
     |--------------------------------------------------------------------------
     */
+Route::get('/maquette-api', [
+    MaquetteApiSettingsController::class,
+    'index'
+])
+    ->middleware('permission:settings.view')
+    ->name('maquette-api.index');
 
+Route::put('/maquette-api', [
+    MaquetteApiSettingsController::class,
+    'update'
+])
+    ->middleware('permission:settings.edit')
+    ->name('maquette-api.update');
+    
     Route::get('users/logs', [AuditLogController::class, 'index'])
         ->name('users.logs');
 
@@ -300,6 +457,26 @@ Route::middleware(['auth', 'mfa', 'maintenance'])->group(function () {
     Route::resource('property-types', PropertyTypeController::class);
     Route::resource('property-statuses', PropertyStatusController::class);
     Route::resource('projects', ProjectController::class);
+    Route::prefix('projects/{project}')->name('projects.')->group(function () {
+        Route::get('api-connections', [ProjectApiConnectionController::class, 'index'])
+            ->name('api-connections.index');
+        Route::post('api-connections', [ProjectApiConnectionController::class, 'store'])
+            ->name('api-connections.store');
+        Route::get('api-connections/{api_connection}/edit', [ProjectApiConnectionController::class, 'edit'])
+            ->name('api-connections.edit');
+        Route::put('api-connections/{api_connection}', [ProjectApiConnectionController::class, 'update'])
+            ->name('api-connections.update');
+        Route::post('api-connections/{api_connection}/test', [ProjectApiConnectionController::class, 'test'])
+            ->name('api-connections.test');
+        Route::post('api-connections/{api_connection}/publish', [ProjectApiConnectionController::class, 'publish'])
+            ->name('api-connections.publish');
+        Route::post('api-connections/{api_connection}/pause', [ProjectApiConnectionController::class, 'pause'])
+            ->name('api-connections.pause');
+        Route::post('api-connections/{api_connection}/archive', [ProjectApiConnectionController::class, 'archive'])
+            ->name('api-connections.archive');
+        Route::delete('api-connections/{api_connection}', [ProjectApiConnectionController::class, 'destroy'])
+            ->name('api-connections.destroy');
+    });
     Route::resource('phases', PhaseController::class);
     Route::patch('/properties/{property}/status', [PropertyController::class, 'updateStatus'])
         ->name('properties.status.update');
@@ -339,6 +516,18 @@ Route::middleware(['auth', 'mfa', 'maintenance'])->group(function () {
     Route::post('inquiries/{inquiry}/close', [InquiryController::class, 'close'])->name('inquiries.close');
     Route::post('inquiries/{inquiry}/respond-email', [InquiryController::class, 'respondEmail'])->name('inquiries.respondEmail');
     Route::post('inquiries/{inquiry}/call', [InquiryController::class, 'call'])->name('inquiries.call');
+
+    /*
+    |--------------------------------------------------------------------------
+    | Validations commerciales des acquisitions (Achats / Réservations)
+    |--------------------------------------------------------------------------
+    */
+    Route::get('/commercial/validations', [CommercialAcquisitionController::class, 'index'])
+        ->name('commercial.acquisitions.index');
+    Route::post('/commercial/validations/{inquiry}/approve', [CommercialAcquisitionController::class, 'approve'])
+        ->name('commercial.acquisitions.approve');
+    Route::post('/commercial/validations/{inquiry}/reject', [CommercialAcquisitionController::class, 'reject'])
+        ->name('commercial.acquisitions.reject');
     /*
         |--------------------------------------------------------------------------
         |rendez-vous
@@ -427,14 +616,18 @@ Route::middleware(['auth', 'mfa', 'maintenance'])->group(function () {
 |--------------------------------------------------------------------------
 */
 
-Route::middleware(['auth', 'maintenance'])->group(function () {
 
+Route::middleware(['auth', 'account.active', 'maintenance'])->group(function () {
+    // Afficher la page de vérification MFA.
     Route::get('/mfa-challenge', [MfaChallengeController::class, 'index'])
         ->name('mfa.challenge');
 
+    // Vérifier le code MFA avec limitation des tentatives.
     Route::post('/mfa-challenge', [MfaChallengeController::class, 'verify'])
+        ->middleware('throttle:mfa-challenge')
         ->name('mfa.verify');
 
 });
 
 require __DIR__.'/auth.php';
+
