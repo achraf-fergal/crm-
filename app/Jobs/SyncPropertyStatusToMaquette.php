@@ -1,8 +1,11 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Jobs;
 
 use App\Models\MaquetteStatusSync;
+use App\Models\ProjectApiConnection;
 use App\Services\MaquetteApiService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -29,12 +32,15 @@ class SyncPropertyStatusToMaquette implements ShouldQueue
 
     public function handle(MaquetteApiService $service): void
     {
-        $sync = MaquetteStatusSync::query()->find($this->syncId);
+        $sync = MaquetteStatusSync::query()
+            ->with(['apiConnection', 'property.maquetteApiConnection'])
+            ->find($this->syncId);
+
         if (! $sync || $sync->status !== 'pending') {
             return;
         }
 
-        $property = $sync->property()->with('propertyStatus')->first();
+        $property = $sync->property()->with(['propertyStatus', 'maquetteApiConnection'])->first();
         if (! $property || (int) $property->property_status_id !== (int) $sync->new_status_id) {
             $sync->update([
                 'status' => 'failed',
@@ -47,12 +53,59 @@ class SyncPropertyStatusToMaquette implements ShouldQueue
             return;
         }
 
+        $connection = $sync->apiConnection ?? $property->maquetteApiConnection;
+
+        // Verify connection state if a connection is assigned
+        if ($connection instanceof ProjectApiConnection) {
+            if ($connection->isArchived()) {
+                $sync->update([
+                    'status' => 'failed',
+                    'http_outcome' => 'connection_archived',
+                    'failure_code' => 'connection_archived',
+                    'failure_message' => 'La connexion API associée est archivée.',
+                    'last_attempt_at' => now(),
+                ]);
+
+                return;
+            }
+
+            if ($connection->isPaused()) {
+                $sync->update([
+                    'status' => 'failed',
+                    'http_outcome' => 'connection_paused',
+                    'failure_code' => 'connection_paused',
+                    'failure_message' => 'La connexion API associée est suspendue.',
+                    'last_attempt_at' => now(),
+                ]);
+
+                return;
+            }
+
+            if (! $connection->isPublished()) {
+                $sync->update([
+                    'status' => 'failed',
+                    'http_outcome' => 'connection_not_published',
+                    'failure_code' => 'connection_not_published',
+                    'failure_message' => 'La connexion API associée n\'est pas encore publiée.',
+                    'last_attempt_at' => now(),
+                ]);
+
+                return;
+            }
+        }
+
         $sync->update([
             'attempts' => $sync->attempts + 1,
             'last_attempt_at' => now(),
         ]);
 
-        $result = $service->syncPropertyStatus($sync->maquette_reference, $sync->new_status_code, $sync->etat);
+        $result = $service->syncPropertyStatus(
+            $sync->maquette_reference,
+            $sync->new_status_code,
+            $sync->etat,
+            $connection
+        );
+
         $sync->update([
             'status' => $result['retryable'] ? 'pending' : $result['status'],
             'http_status' => $result['http_status'],

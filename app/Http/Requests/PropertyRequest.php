@@ -22,13 +22,25 @@ class PropertyRequest extends FormRequest
     public function rules(): array
     {
         $property = $this->route('property');
-        $phase = Phase::find($this->input('phase_id'));
+        $phase = Phase::with('project.agents')->find($this->input('phase_id'));
 
         return [
 
             'phase_id' => [
                 'required',
                 'exists:phases,id',
+                function ($attribute, $value, $fail) use ($phase) {
+                    if (! $phase) {
+                        return;
+                    }
+                    $user = $this->user();
+                    if ($user && $user->hasRole('Commercial') && ! $user->hasAnyRole(['Super Administrateur', 'Administrateur'])) {
+                        $isAssigned = $phase->project?->agents()->where('users.id', $user->id)->exists();
+                        if (! $isAssigned) {
+                            $fail('Vous n\'êtes pas assigné au projet de cette tranche.');
+                        }
+                    }
+                },
             ],
 
             'property_type_id' => [
@@ -54,7 +66,10 @@ class PropertyRequest extends FormRequest
             'maquette_api_connection_id' => [
                 'nullable',
                 'integer',
-                Rule::exists('project_api_connections', 'id')->where('project_id', $phase?->project_id ?? 0),
+                Rule::exists('project_api_connections', 'id')
+                    ->where('project_id', $phase?->project_id ?? 0)
+                    ->whereNull('archived_at')
+                    ->where('publication_status', '!=', 'archived'),
             ],
 
             'title' => [

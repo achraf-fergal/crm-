@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Public\AcquisitionRequestRequest;
 use App\Models\Client;
 use App\Models\Inquiry;
+use App\Models\ProjectApiConnection;
 use App\Models\Property;
 use App\Models\PropertyStatus;
 use App\Models\User;
@@ -25,7 +26,8 @@ class AcquisitionRequestController extends Controller
     public function create(
         Request $request,
         string $reference,
-        MaquettePropertyResolver $resolver
+        MaquettePropertyResolver $resolver,
+        ?string $connectionPublicId = null
     ): View|RedirectResponse {
         $user = $request->user();
 
@@ -41,12 +43,18 @@ class AcquisitionRequestController extends Controller
             $user->assignRole('Client');
         }
 
+        $connection = null;
+        if ($connectionPublicId !== null) {
+            $connection = ProjectApiConnection::where('public_id', $connectionPublicId)->first();
+            abort_unless($connection !== null, 404, 'Connexion Maquette introuvable.');
+        }
+
         /*
         |--------------------------------------------------------------------------
         | Resolve apartment using the exact same verification codes
         |--------------------------------------------------------------------------
         */
-        $resolved = $resolver->resolve($reference);
+        $resolved = $resolver->resolve($reference, false, $connection);
 
         $property = $resolved['property'];
 
@@ -66,6 +74,7 @@ class AcquisitionRequestController extends Controller
             'project' => $project,
             'maquetteData' => $resolved['maquetteViewData'],
             'apartmentId' => $property->reference,
+            'connection' => $connection ?? $resolved['connection'],
         ]);
     }
 
@@ -75,7 +84,8 @@ class AcquisitionRequestController extends Controller
     public function store(
         AcquisitionRequestRequest $request,
         string $apartmentId,
-        MaquettePropertyResolver $resolver
+        MaquettePropertyResolver $resolver,
+        ?string $connectionPublicId = null
     ): RedirectResponse {
 
         $user = $request->user();
@@ -90,6 +100,12 @@ class AcquisitionRequestController extends Controller
             $user->assignRole('Client');
         }
 
+        $connection = null;
+        if ($connectionPublicId !== null) {
+            $connection = ProjectApiConnection::where('public_id', $connectionPublicId)->first();
+            abort_unless($connection !== null, 404, 'Connexion Maquette introuvable.');
+        }
+
         $data = $request->validated();
 
         /*
@@ -101,7 +117,7 @@ class AcquisitionRequestController extends Controller
         |
         */
 
-        $resolved = $resolver->resolve($apartmentId);
+        $resolved = $resolver->resolve($apartmentId, false, $connection);
 
         $property = $resolved['property'];
         $project = $resolved['project'];

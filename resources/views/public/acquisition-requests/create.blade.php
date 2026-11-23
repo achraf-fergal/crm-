@@ -767,7 +767,7 @@
                                     Financement mixte (Apport + Crédit)
                                 </option>
                                 <option value="cheque" {{ $financingMode === 'cheque' ? 'selected' : '' }}>
-                                    Paiement par chèque (شيك bancaire / certifié)
+                                    Paiement par chèque (bancaire / certifié)
                                 </option>
                             </select>
                         </div>

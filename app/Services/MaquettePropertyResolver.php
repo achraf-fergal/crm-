@@ -1,7 +1,10 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Services;
 
+use App\Models\ProjectApiConnection;
 use App\Models\Property;
 use Illuminate\Http\Client\ConnectionException;
 use RuntimeException;
@@ -17,36 +20,47 @@ class MaquettePropertyResolver
     /**
      * Retrieve and validate the Maquette apartment,
      * then resolve its exact CRM property and project.
+     *
+     * @return array{maquette:array,maquetteViewData:array,property:Property,project:\App\Models\Project,connection:?ProjectApiConnection}
      */
-    public function resolve(string $apartmentId, bool $requireAvailable = false): array
-    {
-        try {
-            $maquetteData = $this->maquetteApi->getApartment($apartmentId);
-
-        } catch (ConnectionException $exception) {
-
-            report($exception);
-
-            abort(503, 'Le service Maquette est indisponible.');
-
-        } catch (UnexpectedValueException $exception) {
-
-            report($exception);
-
-            abort(502, 'Les données Maquette sont invalides.');
-
-        } catch (RuntimeException $exception) {
-
-            report($exception);
-
-            abort(503, 'Impossible de récupérer les données Maquette.');
+    public function resolve(
+        string $apartmentId,
+        bool $requireAvailable = false,
+        ?ProjectApiConnection $connection = null
+    ): array {
+        if (! preg_match('/\A[A-Za-z0-9_-]{1,64}\z/', $apartmentId)) {
+            abort(404, 'Identifiant d’appartement invalide.');
         }
 
-        /*
-        |--------------------------------------------------------------------------
-        | Apartment validation
-        |--------------------------------------------------------------------------
-        */
+        // If no connection is passed (legacy URL), attempt unambiguous resolution
+        if ($connection === null) {
+            $connection = $this->resolveLegacyConnection($apartmentId);
+        }
+
+        if ($connection !== null) {
+            if ($connection->isArchived()) {
+                abort(404, 'La connexion API associée est archivée.');
+            }
+            if ($connection->isPaused()) {
+                abort(409, 'La connexion API associée est temporairement suspendue.');
+            }
+            if (! $connection->isPublished()) {
+                abort(404, 'La connexion API associée n’est pas active.');
+            }
+        }
+
+        try {
+            $maquetteData = $this->maquetteApi->getApartment($apartmentId, $connection);
+        } catch (ConnectionException $exception) {
+            report($exception);
+            abort(503, 'Le service Maquette est indisponible.');
+        } catch (UnexpectedValueException $exception) {
+            report($exception);
+            abort(502, 'Les données Maquette sont invalides.');
+        } catch (RuntimeException $exception) {
+            report($exception);
+            abort(503, 'Impossible de récupérer les données Maquette : ' . $exception->getMessage());
+        }
 
         if ($maquetteData === null) {
             abort(404, 'Appartement introuvable dans la Maquette.');
@@ -58,15 +72,13 @@ class MaquettePropertyResolver
 
         $projectReference = $maquetteData['project_reference'] ?? null;
 
-        /*
-        |--------------------------------------------------------------------------
-        | Exact CRM matching
-        |--------------------------------------------------------------------------
-        |
-        | id_apartment     -> properties.reference
-        | project_reference -> projects.reference (if provided)
-        |
-        */
+        // If connection is specified, verify project reference match
+        if ($connection !== null && is_string($projectReference) && trim($projectReference) !== '') {
+            $expectedProjectRef = $connection->project?->reference;
+            if ($expectedProjectRef && ! hash_equals(trim($expectedProjectRef), trim($projectReference))) {
+                abort(409, 'Le projet de la maquette ne correspond pas au projet configuré.');
+            }
+        }
 
         $query = Property::query()
             ->with([
@@ -81,12 +93,18 @@ class MaquettePropertyResolver
             ->published()
             ->where('properties.reference', $apartmentId);
 
-        if (is_string($projectReference) && trim($projectReference) !== '') {
-            $query->whereHas('phase.project', function ($query) use ($projectReference) {
-                $query->where(
-                    'projects.reference',
-                    $projectReference
-                );
+        if ($connection !== null) {
+            $query->whereHas('phase', function ($q) use ($connection) {
+                $q->where('project_id', $connection->project_id);
+            });
+            // If property specifies a connection, it must match
+            $query->where(function ($q) use ($connection) {
+                $q->whereNull('maquette_api_connection_id')
+                    ->orWhere('maquette_api_connection_id', $connection->id);
+            });
+        } elseif (is_string($projectReference) && trim($projectReference) !== '') {
+            $query->whereHas('phase.project', function ($q) use ($projectReference) {
+                $q->where('projects.reference', $projectReference);
             });
         }
 
@@ -101,33 +119,15 @@ class MaquettePropertyResolver
         }
 
         $property = $properties->first();
-
         $project = $property->phase?->project;
 
         if (! $project) {
             abort(404, 'Projet immobilier introuvable.');
         }
 
-        /*
-        |--------------------------------------------------------------------------
-        | Availability validation
-        |--------------------------------------------------------------------------
-        |
-        | A published property is not necessarily available.
-        | Reserved or sold properties must not accept new
-        | acquisition requests.
-        |
-        */
-
         if ($requireAvailable && $property->propertyStatus?->code !== 'available') {
             abort(409, 'Cet appartement n’est plus disponible.');
         }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Whitelisted Maquette display data
-        |--------------------------------------------------------------------------
-        */
 
         $allowedFields = [
             'id_apartment',
@@ -142,12 +142,8 @@ class MaquettePropertyResolver
         ];
 
         $maquetteViewData = [];
-
         foreach ($allowedFields as $field) {
-            if (
-                isset($maquetteData[$field])
-                && is_scalar($maquetteData[$field])
-            ) {
+            if (isset($maquetteData[$field]) && is_scalar($maquetteData[$field])) {
                 $maquetteViewData[$field] = $maquetteData[$field];
             }
         }
@@ -157,6 +153,59 @@ class MaquettePropertyResolver
             'maquetteViewData' => $maquetteViewData,
             'property' => $property,
             'project' => $project,
+            'connection' => $connection,
         ];
+    }
+
+    /**
+     * Resolve legacy route ambiguity.
+     * Returns a unique ProjectApiConnection or null (for legacy global config fallback).
+     * Aborts with 409 if multiple contradictory published connections exist for this apartment.
+     */
+    private function resolveLegacyConnection(string $apartmentId): ?ProjectApiConnection
+    {
+        // Check properties with this reference
+        $matchingProps = Property::query()
+            ->where('reference', $apartmentId)
+            ->with('phase.project.apiConnections')
+            ->get();
+
+        $connectedIds = $matchingProps->pluck('maquette_api_connection_id')->filter()->unique();
+
+        if ($connectedIds->count() === 1) {
+            $conn = ProjectApiConnection::find($connectedIds->first());
+            if ($conn && $conn->isPublished()) {
+                return $conn;
+            }
+        } elseif ($connectedIds->count() > 1) {
+            abort(409, 'Conflit : Cet appartement est associé à plusieurs connexions API actives.');
+        }
+
+        // If no explicit connection ID on the property, check the projects of the matching properties
+        $projectIds = $matchingProps->map(fn($p) => $p->phase?->project_id)->filter()->unique();
+        if ($projectIds->count() === 1) {
+            $activeConns = ProjectApiConnection::active()
+                ->where('project_id', $projectIds->first())
+                ->get();
+            if ($activeConns->count() === 1) {
+                return $activeConns->first();
+            }
+            if ($activeConns->count() > 1) {
+                abort(409, 'Conflit : Plusieurs connexions API actives existent pour ce projet. Veuillez utiliser le lien spécifique au projet.');
+            }
+        } elseif ($projectIds->count() > 1) {
+            abort(409, 'Conflit : Plusieurs projets possèdent un appartement avec cette référence.');
+        }
+
+        // Check if there is globally only one active connection in the entire system
+        $allActive = ProjectApiConnection::active()->get();
+        if ($allActive->count() === 1) {
+            return $allActive->first();
+        }
+        if ($allActive->count() > 1) {
+            abort(409, 'Conflit : Plusieurs connexions API existent. Veuillez spécifier la connexion dans l\'URL.');
+        }
+
+        return null;
     }
 }

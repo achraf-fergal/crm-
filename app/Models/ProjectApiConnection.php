@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -96,5 +97,61 @@ class ProjectApiConnection extends Model
     public function publishedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'published_by');
+    }
+
+    public function isPublished(): bool
+    {
+        return $this->publication_status === self::PUBLICATION_PUBLISHED;
+    }
+
+    public function isArchived(): bool
+    {
+        return $this->publication_status === self::PUBLICATION_ARCHIVED || $this->archived_at !== null;
+    }
+
+    public function isPaused(): bool
+    {
+        return $this->publication_status === self::PUBLICATION_PAUSED;
+    }
+
+    public function isDraft(): bool
+    {
+        return $this->publication_status === self::PUBLICATION_DRAFT;
+    }
+
+    public function scopeActive(Builder $query): Builder
+    {
+        return $query->where('publication_status', self::PUBLICATION_PUBLISHED)
+            ->whereNull('archived_at');
+    }
+
+    public function scopePublished(Builder $query): Builder
+    {
+        return $query->where('publication_status', self::PUBLICATION_PUBLISHED);
+    }
+
+    public function scopeNotArchived(Builder $query): Builder
+    {
+        return $query->where('publication_status', '!=', self::PUBLICATION_ARCHIVED)
+            ->whereNull('archived_at');
+    }
+
+    public function getMaskedBaseUrlAttribute(): string
+    {
+        if (blank($this->base_url)) {
+            return '';
+        }
+
+        $parsed = parse_url($this->base_url);
+        if (! $parsed || ! isset($parsed['host'])) {
+            return $this->base_url;
+        }
+
+        $scheme = $parsed['scheme'] ?? 'https';
+        $host = $parsed['host'];
+        $port = isset($parsed['port']) ? ':' . $parsed['port'] : '';
+        $path = $parsed['path'] ?? '';
+
+        return "{$scheme}://{$host}{$port}{$path}";
     }
 }

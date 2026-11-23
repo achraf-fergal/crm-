@@ -49,6 +49,7 @@ use App\Http\Controllers\Public\MaquetteController as PublicMaquetteController;
 use App\Http\Controllers\MaquetteApiSettingsController;
 use App\Http\Controllers\Public\AcquisitionRequestController
     as PublicAcquisitionRequestController;
+use App\Http\Controllers\ProjectApiConnectionController;
 Route::get('/', [PublicHomeController::class, 'index'])
     ->name('public.home');
 
@@ -119,9 +120,58 @@ Route::post('/maquette/{apartmentId}/acquisition-request', [
 
 /*
 |--------------------------------------------------------------------------
-| Maquette Integration
+| Maquette Integration (Connection-Scoped & Legacy)
 |--------------------------------------------------------------------------
 */
+
+Route::get('/maquette/{connectionPublicId}/apartments/{apartmentId}', [
+    PublicMaquetteController::class,
+    'showConnection',
+])
+    ->where('connectionPublicId', '[A-Za-z0-9_-]{1,64}')
+    ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
+    ->middleware(['throttle:30,1', 'auth'])
+    ->name('public.maquette.connection.apartments.show');
+
+Route::get('/maquette/{connectionPublicId}/apartments/{apartmentId}/reserver', function (
+    string $connectionPublicId,
+    string $apartmentId,
+    \App\Services\MaquettePropertyResolver $resolver
+) {
+    $connection = \App\Models\ProjectApiConnection::where('public_id', $connectionPublicId)->first();
+    abort_unless($connection !== null, 404, 'Connexion Maquette introuvable.');
+
+    $resolved = $resolver->resolve($apartmentId, false, $connection);
+
+    session()->put('maquetteData', $resolved['maquetteViewData']);
+    session()->put('maquetteConnectionPublicId', $connection->public_id);
+
+    return redirect()->route('public.properties.show', [
+        'reference' => $resolved['property']->reference,
+    ]);
+})
+    ->where('connectionPublicId', '[A-Za-z0-9_-]{1,64}')
+    ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
+    ->middleware(['throttle:30,1', 'auth'])
+    ->name('public.maquette.connection.reserver');
+
+Route::get('/maquette/{connectionPublicId}/apartments/{apartmentId}/acquisition-request', [
+    PublicAcquisitionRequestController::class,
+    'create',
+])
+    ->where('connectionPublicId', '[A-Za-z0-9_-]{1,64}')
+    ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
+    ->middleware(['throttle:30,1', 'auth'])
+    ->name('public.maquette.connection.acquisition-request');
+
+Route::post('/maquette/{connectionPublicId}/apartments/{apartmentId}/acquisition-request', [
+    PublicAcquisitionRequestController::class,
+    'store',
+])
+    ->where('connectionPublicId', '[A-Za-z0-9_-]{1,64}')
+    ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
+    ->middleware(['throttle:15,1', 'auth'])
+    ->name('public.maquette.connection.acquisition-request.store');
 
 Route::get('/maquette/{apartmentId}', [
     PublicMaquetteController::class,
@@ -407,6 +457,26 @@ Route::put('/maquette-api', [
     Route::resource('property-types', PropertyTypeController::class);
     Route::resource('property-statuses', PropertyStatusController::class);
     Route::resource('projects', ProjectController::class);
+    Route::prefix('projects/{project}')->name('projects.')->group(function () {
+        Route::get('api-connections', [ProjectApiConnectionController::class, 'index'])
+            ->name('api-connections.index');
+        Route::post('api-connections', [ProjectApiConnectionController::class, 'store'])
+            ->name('api-connections.store');
+        Route::get('api-connections/{api_connection}/edit', [ProjectApiConnectionController::class, 'edit'])
+            ->name('api-connections.edit');
+        Route::put('api-connections/{api_connection}', [ProjectApiConnectionController::class, 'update'])
+            ->name('api-connections.update');
+        Route::post('api-connections/{api_connection}/test', [ProjectApiConnectionController::class, 'test'])
+            ->name('api-connections.test');
+        Route::post('api-connections/{api_connection}/publish', [ProjectApiConnectionController::class, 'publish'])
+            ->name('api-connections.publish');
+        Route::post('api-connections/{api_connection}/pause', [ProjectApiConnectionController::class, 'pause'])
+            ->name('api-connections.pause');
+        Route::post('api-connections/{api_connection}/archive', [ProjectApiConnectionController::class, 'archive'])
+            ->name('api-connections.archive');
+        Route::delete('api-connections/{api_connection}', [ProjectApiConnectionController::class, 'destroy'])
+            ->name('api-connections.destroy');
+    });
     Route::resource('phases', PhaseController::class);
     Route::patch('/properties/{property}/status', [PropertyController::class, 'updateStatus'])
         ->name('properties.status.update');

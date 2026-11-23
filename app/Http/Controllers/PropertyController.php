@@ -55,8 +55,9 @@ class PropertyController extends Controller implements HasMiddleware
         $surfaceMax = $request->surface_max;
         $sort = $request->sort;
 
-        $projects = Project::orderBy('label')->get(['id', 'label']);
+        $projects = Project::forUser($user)->orderBy('label')->get(['id', 'label']);
         $phases = Phase::with('project')
+            ->whereHas('project', fn ($q) => $q->forUser($user))
             ->when($projectId, function ($query) use ($projectId) {
                 $query->where('project_id', $projectId);
             })
@@ -141,10 +142,15 @@ class PropertyController extends Controller implements HasMiddleware
         ));
     }
 
-    public function create()
+    public function create(Request $request)
     {
+        $user = $this->authenticatedUser($request);
+        $projectQuery = Project::forUser($user);
+
         $phases = Phase::with('project')
+            ->whereIn('project_id', $projectQuery->select('id'))
             ->where('status', 1)
+            ->orderBy('name')
             ->get();
 
         $propertyTypes = PropertyType::where('status', 1)
@@ -152,7 +158,11 @@ class PropertyController extends Controller implements HasMiddleware
             ->get();
 
         $propertyStatuses = PropertyStatus::active()->orderBy('sort_order')->orderBy('name')->get();
-        $apiConnections = ProjectApiConnection::with('project')->where('publication_status', '!=', 'archived')->orderBy('name')->get();
+        $apiConnections = ProjectApiConnection::with('project')
+            ->whereIn('project_id', $projectQuery->select('id'))
+            ->where('publication_status', '!=', 'archived')
+            ->orderBy('name')
+            ->get();
 
         return view(
             'properties.create',
@@ -251,11 +261,14 @@ class PropertyController extends Controller implements HasMiddleware
         );
     }
 
-    public function edit(Property $property)
+    public function edit(Request $request, Property $property)
     {
         $this->authorize('update', $property);
+        $user = $this->authenticatedUser($request);
+        $projectQuery = Project::forUser($user);
 
         $phases = Phase::with('project')
+            ->whereIn('project_id', $projectQuery->select('id'))
             ->where('status', 1)
             ->orderBy('name')
             ->get();
@@ -265,7 +278,16 @@ class PropertyController extends Controller implements HasMiddleware
             ->get();
 
         $propertyStatuses = PropertyStatus::active()->orderBy('sort_order')->orderBy('name')->get();
-        $apiConnections = ProjectApiConnection::with('project')->orderBy('name')->get();
+        $apiConnections = ProjectApiConnection::with('project')
+            ->whereIn('project_id', $projectQuery->select('id'))
+            ->where(function ($q) use ($property) {
+                $q->where('publication_status', '!=', 'archived');
+                if ($property->maquette_api_connection_id) {
+                    $q->orWhere('id', $property->maquette_api_connection_id);
+                }
+            })
+            ->orderBy('name')
+            ->get();
 
         $property->load('images');
 

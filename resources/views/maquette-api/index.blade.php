@@ -14,6 +14,14 @@
         </div>
     @endif
 
+    <div class="alert alert-warning border-0 shadow-sm d-flex align-items-center mb-4">
+        <i class="ri-alert-line fs-3 me-3 text-warning"></i>
+        <div>
+            <strong>Mode Hérité (Legacy / Fallback) :</strong>
+            Cette configuration globale sert désormais de repli (fallback). Le système prend désormais en charge la gestion multi-connexions Maquette API directement par projet (<strong>Projets &gt; Détails du projet &gt; Maquette API Connections</strong>), permettant d'assigner des connexions indépendantes et sécurisées par projet et par appartement.
+        </div>
+    </div>
+
     <div class="card border-0 shadow-sm">
 
         <div class="card-header bg-white py-3">
