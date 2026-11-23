@@ -20,7 +20,7 @@ class DocumentRequest extends FormRequest
         ];
 
         if ($this->isMethod('POST')) {
-            $rules['documentable_type'] = 'required|string|in:App\\Models\\Client,App\\Models\\Property,App\\Models\\Transaction,App\\Models\\Appointment';
+            $rules['documentable_type'] = 'required|string|in:App\\Models\\Client,App\\Models\\Property,App\\Models\\Transaction,App\\Models\\Appointment,App\\Models\\Project';
             $rules['documentable_id'] = 'required|integer';
             $rules['file'] = [
                 'required',
@@ -29,7 +29,7 @@ class DocumentRequest extends FormRequest
                 'max:10240',
             ];
         } else {
-            $rules['documentable_type'] = 'nullable|string|in:App\\Models\\Client,App\\Models\\Property,App\\Models\\Transaction,App\\Models\\Appointment';
+            $rules['documentable_type'] = 'nullable|string|in:App\\Models\\Client,App\\Models\\Property,App\\Models\\Transaction,App\\Models\\Appointment,App\\Models\\Project';
             $rules['documentable_id'] = 'nullable|integer';
             $rules['file'] = [
                 'nullable',

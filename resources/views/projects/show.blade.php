@@ -331,6 +331,19 @@
 
                 </div>
 
+                <div class="col-md-4 mb-3">
+                    <label class="fw-bold text-secondary">Publication portail</label>
+                    <div class="form-control">{{ $project->is_published ? 'Publié' : 'Non publié' }}</div>
+                </div>
+                <div class="col-md-4 mb-3">
+                    <label class="fw-bold text-secondary">Date de publication</label>
+                    <div class="form-control">{{ $project->published_at?->format('d/m/Y H:i') ?? 'Non programmée' }}</div>
+                </div>
+                <div class="col-md-4 mb-3">
+                    <label class="fw-bold text-secondary">Mise en avant</label>
+                    <div class="form-control">{{ $project->is_featured ? 'Oui' : 'Non' }}</div>
+                </div>
+
                 <div class="col-md-12 mt-4">
 
                     <label class="fw-bold text-secondary">
@@ -396,6 +409,81 @@
 
         </div>
 
+        </div>
+    </div>
+
+    <div class="card mt-4">
+        <div class="card-header bg-white d-flex justify-content-between align-items-center">
+            <h5 class="mb-0">Phases et appartements</h5>
+            <div class="d-flex gap-2">
+                @can('create', \App\Models\Phase::class)
+                    <a class="btn btn-sm btn-outline-success" href="{{ route('phases.create', ['project_id' => $project->id]) }}">Ajouter une phase</a>
+                @endcan
+                <a class="btn btn-sm btn-outline-primary" href="{{ route('properties.index', ['project_id' => $project->id]) }}">Gérer les appartements</a>
+            </div>
+        </div>
+        <div class="card-body">
+            @forelse($project->phases as $phase)
+                <div class="border rounded p-3 mb-3">
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                        <div><strong>{{ $phase->reference }} · {{ $phase->name }}</strong>
+                            <span class="badge {{ $phase->status ? 'bg-success' : 'bg-secondary' }} ms-2">{{ $phase->status ? 'Active' : 'Inactive' }}</span>
+                        </div>
+                        <div class="d-flex gap-2">
+                            <a class="btn btn-sm btn-outline-primary" href="{{ route('properties.index', ['project_id' => $project->id, 'phase_id' => $phase->id]) }}">Appartements</a>
+                            @can('update', $phase)
+                                <a class="btn btn-sm btn-outline-secondary" href="{{ route('phases.edit', $phase) }}">Modifier la phase</a>
+                            @endcan
+                            @can('create', \App\Models\Property::class)
+                                <a class="btn btn-sm btn-outline-success" href="{{ route('properties.create', ['phase_id' => $phase->id]) }}">Ajouter un appartement</a>
+                            @endcan
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle mb-0">
+                            <thead><tr><th>Référence</th><th>Appartement</th><th>Statut</th><th>Prix</th><th></th></tr></thead>
+                            <tbody>
+                            @forelse($phase->properties as $property)
+                                <tr>
+                                    <td>{{ $property->reference }}</td><td>{{ $property->title }}</td>
+                                    <td>{{ $property->propertyStatus?->name ?? '—' }}</td><td>{{ number_format((float) $property->price, 2, ',', ' ') }}</td>
+                                    <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="{{ route('properties.show', $property) }}">Détails</a>
+                                        @can('update', $property)<a class="btn btn-sm btn-outline-secondary" href="{{ route('properties.edit', $property) }}">Modifier</a>@endcan</td>
+                                </tr>
+                            @empty
+                                <tr><td colspan="5" class="text-muted">Aucun appartement dans cette phase.</td></tr>
+                            @endforelse
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            @empty
+                <p class="text-muted mb-0">Aucune phase pour ce projet.</p>
+            @endforelse
+        </div>
+    </div>
+
+    <div class="card mt-4">
+        <div class="card-header bg-white d-flex justify-content-between align-items-center">
+            <h5 class="mb-0">Documents du projet</h5>
+            @can('create', \App\Models\Document::class)
+                <a class="btn btn-sm btn-outline-primary" href="{{ route('documents.create', ['documentable_type' => \App\Models\Project::class, 'documentable_id' => $project->id]) }}">Ajouter un document</a>
+            @endcan
+        </div>
+        <div class="card-body">
+            @forelse($project->documents as $document)
+                <div class="d-flex justify-content-between align-items-center border-bottom py-2">
+                    <div><strong>{{ $document->title }}</strong><div class="small text-muted">{{ $document->original_name }} · {{ $document->category?->name }}</div></div>
+                    <div class="d-flex gap-2">
+                        <a class="btn btn-sm btn-outline-primary" href="{{ route('documents.download', $document) }}">Télécharger</a>
+                        @can('update', $document)<a class="btn btn-sm btn-outline-secondary" href="{{ route('documents.edit', $document) }}">Modifier</a>@endcan
+                        @can('delete', $document)<form method="POST" action="{{ route('documents.destroy', $document) }}">@csrf @method('DELETE')<button class="btn btn-sm btn-outline-danger" type="submit">Supprimer</button></form>@endcan
+                    </div>
+                </div>
+            @empty
+                <p class="text-muted mb-0">Aucun document pour ce projet.</p>
+            @endforelse
+        </div>
     </div>
 
     {{-- SECTION: MAQUETTE API CONNECTIONS --}}
@@ -486,7 +574,7 @@
                                 <td>
                                     @if($conn->health_status === 'healthy')
                                         <span class="text-success fw-semibold"><i class="bi bi-check-circle-fill"></i> En ligne</span>
-                                    @elseif($conn->health_status === 'error')
+                                    @elseif(in_array($conn->health_status, ['error', 'failed'], true))
                                         <span class="text-danger fw-semibold" title="{{ $conn->last_error_message }}">
                                             <i class="bi bi-x-circle-fill"></i> Erreur
                                         </span>
@@ -605,6 +693,7 @@
             </div>
         </div>
     </div>
+    @endcan
 
     {{-- MODAL AJOUT CONNEXION --}}
     @can('create', [\App\Models\ProjectApiConnection::class, $project])

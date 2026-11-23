@@ -7,12 +7,13 @@
             Référence <span class="text-danger">*</span>
         </label>
 
-        <input
-            type="text"
-            name="reference"
-            class="form-control @error('reference') is-invalid @enderror"
-            value="{{ old('reference', $project->reference ?? '') }}"
-            placeholder="Ex : PRJ-0001">
+        @if(!auth()->user()->hasRole('Commercial'))
+<input type="text" name="reference" class="form-control @error('reference') is-invalid @enderror" value="{{ old('reference', $project->reference ?? '') }}" placeholder="Ex : PRJ-0001">
+@elseif(isset($project))
+<input type="text" class="form-control" value="{{ $project->reference }}" readonly>
+@else
+<div class="form-control bg-light">La référence sera générée automatiquement.</div>
+@endif
 
         @error('reference')
             <div class="invalid-feedback">
@@ -342,6 +343,7 @@
     </div>
 
 
+    @unless(auth()->user()->hasRole('Commercial'))
     {{-- Agents responsables --}}
     <div class="col-md-12 mb-4">
 
@@ -379,6 +381,7 @@
         @enderror
 
     </div>
+    @endunless
 
 </div>
 

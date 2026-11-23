@@ -168,7 +168,7 @@
             @endif
 
             <form action="{{ route('projects.store') }}"
-                  method="POST">
+                  method="POST" enctype="multipart/form-data">
 
                 @csrf
 

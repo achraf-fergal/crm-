@@ -3,6 +3,7 @@
 namespace App\Policies;
 
 use App\Models\Property;
+use App\Models\Phase;
 use App\Models\User;
 
 class PropertyPolicy
@@ -33,15 +34,22 @@ class PropertyPolicy
             return true;
         }
 
-        return $property->phase->project->agents()->where('users.id', $user->id)->exists();
+        return $property->phase?->project?->agents()->where('users.id', $user->id)->exists() ?? false;
     }
 
     /**
      * Determine whether the user can create models.
      */
-    public function create(User $user): bool
+    public function create(User $user, ?Phase $phase = null): bool
     {
-        return $user->hasPermissionTo('properties.create');
+        if (! $user->hasPermissionTo('properties.create')) {
+            return false;
+        }
+
+        return $phase === null
+            || ! $user->hasRole('Commercial')
+            || $user->hasAnyRole(['Super Administrateur', 'Administrateur'])
+            || $phase->project?->agents()->where('users.id', $user->id)->exists();
     }
 
     /**
@@ -57,7 +65,7 @@ class PropertyPolicy
             return true;
         }
 
-        return $property->phase->project->agents()->where('users.id', $user->id)->exists();
+        return $property->phase?->project?->agents()->where('users.id', $user->id)->exists() ?? false;
     }
 
     /**
@@ -73,7 +81,7 @@ class PropertyPolicy
             return true;
         }
 
-        return $property->phase->project->agents()->where('users.id', $user->id)->exists();
+        return $property->phase?->project?->agents()->where('users.id', $user->id)->exists() ?? false;
     }
 
     /**

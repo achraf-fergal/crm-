@@ -168,7 +168,7 @@
             @endif
 
             <form action="{{ route('projects.update', $project) }}"
-                  method="POST">
+                  method="POST" enctype="multipart/form-data">
 
                 @csrf
                 @method('PUT')

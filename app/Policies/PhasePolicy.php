@@ -3,6 +3,7 @@
 namespace App\Policies;
 
 use App\Models\Phase;
+use App\Models\Project;
 use App\Models\User;
 
 class PhasePolicy
@@ -33,15 +34,22 @@ class PhasePolicy
             return true;
         }
 
-        return $phase->project->agents()->where('users.id', $user->id)->exists();
+        return $phase->project?->agents()->where('users.id', $user->id)->exists() ?? false;
     }
 
     /**
      * Determine whether the user can create models.
      */
-    public function create(User $user): bool
+    public function create(User $user, ?Project $project = null): bool
     {
-        return $user->hasPermissionTo('phases.create');
+        if (! $user->hasPermissionTo('phases.create')) {
+            return false;
+        }
+
+        return $project === null
+            || ! $user->hasRole('Commercial')
+            || $user->hasAnyRole(['Super Administrateur', 'Administrateur'])
+            || $project->agents()->where('users.id', $user->id)->exists();
     }
 
     /**
@@ -57,7 +65,7 @@ class PhasePolicy
             return true;
         }
 
-        return $phase->project->agents()->where('users.id', $user->id)->exists();
+        return $phase->project?->agents()->where('users.id', $user->id)->exists() ?? false;
     }
 
     /**
@@ -73,7 +81,7 @@ class PhasePolicy
             return true;
         }
 
-        return $phase->project->agents()->where('users.id', $user->id)->exists();
+        return $phase->project?->agents()->where('users.id', $user->id)->exists() ?? false;
     }
 
     /**

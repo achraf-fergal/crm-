@@ -42,12 +42,14 @@
         const properties = @json($properties->map(fn($p) => ['id' => $p->id, 'label' => $p->reference ?? ('Bien #' . $p->id)]));
         const transactions = @json($transactions->map(fn($t) => ['id' => $t->id, 'label' => ($t->reference ?? ('Transaction #' . $t->id)) . ($t->client ? ' — ' . ($t->client->full_name ?? '') : '')]));
         const appointments = @json($appointments->map(fn($a) => ['id' => $a->id, 'label' => ($a->reference ?? ('RDV #' . $a->id)) . ($a->client ? ' — ' . ($a->client->full_name ?? '') : '')]));
+        const projects = @json($projects->map(fn($p) => ['id' => $p->id, 'label' => $p->reference . ' — ' . $p->label]));
 
         const options = {
             'App\\Models\\Client': clients,
             'App\\Models\\Property': properties,
             'App\\Models\\Transaction': transactions,
             'App\\Models\\Appointment': appointments,
+            'App\\Models\\Project': projects,
         };
 
         const preselectedId = {{ $preselected['id'] ?? 'null' }};

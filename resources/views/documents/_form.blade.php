@@ -16,6 +16,7 @@
             <option value="App\Models\Property" {{ old('documentable_type', $preselected['type'] ?? ($document->documentable_type ?? '')) == 'App\Models\Property' ? 'selected' : '' }}>Bien immobilier</option>
             <option value="App\Models\Transaction" {{ old('documentable_type', $preselected['type'] ?? ($document->documentable_type ?? '')) == 'App\Models\Transaction' ? 'selected' : '' }}>Transaction</option>
             <option value="App\Models\Appointment" {{ old('documentable_type', $preselected['type'] ?? ($document->documentable_type ?? '')) == 'App\Models\Appointment' ? 'selected' : '' }}>Rendez-vous / Visite</option>
+            <option value="App\Models\Project" {{ old('documentable_type', $preselected['type'] ?? ($document->documentable_type ?? '')) == 'App\Models\Project' ? 'selected' : '' }}>Projet immobilier</option>
         </select>
         @error('documentable_type')<div class="invalid-feedback">{{ $message }}</div>@enderror
         @if(isset($document))
@@ -30,6 +31,9 @@
         <select name="documentable_id" id="documentable_id" class="form-select @error('documentable_id') is-invalid @enderror"
             {{ isset($document) ? 'disabled' : '' }}>
             <option value="">Choisir d'abord un type</option>
+            @if(isset($document) && $document->documentable_type === \App\Models\Project::class)
+                <option value="{{ $document->documentable_id }}" selected>{{ $document->documentable?->reference }} — {{ $document->documentable?->label }}</option>
+            @endif
         </select>
         @error('documentable_id')<div class="invalid-feedback">{{ $message }}</div>@enderror
     </div>

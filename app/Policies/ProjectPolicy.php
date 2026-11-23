@@ -65,6 +65,10 @@ class ProjectPolicy
      */
     public function delete(User $user, Project $project): bool
     {
+        if ($user->hasRole('Commercial')) {
+            return false;
+        }
+
         if (! $user->hasPermissionTo('projects.delete')) {
             return false;
         }
@@ -89,6 +93,6 @@ class ProjectPolicy
      */
     public function forceDelete(User $user, Project $project): bool
     {
-        return $user->hasPermissionTo('projects.delete');
+        return ! $user->hasRole('Commercial') && $user->hasPermissionTo('projects.delete');
     }
 }

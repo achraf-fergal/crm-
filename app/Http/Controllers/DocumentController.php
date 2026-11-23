@@ -9,6 +9,7 @@ use App\Models\Client;
 use App\Models\Document;
 use App\Models\DocumentCategory;
 use App\Models\Property;
+use App\Models\Project;
 use App\Models\Transaction;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -45,6 +46,9 @@ class DocumentController extends Controller implements HasMiddleware
                             $sq->whereHas('phase.project.agents', function ($ssq) use ($user) {
                                 $ssq->where('users.id', $user->id);
                             });
+                        })
+                        ->orWhereHasMorph('documentable', [Project::class], function ($sq) use ($user) {
+                            $sq->whereHas('agents', fn ($ssq) => $ssq->where('users.id', $user->id));
                         })
                         ->orWhereHasMorph('documentable', [Client::class], function ($sq) use ($user) {
                             $sq->where('assigned_to', $user->id)
@@ -94,6 +98,7 @@ class DocumentController extends Controller implements HasMiddleware
         $properties = Property::orderBy('reference')->get();
         $transactions = Transaction::with('client', 'property')->latest()->get();
         $appointments = Appointment::with('client', 'property')->latest()->get();
+        $projects = Project::forUser($this->currentUser())->orderBy('label')->get();
 
         $preselected = $this->preselectedParent($request);
 
@@ -103,15 +108,18 @@ class DocumentController extends Controller implements HasMiddleware
             'properties',
             'transactions',
             'appointments',
+            'projects',
             'preselected'
         ));
     }
 
     public function store(DocumentRequest $request)
     {
+        $documentable = $this->resolveDocumentable($request);
+        $this->authorize('createFor', $documentable);
+
         try {
             $file = $request->file('file');
-            $documentable = $this->resolveDocumentable($request);
 
             $path = $file->store('documents/'.strtolower(class_basename($documentable)).'s/'.$documentable->id, 'local');
 
@@ -247,6 +255,8 @@ class DocumentController extends Controller implements HasMiddleware
 
     public function download(Document $document)
     {
+        $this->authorize('view', $document);
+
         if (! Storage::disk('local')->exists($document->path)) {
             abort(404, 'Fichier introuvable.');
         }
@@ -323,6 +333,7 @@ class DocumentController extends Controller implements HasMiddleware
                     Property::class => $model->reference,
                     Transaction::class => $model->reference,
                     Appointment::class => $model->reference,
+                    Project::class => $model->reference . ' — ' . $model->label,
                     default => null,
                 };
             }

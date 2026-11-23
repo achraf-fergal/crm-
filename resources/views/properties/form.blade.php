@@ -79,7 +79,7 @@
                 <option
                     value="{{ $phase->id }}"
                     data-project-id="{{ $phase->project_id }}"
-                    {{ old('phase_id',$property->phase_id ?? '') == $phase->id ? 'selected' : '' }}>
+                    {{ old('phase_id',$property->phase_id ?? $selectedPhaseId ?? '') == $phase->id ? 'selected' : '' }}>
 
                     {{ $phase->project->label }} - {{ $phase->name }}
 

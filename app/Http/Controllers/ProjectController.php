@@ -10,6 +10,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Routing\Controllers\Middleware;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 class ProjectController extends Controller implements HasMiddleware
 {
@@ -61,14 +62,27 @@ class ProjectController extends Controller implements HasMiddleware
 
     public function create()
     {
+        $this->authorize('create', Project::class);
+
         return view('projects.create');
     }
 
     public function store(ProjectRequest $request)
     {
-        $project = Project::create($request->validated());
+        $this->authorize('create', Project::class);
+        $user = $request->user();
+        $data = $request->validated();
 
-        $project->agents()->sync($request->input('agent_ids', []));
+        if ($user->hasRole('Commercial')) {
+            unset($data['agent_ids']);
+            do {
+                $data['reference'] = 'PRJ-'.Str::upper(Str::random(12));
+            } while (Project::where('reference', $data['reference'])->exists());
+        }
+
+        $project = Project::create($data);
+
+        $project->agents()->sync($user->hasRole('Commercial') ? [$user->id] : $request->input('agent_ids', []));
 
         $this->handleImagesUpload($request, $project);
 
@@ -91,7 +105,7 @@ class ProjectController extends Controller implements HasMiddleware
         ]);
 
         return redirect()
-            ->route('projects.index')
+            ->route($user->hasRole('Commercial') ? 'projects.show' : 'projects.index', $user->hasRole('Commercial') ? $project : [])
             ->with('success', 'Projet créé avec succès.');
     }
 
@@ -101,6 +115,8 @@ class ProjectController extends Controller implements HasMiddleware
 
         $project->load([
             'images',
+            'phases.properties.propertyStatus',
+            'documents.category',
             'apiConnections' => fn ($q) => $q->withCount(['properties', 'statusSyncs'])->with(['createdBy', 'publishedBy'])->latest(),
         ]);
 
@@ -122,9 +138,16 @@ class ProjectController extends Controller implements HasMiddleware
 
         $original = $project->getOriginal();
 
-        $project->update($request->validated());
+        $user = $request->user();
+        $data = $request->validated();
+        if ($user->hasRole('Commercial')) {
+            unset($data['reference'], $data['agent_ids']);
+        }
+        $project->update($data);
 
-        $project->agents()->sync($request->input('agent_ids', []));
+        if (! $user->hasRole('Commercial')) {
+            $project->agents()->sync($request->input('agent_ids', []));
+        }
 
         if ($request->filled('delete_images')) {
 
@@ -180,7 +203,7 @@ class ProjectController extends Controller implements HasMiddleware
         ]);
 
         return redirect()
-            ->route('projects.index')
+            ->route($user->hasRole('Commercial') ? 'projects.show' : 'projects.index', $user->hasRole('Commercial') ? $project : [])
             ->with('success', 'Projet modifié avec succès.');
     }
 
@@ -226,6 +249,10 @@ class ProjectController extends Controller implements HasMiddleware
 
     public function destroyImage(ProjectImage $image)
     {
+        $image->loadMissing('project');
+        abort_unless($image->project, 404);
+        $this->authorize('update', $image->project);
+
         Storage::disk('public')->delete($image->path);
 
         $image->delete();

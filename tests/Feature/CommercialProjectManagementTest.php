@@ -1,0 +1,215 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Phase;
+use App\Models\Project;
+use App\Models\ProjectApiConnection;
+use App\Models\Property;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+class CommercialProjectManagementTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $commercial;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->commercial = User::factory()->create([
+            'status' => true,
+            'mfa_enabled' => false,
+            'email_verified_at' => now(),
+        ]);
+        $this->commercial->assignRole(Role::findOrCreate('Commercial', 'web'));
+    }
+
+    private function projectPayload(array $overrides = []): array
+    {
+        return array_merge([
+            'label' => 'Résidence Commerciale',
+            'opening_date' => '2026-12-01',
+            'address' => '12 avenue Hassan II',
+            'city' => 'Casablanca',
+            'description' => 'Projet de test commercial',
+            'status' => '1',
+            'is_published' => '1',
+            'published_at' => '2026-12-01T10:00',
+            'is_featured' => '1',
+        ], $overrides);
+    }
+
+    public function test_commercial_creates_project_and_is_assigned_automatically(): void
+    {
+        $this->actingAs($this->commercial)->get(route('projects.create'))
+            ->assertOk()
+            ->assertSee('La référence sera générée automatiquement.')
+            ->assertDontSee('agent_ids');
+
+        $response = $this->actingAs($this->commercial)->post(route('projects.store'), $this->projectPayload());
+
+        $project = Project::where('label', 'Résidence Commerciale')->firstOrFail();
+        $response->assertRedirect(route('projects.show', $project));
+        $this->assertStringStartsWith('PRJ-', $project->reference);
+        $this->assertTrue($project->agents()->whereKey($this->commercial->id)->exists());
+        $this->assertSame(1, $project->agents()->count());
+        $this->actingAs($this->commercial)->get(route('projects.show', $project))
+            ->assertOk()
+            ->assertSee('Phases et appartements')
+            ->assertSee('Documents du projet')
+            ->assertSee('Maquette API Connections');
+    }
+
+    public function test_commercial_edits_business_fields_without_changing_reference_or_assignments(): void
+    {
+        $project = Project::factory()->create();
+        $project->agents()->attach($this->commercial);
+        $originalReference = $project->reference;
+
+        $response = $this->actingAs($this->commercial)->put(route('projects.update', $project), $this->projectPayload([
+            'label' => 'Projet modifié',
+            'address' => 'Nouvelle adresse',
+            'city' => 'Rabat',
+            'description' => 'Nouvelle description',
+            'status' => '0',
+            'is_published' => '0',
+            'is_featured' => '0',
+        ]));
+
+        $response->assertRedirect(route('projects.show', $project));
+        $project->refresh();
+        $this->assertSame($originalReference, $project->reference);
+        $this->assertSame('Projet modifié', $project->label);
+        $this->assertSame('Nouvelle adresse', $project->address);
+        $this->assertSame('Rabat', $project->city);
+        $this->assertFalse($project->status);
+        $this->assertSame([$this->commercial->id], $project->agents()->pluck('users.id')->all());
+    }
+
+    public function test_commercial_cannot_access_or_edit_an_unassigned_project(): void
+    {
+        $assigned = Project::factory()->create(['label' => 'Mon projet assigné']);
+        $assigned->agents()->attach($this->commercial);
+        $project = Project::factory()->create();
+
+        $this->actingAs($this->commercial)->get(route('projects.index'))
+            ->assertOk()->assertSee('Mon projet assigné')->assertDontSee($project->label);
+        $this->actingAs($this->commercial)->get(route('projects.show', $project))->assertForbidden();
+        $this->actingAs($this->commercial)->put(route('projects.update', $project), $this->projectPayload())->assertForbidden();
+    }
+
+    public function test_commercial_cannot_assign_other_users_or_change_project_reference(): void
+    {
+        $project = Project::factory()->create();
+        $project->agents()->attach($this->commercial);
+        $otherCommercial = User::factory()->create(['status' => true]);
+        $otherCommercial->assignRole('Commercial');
+
+        $this->actingAs($this->commercial)
+            ->put(route('projects.update', $project), $this->projectPayload([
+                'reference' => 'HIJACKED-REF',
+                'agent_ids' => [$otherCommercial->id],
+            ]))
+            ->assertSessionHasErrors(['reference', 'agent_ids']);
+
+        $this->assertSame($project->reference, $project->fresh()->reference);
+        $this->assertSame([$this->commercial->id], $project->agents()->pluck('users.id')->all());
+        $this->actingAs($this->commercial)->delete(route('projects.destroy', $project))->assertForbidden();
+    }
+
+    public function test_commercial_can_manage_properties_and_phases_in_assigned_projects(): void
+    {
+        $project = Project::factory()->create();
+        $project->agents()->attach($this->commercial);
+        $phase = Phase::factory()->create(['project_id' => $project->id, 'status' => true]);
+        $property = Property::factory()->create(['phase_id' => $phase->id]);
+        $phaseTwo = Phase::factory()->create(['project_id' => $project->id, 'status' => true]);
+        $propertyTwo = Property::factory()->create(['phase_id' => $phaseTwo->id]);
+        $unassignedProperty = Property::factory()->create();
+
+        $this->actingAs($this->commercial)->get(route('properties.edit', $property))->assertOk();
+        $this->actingAs($this->commercial)->get(route('phases.edit', $phase))->assertOk();
+        $this->actingAs($this->commercial)->get(route('properties.index'))
+            ->assertOk()
+            ->assertSee($property->reference)
+            ->assertSee($propertyTwo->reference)
+            ->assertDontSee($unassignedProperty->reference);
+        $this->assertTrue(Gate::forUser($this->commercial)->allows('update', $property));
+        $this->assertTrue(Gate::forUser($this->commercial)->allows('update', $phase));
+    }
+
+    public function test_commercial_cannot_manage_properties_in_unassigned_projects(): void
+    {
+        $phase = Phase::factory()->create();
+        $property = Property::factory()->create(['phase_id' => $phase->id]);
+
+        $this->actingAs($this->commercial)->get(route('properties.edit', $property))->assertForbidden();
+        $this->assertFalse(Gate::forUser($this->commercial)->allows('update', $property));
+    }
+
+    public function test_commercial_can_create_multiple_maquette_connections_for_assigned_project_only(): void
+    {
+        $project = Project::factory()->create();
+        $project->agents()->attach($this->commercial);
+
+        foreach (['Maquette principale', 'Maquette secondaire'] as $name) {
+            $this->actingAs($this->commercial)->post(route('projects.api-connections.store', $project), [
+                'name' => $name,
+                'base_url' => 'https://example.test/'.Str::slug($name),
+                'token' => 'private-token-'.$name,
+            ])->assertRedirect(route('projects.show', $project));
+        }
+
+        $this->assertCount(2, $project->apiConnections);
+        $this->assertDatabaseHas('project_api_connections', ['project_id' => $project->id, 'name' => 'Maquette principale']);
+        $first = $project->apiConnections()->where('name', 'Maquette principale')->firstOrFail();
+        $second = $project->apiConnections()->where('name', 'Maquette secondaire')->firstOrFail();
+
+        Http::fake(fn ($request) => str_contains($request->url(), 'maquette-secondaire')
+            ? Http::response([], 401)
+            : Http::response([], 200));
+        $this->actingAs($this->commercial)->post(route('projects.api-connections.test', [$project, $first]))
+            ->assertRedirect(route('projects.show', $project));
+        $this->actingAs($this->commercial)->post(route('projects.api-connections.publish', [$project, $first]))
+            ->assertRedirect(route('projects.show', $project));
+        $this->actingAs($this->commercial)->post(route('projects.api-connections.pause', [$project, $first]))
+            ->assertRedirect(route('projects.show', $project));
+
+        $this->actingAs($this->commercial)->post(route('projects.api-connections.test', [$project, $second]))
+            ->assertRedirect(route('projects.show', $project));
+        $this->assertSame('failed', $second->fresh()->health_status);
+
+        $this->actingAs($this->commercial)->post(route('projects.api-connections.archive', [$project, $second]))
+            ->assertRedirect(route('projects.show', $project));
+        $this->assertSame(ProjectApiConnection::PUBLICATION_PAUSED, $first->fresh()->publication_status);
+        $this->assertSame(ProjectApiConnection::PUBLICATION_ARCHIVED, $second->fresh()->publication_status);
+
+        $unassigned = Project::factory()->create();
+        $foreignConnection = ProjectApiConnection::create([
+            'project_id' => $unassigned->id,
+            'name' => 'Foreign connection',
+            'base_url' => 'https://example.test/foreign',
+            'created_by' => $this->commercial->id,
+        ]);
+        $this->actingAs($this->commercial)->get(route('projects.api-connections.edit', [$unassigned, $foreignConnection]))
+            ->assertForbidden();
+        $this->actingAs($this->commercial)->post(route('projects.api-connections.store', $unassigned), [
+            'name' => 'Forbidden', 'base_url' => 'https://example.test/forbidden',
+        ])->assertForbidden();
+    }
+
+    public function test_administrator_keeps_global_project_access(): void
+    {
+        $admin = $this->superAdmin(['mfa_enabled' => false, 'status' => true]);
+        $project = Project::factory()->create();
+
+        $this->actingAs($admin)->get(route('projects.show', $project))->assertOk();
+    }
+}

@@ -17,7 +17,7 @@
 
                 <option
                     value="{{ $project->id }}"
-                    {{ old('project_id', $phase->project_id ?? '') == $project->id ? 'selected' : '' }}>
+                    {{ old('project_id', $phase->project_id ?? $selectedProjectId ?? '') == $project->id ? 'selected' : '' }}>
 
                     {{ $project->label }}
 

@@ -146,6 +146,10 @@ class PropertyController extends Controller implements HasMiddleware
     {
         $user = $this->authenticatedUser($request);
         $projectQuery = Project::forUser($user);
+        $selectedPhaseId = $request->query('phase_id');
+        if ($selectedPhaseId) {
+            abort_unless(Phase::whereIn('project_id', $projectQuery->select('id'))->whereKey($selectedPhaseId)->exists(), 404);
+        }
 
         $phases = Phase::with('project')
             ->whereIn('project_id', $projectQuery->select('id'))
@@ -170,7 +174,8 @@ class PropertyController extends Controller implements HasMiddleware
                 'phases',
                 'propertyTypes',
                 'propertyStatuses',
-                'apiConnections'
+                'apiConnections',
+                'selectedPhaseId'
             )
         );
     }
@@ -179,6 +184,8 @@ class PropertyController extends Controller implements HasMiddleware
     {
         $user = $this->authenticatedUser($request);
         $data = $request->validated();
+        $phase = Phase::with('project')->findOrFail($data['phase_id']);
+        $this->authorize('create', [Property::class, $phase]);
 
         $dynamicFields = [];
 
@@ -197,6 +204,17 @@ class PropertyController extends Controller implements HasMiddleware
         }
 
         $data['dynamic_fields'] = $dynamicFields;
+        if (filled($data['maquette_reference'] ?? null) && empty($data['maquette_api_connection_id'])) {
+            $connectionIds = ProjectApiConnection::query()
+                ->where('project_id', $phase->project_id)
+                ->whereNull('archived_at')
+                ->where('publication_status', '!=', 'archived')
+                ->limit(2)
+                ->pluck('id');
+            if ($connectionIds->count() === 1) {
+                $data['maquette_api_connection_id'] = $connectionIds->first();
+            }
+        }
 
         $property = Property::create($data);
 
@@ -329,6 +347,19 @@ class PropertyController extends Controller implements HasMiddleware
         }
 
         $data['dynamic_fields'] = $dynamicFields;
+
+        $targetPhase = Phase::findOrFail($data['phase_id']);
+        if (filled($data['maquette_reference'] ?? null) && empty($data['maquette_api_connection_id'])) {
+            $connectionIds = ProjectApiConnection::query()
+                ->where('project_id', $targetPhase->project_id)
+                ->whereNull('archived_at')
+                ->where('publication_status', '!=', 'archived')
+                ->limit(2)
+                ->pluck('id');
+            if ($connectionIds->count() === 1) {
+                $data['maquette_api_connection_id'] = $connectionIds->first();
+            }
+        }
 
         $oldStatusId = $property->property_status_id;
         $property->update($data);
@@ -753,6 +784,10 @@ class PropertyController extends Controller implements HasMiddleware
     }
     public function destroyImage(PropertyImage $image)
     {
+        $image->loadMissing('property.phase.project');
+        abort_unless($image->property, 404);
+        $this->authorize('update', $image->property);
+
         Storage::disk('public')->delete($image->path);
 
         $image->delete();

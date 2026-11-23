@@ -295,7 +295,7 @@ class MaquetteApiService
         $baseUrl = rtrim((string) $connection->base_url, '/');
         if ($baseUrl === '') {
             $connection->update([
-                'health_status' => 'error',
+                'health_status' => 'failed',
                 'last_tested_at' => now(),
                 'last_error_code' => 'missing_base_url',
                 'last_error_message' => 'L\'URL de base n\'est pas configurée.',
@@ -313,7 +313,7 @@ class MaquetteApiService
             $baseUrl = MaquetteUrlValidator::validate($baseUrl);
         } catch (InvalidArgumentException $e) {
             $connection->update([
-                'health_status' => 'error',
+                'health_status' => 'failed',
                 'last_tested_at' => now(),
                 'last_error_code' => 'invalid_url',
                 'last_error_message' => $e->getMessage(),
@@ -370,7 +370,7 @@ class MaquetteApiService
             $message = 'Impossible de joindre le serveur Maquette (délai dépassé ou connexion refusée).';
 
             $connection->update([
-                'health_status' => 'error',
+                'health_status' => 'failed',
                 'last_tested_at' => now(),
                 'last_error_code' => $code,
                 'last_error_message' => $message,
@@ -390,7 +390,7 @@ class MaquetteApiService
             $code = 'auth_failed';
             $message = 'Identifiants ou token rejetés par le serveur Maquette (' . $status . ').';
             $connection->update([
-                'health_status' => 'error',
+                'health_status' => 'failed',
                 'last_tested_at' => now(),
                 'last_error_code' => $code,
                 'last_error_message' => $message,
@@ -408,7 +408,7 @@ class MaquetteApiService
             $code = 'server_error';
             $message = 'Le serveur Maquette a renvoyé une erreur interne (' . $status . ').';
             $connection->update([
-                'health_status' => 'error',
+                'health_status' => 'failed',
                 'last_tested_at' => now(),
                 'last_error_code' => $code,
                 'last_error_message' => $message,
@@ -442,7 +442,7 @@ class MaquetteApiService
         $code = 'http_error';
         $message = 'Le serveur Maquette a renvoyé le statut HTTP ' . $status . '.';
         $connection->update([
-            'health_status' => 'error',
+            'health_status' => 'failed',
             'last_tested_at' => now(),
             'last_error_code' => $code,
             'last_error_message' => $message,
@@ -471,7 +471,7 @@ class MaquetteApiService
             ]);
         } else {
             $connection->update([
-                'health_status' => 'error',
+                'health_status' => 'failed',
                 'last_error_code' => $code,
                 'last_error_message' => $message,
             ]);

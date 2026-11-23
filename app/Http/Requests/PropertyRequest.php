@@ -5,6 +5,7 @@ namespace App\Http\Requests;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use App\Models\Phase;
+use App\Models\ProjectApiConnection;
 
 class PropertyRequest extends FormRequest
 {
@@ -70,6 +71,21 @@ class PropertyRequest extends FormRequest
                     ->where('project_id', $phase?->project_id ?? 0)
                     ->whereNull('archived_at')
                     ->where('publication_status', '!=', 'archived'),
+                function ($attribute, $value, $fail) use ($phase) {
+                    if (blank($this->input('maquette_reference')) || filled($value) || ! $phase) {
+                        return;
+                    }
+
+                    $count = ProjectApiConnection::query()
+                        ->where('project_id', $phase->project_id)
+                        ->whereNull('archived_at')
+                        ->where('publication_status', '!=', 'archived')
+                        ->count();
+
+                    if ($count > 1) {
+                        $fail('Sélectionnez la connexion Maquette exacte pour ce projet.');
+                    }
+                },
             ],
 
             'title' => [

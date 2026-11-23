@@ -6,6 +6,7 @@ use App\Models\Appointment;
 use App\Models\Client;
 use App\Models\Document;
 use App\Models\Property;
+use App\Models\Project;
 use App\Models\Transaction;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
@@ -139,6 +140,10 @@ class DocumentPolicy
 
         if ($resource instanceof Property) {
             return $this->canAccessProperty($user, $resource);
+        }
+
+        if ($resource instanceof Project) {
+            return $resource->agents()->where('users.id', $userId)->exists();
         }
 
         if ($resource instanceof Appointment) {

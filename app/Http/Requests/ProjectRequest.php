@@ -15,14 +15,12 @@ class ProjectRequest extends FormRequest
     public function rules(): array
     {
         $project = $this->route('project');
+        $commercial = $this->user()?->hasRole('Commercial') ?? false;
 
         return [
 
-            'reference' => [
-                'required',
-                'string',
-                'max:50',
-                Rule::unique('projects', 'reference')->ignore($project),
+            'reference' => $commercial ? ['prohibited'] : [
+                'required', 'string', 'max:50', Rule::unique('projects', 'reference')->ignore($project),
             ],
 
             'label' => 'required|string|max:255',
@@ -41,8 +39,8 @@ class ProjectRequest extends FormRequest
             'published_at' => 'nullable|date',
             'is_featured' => 'nullable|boolean',
 
-            'agent_ids' => 'nullable|array',
-            'agent_ids.*' => 'exists:users,id',
+            'agent_ids' => $commercial ? ['prohibited'] : ['nullable', 'array'],
+            'agent_ids.*' => $commercial ? ['prohibited'] : ['exists:users,id'],
 
             'images' => 'nullable|array',
             'images.*' => 'image|mimes:jpg,jpeg,png,webp|max:4096',

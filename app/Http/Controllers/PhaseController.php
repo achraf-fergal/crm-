@@ -33,7 +33,7 @@ class PhaseController extends Controller implements HasMiddleware
         $projectId = $request->project_id;
         $status = $request->status;
 
-        $projects = Project::where('status', true)
+        $projects = Project::forUser(auth()->user())->where('status', true)
             ->orderBy('label')
             ->get(['id', 'label']);
 
@@ -66,11 +66,12 @@ class PhaseController extends Controller implements HasMiddleware
      */
     public function create()
     {
-        $projects = Project::where('status', true)
+        $projects = Project::forUser(auth()->user())->where('status', true)
             ->orderBy('label')
             ->get();
+        $selectedProjectId = request()->query('project_id');
 
-        return view('phases.create', compact('projects'));
+        return view('phases.create', compact('projects', 'selectedProjectId'));
     }
 
     /**
@@ -78,7 +79,10 @@ class PhaseController extends Controller implements HasMiddleware
      */
     public function store(PhaseRequest $request)
     {
-        $phase = Phase::create($request->validated());
+        $data = $request->validated();
+        $project = Project::findOrFail($data['project_id']);
+        $this->authorize('create', [Phase::class, $project]);
+        $phase = Phase::create($data);
 
         $risk = AuditLog::riskLevel('phase_created');
 
@@ -122,7 +126,7 @@ class PhaseController extends Controller implements HasMiddleware
     {
         $this->authorize('update', $phase);
 
-        $projects = Project::where('status', true)
+        $projects = Project::forUser(auth()->user())->where('status', true)
             ->orderBy('label')
             ->get();
 
@@ -137,8 +141,10 @@ class PhaseController extends Controller implements HasMiddleware
         $this->authorize('update', $phase);
 
         $original = $phase->getOriginal();
-
-        $phase->update($request->validated());
+        $data = $request->validated();
+        $destination = Project::findOrFail($data['project_id']);
+        $this->authorize('create', [Phase::class, $destination]);
+        $phase->update($data);
 
         $risk = AuditLog::riskLevel('phase_updated');
 

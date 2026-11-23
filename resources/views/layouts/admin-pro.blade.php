@@ -1092,7 +1092,7 @@ $isDark = $currentTheme === 'dark';
                 </button>
                 <ul class="submenu {{ request()->routeIs('projects.*','phases.*','property-types.*','property-statuses.*') ? 'open' : '' }}">
                     @can('property-types.view')<li><a class="{{ request()->routeIs('property-types.*') ? 'active' : '' }}" href="{{ route('property-types.index') }}">Types de biens</a></li>@endcan
-                    @can('projects.view')<li><a class="{{ request()->routeIs('projects.*') ? 'active' : '' }}" href="{{ route('projects.index') }}">Projets</a></li>@endcan
+                    @can('projects.view')<li><a class="{{ request()->routeIs('projects.*') ? 'active' : '' }}" href="{{ route('projects.index') }}">{{ auth()->user()->hasRole('Commercial') ? 'Mes Projets' : 'Projets' }}</a></li>@endcan
                     @can('phases.view')<li><a class="{{ request()->routeIs('phases.*') ? 'active' : '' }}" href="{{ route('phases.index') }}">Tranches</a></li>@endcan
                     @can('property-statuses.view')<li><a class="{{ request()->routeIs('property-statuses.*') ? 'active' : '' }}" href="{{ route('property-statuses.index') }}">Statuts</a></li>@endcan
                 </ul>
