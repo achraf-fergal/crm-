@@ -141,6 +141,17 @@
 
 <div class="container-fluid project-show-page">
 
+    <div class="d-flex flex-wrap justify-content-end gap-2 mb-3">
+        @can('project-api-connections.view')
+            <a class="btn btn-outline-success" href="{{ route('commercial.projects.maquette-connections.index', $project) }}">
+                <i class="bi bi-diagram-3 me-1"></i> Gérer Maquette API
+            </a>
+        @endcan
+        <a class="btn btn-outline-primary" href="{{ route('properties.index', ['project_id' => $project->id]) }}">
+            <i class="bi bi-houses me-1"></i> Gérer les appartements
+        </a>
+    </div>
+
     <div class="mb-3">
         <a href="{{ route('projects.index') }}" class="btn-back">
             <i class="bi bi-arrow-left"></i>

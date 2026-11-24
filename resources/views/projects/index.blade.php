@@ -219,7 +219,7 @@
 
         @can('projects.create')
 
-        <a href="{{ route('projects.create') }}"
+        <a href="{{ auth()->user()->hasRole('Commercial') ? route('commercial.projects.create') : route('projects.create') }}"
            class="btn-add-new">
 
             <i class="bi bi-plus-circle"></i>
@@ -352,6 +352,20 @@
                                 </a>
 
                                 @endcan
+
+                                @can('project-api-connections.view')
+                                <a href="{{ route('commercial.projects.maquette-connections.index', $project) }}"
+                                   class="btn btn-sm btn-outline-success"
+                                   title="Configurer Maquette API" aria-label="Configurer Maquette API">
+                                    <i class="bi bi-diagram-3"></i>
+                                </a>
+                                @endcan
+
+                                <a href="{{ route('properties.index', ['project_id' => $project->id]) }}"
+                                   class="btn btn-sm btn-outline-primary"
+                                   title="Gérer les appartements" aria-label="Gérer les appartements">
+                                    <i class="bi bi-houses"></i>
+                                </a>
 
                                 @can('projects.delete')
 

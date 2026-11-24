@@ -10,6 +10,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -190,6 +191,13 @@ class CommercialProjectManagementTest extends TestCase
             ->assertRedirect(route('projects.show', $project));
         $this->assertSame(ProjectApiConnection::PUBLICATION_PAUSED, $first->fresh()->publication_status);
         $this->assertSame(ProjectApiConnection::PUBLICATION_ARCHIVED, $second->fresh()->publication_status);
+        $this->actingAs($this->commercial)
+            ->put(route('commercial.projects.maquette-connections.update', [$project, $second]), [
+                'name' => 'Archived connection',
+                'base_url' => 'https://example.test/archived',
+            ])
+            ->assertRedirect(route('commercial.projects.maquette-connections.index', $project))
+            ->assertSessionHas('error');
 
         $unassigned = Project::factory()->create();
         $foreignConnection = ProjectApiConnection::create([
@@ -211,5 +219,72 @@ class CommercialProjectManagementTest extends TestCase
         $project = Project::factory()->create();
 
         $this->actingAs($admin)->get(route('projects.show', $project))->assertOk();
+        $this->actingAs($admin)->get(route('commercial.projects.maquette-connections.index', $project))->assertOk();
+    }
+
+    public function test_dedicated_commercial_project_creation_assigns_creator_and_redirects_to_api_page(): void
+    {
+        $this->actingAs($this->commercial)->get(route('commercial.projects.create'))
+            ->assertOk()->assertSee('Nouveau projet immobilier');
+
+        $response = $this->actingAs($this->commercial)->post(route('commercial.projects.store'), $this->projectPayload([
+            'created_by' => 99999,
+        ]));
+
+        $project = Project::where('label', 'Résidence Commerciale')->firstOrFail();
+        $response->assertRedirect(route('commercial.projects.maquette-connections.index', $project));
+        $this->assertTrue($project->agents()->whereKey($this->commercial->id)->exists());
+        $this->assertSame(1, $project->agents()->count());
+        $this->assertCount(0, $project->apiConnections);
+    }
+
+    public function test_dedicated_api_page_manages_multiple_isolated_encrypted_connections(): void
+    {
+        $project = Project::factory()->create();
+        $project->agents()->attach($this->commercial);
+        $otherProject = Project::factory()->create();
+
+        $this->actingAs($this->commercial)
+            ->get(route('commercial.projects.maquette-connections.index', $project))
+            ->assertOk()->assertSee('+ Ajouter une connexion Maquette');
+
+        foreach ([['Maquette A', 'a-secret-token'], ['Maquette B', 'b-secret-token']] as [$name, $token]) {
+            $this->actingAs($this->commercial)->post(route('commercial.projects.maquette-connections.store', $project), [
+                'name' => $name,
+                'provider' => 'maquette',
+                'base_url' => 'https://example.test/'.Str::slug($name),
+                'status_url' => 'https://example.test/status/'.Str::slug($name),
+                'endpoint_mode' => 'v1',
+                'token' => $token,
+            ])->assertRedirect(route('commercial.projects.maquette-connections.index', $project));
+        }
+
+        $this->assertCount(2, $project->apiConnections);
+        $storedCredentials = DB::table('project_api_connections')->where('project_id', $project->id)->pluck('credentials')->implode('|');
+        $this->assertStringNotContainsString('a-secret-token', $storedCredentials);
+        $this->assertStringNotContainsString('b-secret-token', $storedCredentials);
+        $connectionA = $project->apiConnections()->where('name', 'Maquette A')->firstOrFail();
+        $this->assertSame('a-secret-token', $connectionA->credentials['token']);
+
+        $this->actingAs($this->commercial)->put(route('commercial.projects.maquette-connections.update', [$project, $connectionA]), [
+            'name' => 'Maquette A',
+            'provider' => 'maquette',
+            'base_url' => $connectionA->base_url,
+            'status_url' => $connectionA->status_url,
+            'endpoint_mode' => 'v1',
+            'token' => '',
+        ])->assertRedirect(route('commercial.projects.maquette-connections.index', $project));
+        $connectionA->refresh();
+        $this->assertSame('a-secret-token', $connectionA->credentials['token']);
+        $this->assertSame('unknown', $connectionA->health_status);
+
+        Http::fake(fn () => Http::response([], 401));
+        $this->actingAs($this->commercial)->post(route('commercial.projects.maquette-connections.publish', [$project, $connectionA]))
+            ->assertRedirect(route('commercial.projects.maquette-connections.index', $project));
+        $this->assertSame(ProjectApiConnection::PUBLICATION_DRAFT, $connectionA->fresh()->publication_status);
+
+        $this->actingAs($this->commercial)->get(route('commercial.projects.maquette-connections.index', $project))
+            ->assertOk()->assertDontSee('a-secret-token')->assertDontSee('b-secret-token');
+        $this->actingAs($this->commercial)->get(route('commercial.projects.maquette-connections.index', $otherProject))->assertForbidden();
     }
 }

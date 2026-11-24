@@ -22,7 +22,19 @@ class ProjectApiConnectionController extends Controller
     {
         $this->authorize('viewAny', [ProjectApiConnection::class, $project]);
 
-        return redirect()->route('projects.show', $project);
+        return redirect()->route('commercial.projects.maquette-connections.index', $project);
+    }
+
+    public function manage(Project $project)
+    {
+        $this->authorize('viewAny', [ProjectApiConnection::class, $project]);
+
+        $connections = $project->apiConnections()
+            ->withCount(['properties', 'statusSyncs'])
+            ->latest()
+            ->get();
+
+        return view('commercial.projects.maquette-connections.index', compact('project', 'connections'));
     }
 
     public function store(Request $request, Project $project): RedirectResponse|JsonResponse
@@ -78,11 +90,18 @@ class ProjectApiConnectionController extends Controller
             return response()->json([
                 'success' => true,
                 'message' => 'Connexion API créée avec succès.',
-                'connection' => $connection,
+                'connection' => [
+                    'id' => $connection->id,
+                    'name' => $connection->name,
+                    'provider' => $connection->provider,
+                    'publication_status' => $connection->publication_status,
+                    'health_status' => $connection->health_status,
+                    'has_credentials' => ! empty($connection->credentials),
+                ],
             ]);
         }
 
-        return redirect()->route('projects.show', $project)
+        return redirect()->route($this->pageRouteName(), $project)
             ->with('success', 'Connexion API ajoutée avec succès en mode brouillon.');
     }
 
@@ -108,7 +127,12 @@ class ProjectApiConnectionController extends Controller
         $this->ensureBelongsToProject($project, $api_connection);
         $this->authorize('update', $api_connection);
 
-        if ($api_connection->isArchived()) {
+        if ($api_connection->isArchived() && ! $request->wantsJson()) {
+            return redirect()->route($this->pageRouteName(), $project)
+                ->with('error', 'Cette connexion est archivée et ne peut pas être modifiée. Créez une nouvelle connexion Maquette.');
+        }
+
+        if ($api_connection->isArchived() && $request->wantsJson()) {
             abort(422, 'Une connexion archivée ne peut pas être modifiée.');
         }
 
@@ -144,6 +168,9 @@ class ProjectApiConnectionController extends Controller
             'status_url' => $statusUrl,
             'endpoint_mode' => $validated['endpoint_mode'] ?? $api_connection->endpoint_mode,
             'credentials' => $credentials,
+            'health_status' => 'unknown',
+            'last_error_code' => null,
+            'last_error_message' => null,
         ]);
 
         $this->audit('project_api_connection_updated', "Mise à jour de la connexion API Maquette : {$api_connection->name}", [
@@ -156,11 +183,18 @@ class ProjectApiConnectionController extends Controller
             return response()->json([
                 'success' => true,
                 'message' => 'Connexion API mise à jour avec succès.',
-                'connection' => $api_connection,
+                'connection' => [
+                    'id' => $api_connection->id,
+                    'name' => $api_connection->name,
+                    'provider' => $api_connection->provider,
+                    'publication_status' => $api_connection->publication_status,
+                    'health_status' => $api_connection->health_status,
+                    'has_credentials' => ! empty($api_connection->credentials),
+                ],
             ]);
         }
 
-        return redirect()->route('projects.show', $project)
+        return redirect()->route($this->pageRouteName(), $project)
             ->with('success', 'Connexion API mise à jour avec succès.');
     }
 
@@ -183,11 +217,11 @@ class ProjectApiConnectionController extends Controller
         }
 
         if ($result['success']) {
-            return redirect()->route('projects.show', $project)
+            return redirect()->route($this->pageRouteName(), $project)
                 ->with('success', "Test de connexion réussi pour « {$api_connection->name} ».");
         }
 
-        return redirect()->route('projects.show', $project)
+        return redirect()->route($this->pageRouteName(), $project)
             ->with('error', "Échec du test de connexion pour « {$api_connection->name} » : " . ($result['error_message'] ?? 'Erreur inconnue.'));
     }
 
@@ -197,7 +231,7 @@ class ProjectApiConnectionController extends Controller
         $this->authorize('publish', $api_connection);
 
         if ($api_connection->isArchived()) {
-            return redirect()->route('projects.show', $project)
+            return redirect()->route($this->pageRouteName(), $project)
                 ->with('error', 'Une connexion archivée ne peut pas être publiée.');
         }
 
@@ -205,7 +239,7 @@ class ProjectApiConnectionController extends Controller
         if ($api_connection->health_status !== 'healthy') {
             $testResult = $service->testConnection($api_connection);
             if (! $testResult['success']) {
-                return redirect()->route('projects.show', $project)
+                return redirect()->route($this->pageRouteName(), $project)
                     ->with('error', 'La connexion ne peut pas être publiée car le test de santé a échoué : ' . ($testResult['error_message'] ?? 'Erreur.'));
             }
         }
@@ -228,7 +262,7 @@ class ProjectApiConnectionController extends Controller
             ]);
         }
 
-        return redirect()->route('projects.show', $project)
+        return redirect()->route($this->pageRouteName(), $project)
             ->with('success', "La connexion « {$api_connection->name} » est maintenant publiée et active.");
     }
 
@@ -238,7 +272,7 @@ class ProjectApiConnectionController extends Controller
         $this->authorize('pause', $api_connection);
 
         if ($api_connection->isArchived()) {
-            return redirect()->route('projects.show', $project)
+            return redirect()->route($this->pageRouteName(), $project)
                 ->with('error', 'Une connexion archivée ne peut pas être suspendue.');
         }
 
@@ -258,7 +292,7 @@ class ProjectApiConnectionController extends Controller
             ]);
         }
 
-        return redirect()->route('projects.show', $project)
+        return redirect()->route($this->pageRouteName(), $project)
             ->with('warning', "La connexion « {$api_connection->name} » a été suspendue.");
     }
 
@@ -284,7 +318,7 @@ class ProjectApiConnectionController extends Controller
             ]);
         }
 
-        return redirect()->route('projects.show', $project)
+        return redirect()->route($this->pageRouteName(), $project)
             ->with('info', "La connexion « {$api_connection->name} » a été archivée.");
     }
 
@@ -298,7 +332,7 @@ class ProjectApiConnectionController extends Controller
             if ($request->wantsJson()) {
                 return response()->json(['success' => false, 'message' => $msg], 422);
             }
-            return redirect()->route('projects.show', $project)->with('error', $msg);
+            return redirect()->route($this->pageRouteName(), $project)->with('error', $msg);
         }
 
         $name = $api_connection->name;
@@ -314,7 +348,7 @@ class ProjectApiConnectionController extends Controller
             return response()->json(['success' => true, 'message' => 'Connexion supprimée avec succès.']);
         }
 
-        return redirect()->route('projects.show', $project)->with('success', "La connexion « {$name} » a été supprimée.");
+        return redirect()->route($this->pageRouteName(), $project)->with('success', "La connexion « {$name} » a été supprimée.");
     }
 
     private function ensureBelongsToProject(Project $project, ProjectApiConnection $connection): void
@@ -322,6 +356,13 @@ class ProjectApiConnectionController extends Controller
         if ((int) $connection->project_id !== (int) $project->id) {
             abort(404, 'Connexion introuvable pour ce projet.');
         }
+    }
+
+    private function pageRouteName(): string
+    {
+        return request()->routeIs('commercial.projects.maquette-connections.*')
+            ? 'commercial.projects.maquette-connections.index'
+            : 'projects.show';
     }
 
     private function audit(string $action, string $description, array $details): void

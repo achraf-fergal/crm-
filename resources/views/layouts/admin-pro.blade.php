@@ -1084,13 +1084,13 @@ $isDark = $currentTheme === 'dark';
             @endif
 
             @if(auth()->user()->can('property-types.view') || auth()->user()->can('projects.view') || auth()->user()->can('phases.view') || auth()->user()->can('property-statuses.view'))
-            <li class="has-submenu {{ request()->routeIs('projects.*','phases.*','property-types.*','property-statuses.*') ? 'open' : '' }}">
+            <li class="has-submenu {{ request()->routeIs('projects.*','commercial.projects.*','phases.*','property-types.*','property-statuses.*') ? 'open' : '' }}">
                 <button type="button" onclick="toggleSubmenu(this)">
                     <i class="ri-building-2-line"></i>
                     <span>Immobilier</span>
                     <i class="ri-arrow-right-s-line chevron"></i>
                 </button>
-                <ul class="submenu {{ request()->routeIs('projects.*','phases.*','property-types.*','property-statuses.*') ? 'open' : '' }}">
+                <ul class="submenu {{ request()->routeIs('projects.*','commercial.projects.*','phases.*','property-types.*','property-statuses.*') ? 'open' : '' }}">
                     @can('property-types.view')<li><a class="{{ request()->routeIs('property-types.*') ? 'active' : '' }}" href="{{ route('property-types.index') }}">Types de biens</a></li>@endcan
                     @can('projects.view')<li><a class="{{ request()->routeIs('projects.*') ? 'active' : '' }}" href="{{ route('projects.index') }}">{{ auth()->user()->hasRole('Commercial') ? 'Mes Projets' : 'Projets' }}</a></li>@endcan
                     @can('phases.view')<li><a class="{{ request()->routeIs('phases.*') ? 'active' : '' }}" href="{{ route('phases.index') }}">Tranches</a></li>@endcan

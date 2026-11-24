@@ -10,6 +10,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Routing\Controllers\Middleware;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class ProjectController extends Controller implements HasMiddleware
@@ -65,6 +66,38 @@ class ProjectController extends Controller implements HasMiddleware
         $this->authorize('create', Project::class);
 
         return view('projects.create');
+    }
+
+    public function commercialCreate()
+    {
+        $this->authorize('create', Project::class);
+
+        abort_unless(auth()->user()->hasRole('Commercial'), 403);
+
+        return view('commercial.projects.create');
+    }
+
+    public function commercialStore(ProjectRequest $request)
+    {
+        $this->authorize('create', Project::class);
+        abort_unless($request->user()->hasRole('Commercial'), 403);
+
+        $data = $request->validated();
+        unset($data['agent_ids'], $data['created_by'], $data['reference']);
+        do {
+            $data['reference'] = 'PRJ-'.Str::upper(Str::random(12));
+        } while (Project::where('reference', $data['reference'])->exists());
+
+        $project = DB::transaction(function () use ($request, $data) {
+            $project = Project::create($data);
+            $project->agents()->attach($request->user()->id);
+            $this->handleImagesUpload($request, $project);
+
+            return $project;
+        });
+
+        return redirect()->route('commercial.projects.maquette-connections.index', $project)
+            ->with('success', 'Projet créé. Vous pouvez maintenant configurer ses connexions Maquette.');
     }
 
     public function store(ProjectRequest $request)

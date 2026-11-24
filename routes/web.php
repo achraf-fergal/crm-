@@ -230,6 +230,29 @@ Route::get('/search', SearchController::class)
 */
 
 Route::middleware(['auth', 'account.active', 'mfa', 'maintenance'])->group(function () {
+    Route::get('/commercial/projects/create', [ProjectController::class, 'commercialCreate'])
+        ->middleware('permission:projects.create')
+        ->name('commercial.projects.create');
+    Route::post('/commercial/projects', [ProjectController::class, 'commercialStore'])
+        ->middleware('permission:projects.create')
+        ->name('commercial.projects.store');
+    Route::get('/commercial/projects/{project}/maquette-connections', [ProjectApiConnectionController::class, 'manage'])
+        ->name('commercial.projects.maquette-connections.index');
+    Route::post('/commercial/projects/{project}/maquette-connections', [ProjectApiConnectionController::class, 'store'])
+        ->name('commercial.projects.maquette-connections.store');
+    Route::put('/commercial/projects/{project}/maquette-connections/{api_connection}', [ProjectApiConnectionController::class, 'update'])
+        ->name('commercial.projects.maquette-connections.update');
+    Route::post('/commercial/projects/{project}/maquette-connections/{api_connection}/test', [ProjectApiConnectionController::class, 'test'])
+        ->name('commercial.projects.maquette-connections.test');
+    Route::post('/commercial/projects/{project}/maquette-connections/{api_connection}/publish', [ProjectApiConnectionController::class, 'publish'])
+        ->name('commercial.projects.maquette-connections.publish');
+    Route::post('/commercial/projects/{project}/maquette-connections/{api_connection}/pause', [ProjectApiConnectionController::class, 'pause'])
+        ->name('commercial.projects.maquette-connections.pause');
+    Route::post('/commercial/projects/{project}/maquette-connections/{api_connection}/archive', [ProjectApiConnectionController::class, 'archive'])
+        ->name('commercial.projects.maquette-connections.archive');
+    Route::delete('/commercial/projects/{project}/maquette-connections/{api_connection}', [ProjectApiConnectionController::class, 'destroy'])
+        ->name('commercial.projects.maquette-connections.destroy');
+
     Route::get('/maquette-mock', [MockMaquetteController::class, 'index'])
         ->middleware('permission:properties.view')
         ->name('maquette-mock.index');
