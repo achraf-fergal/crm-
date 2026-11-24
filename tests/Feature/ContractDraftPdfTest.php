@@ -755,8 +755,8 @@ class ContractDraftPdfTest extends TestCase
         $this->assertStringContainsString('V2', $documents[1]->title);
 
         // Verify files exist in private storage
-        Storage::disk('private')->assertExists($documents[0]->path);
-        Storage::disk('private')->assertExists($documents[1]->path);
+        $this->assertTrue(Storage::disk('private')->exists($documents[0]->path));
+        $this->assertTrue(Storage::disk('private')->exists($documents[1]->path));
     }
 
     public function test_signed_original_document_remains_unchanged_in_ged(): void
@@ -798,7 +798,7 @@ class ContractDraftPdfTest extends TestCase
             'title' => 'Contrat définitif signé',
             'path' => $signedPath,
         ]);
-        Storage::disk('private')->assertExists($signedPath);
+        $this->assertTrue(Storage::disk('private')->exists($signedPath));
         $this->assertEquals('%PDF-1.4 SIGNED ORIGINAL CONTENT', Storage::disk('private')->get($signedPath));
     }
 }
