@@ -72,9 +72,9 @@ class MaquettePropertyResolver
 
         $projectReference = $maquetteData['project_reference'] ?? null;
 
-        // If connection is specified, verify project reference match
+        // If connection is specified, verify external project reference match
         if ($connection !== null && is_string($projectReference) && trim($projectReference) !== '') {
-            $expectedProjectRef = $connection->project?->reference;
+            $expectedProjectRef = $connection->external_project_reference ?: $connection->project?->reference;
             if ($expectedProjectRef && ! hash_equals(trim($expectedProjectRef), trim($projectReference))) {
                 abort(409, 'Le projet de la maquette ne correspond pas au projet configuré.');
             }
@@ -90,21 +90,35 @@ class MaquettePropertyResolver
                 'phase.project.images',
                 'phase.project.agents',
             ])
-            ->published()
-            ->where('properties.reference', $apartmentId);
+            ->published();
 
         if ($connection !== null) {
             $query->whereHas('phase', function ($q) use ($connection) {
                 $q->where('project_id', $connection->project_id);
             });
-            // If property specifies a connection, it must match
-            $query->where(function ($q) use ($connection) {
-                $q->whereNull('maquette_api_connection_id')
-                    ->orWhere('maquette_api_connection_id', $connection->id);
+            // Try matching maquette_reference with this connection first or internal reference
+            $query->where(function ($q) use ($connection, $apartmentId) {
+                $q->where(function ($sub) use ($connection, $apartmentId) {
+                    $sub->where('maquette_api_connection_id', $connection->id)
+                        ->where('maquette_reference', $apartmentId);
+                })->orWhere(function ($sub) use ($connection, $apartmentId) {
+                    $sub->where(function ($c) use ($connection) {
+                        $c->whereNull('maquette_api_connection_id')
+                            ->orWhere('maquette_api_connection_id', $connection->id);
+                    })->where('reference', $apartmentId);
+                });
             });
         } elseif (is_string($projectReference) && trim($projectReference) !== '') {
             $query->whereHas('phase.project', function ($q) use ($projectReference) {
                 $q->where('projects.reference', $projectReference);
+            })->where(function ($q) use ($apartmentId) {
+                $q->where('properties.maquette_reference', $apartmentId)
+                    ->orWhere('properties.reference', $apartmentId);
+            });
+        } else {
+            $query->where(function ($q) use ($apartmentId) {
+                $q->where('properties.maquette_reference', $apartmentId)
+                    ->orWhere('properties.reference', $apartmentId);
             });
         }
 
@@ -164,9 +178,12 @@ class MaquettePropertyResolver
      */
     private function resolveLegacyConnection(string $apartmentId): ?ProjectApiConnection
     {
-        // Check properties with this reference
+        // Check properties with this reference or maquette_reference
         $matchingProps = Property::query()
-            ->where('reference', $apartmentId)
+            ->where(function ($q) use ($apartmentId) {
+                $q->where('maquette_reference', $apartmentId)
+                    ->orWhere('reference', $apartmentId);
+            })
             ->with('phase.project.apiConnections')
             ->get();
 

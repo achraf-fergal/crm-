@@ -8,13 +8,27 @@ use App\Models\User;
 
 class ProjectApiConnectionPolicy
 {
-    public function viewAny(User $user, Project $project): bool
+    public function manageAll(User $user): bool
     {
+        return $user->hasPermissionTo('project-api-connections.manage-all')
+            || $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
+    }
+
+    public function viewAny(User $user, ?Project $project = null): bool
+    {
+        if ($project === null) {
+            return $this->manageAll($user);
+        }
+
         return $this->allowsForProject($user, $project, 'project-api-connections.view');
     }
 
-    public function create(User $user, Project $project): bool
+    public function create(User $user, ?Project $project = null): bool
     {
+        if ($project === null) {
+            return $this->manageAll($user);
+        }
+
         return $this->allowsForProject($user, $project, 'project-api-connections.create');
     }
 
@@ -48,10 +62,14 @@ class ProjectApiConnectionPolicy
         return $this->allowsForProject($user, $connection->project, 'project-api-connections.archive');
     }
 
-    private function allowsForProject(User $user, Project $project, string $permission): bool
+    private function allowsForProject(User $user, ?Project $project, string $permission): bool
     {
-        if ($user->hasAnyRole(['Super Administrateur', 'Administrateur'])) {
+        if ($this->manageAll($user)) {
             return true;
+        }
+
+        if (! $project) {
+            return false;
         }
 
         return $user->hasRole('Commercial')

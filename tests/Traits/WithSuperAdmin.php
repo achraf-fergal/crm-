@@ -49,6 +49,7 @@ trait WithSuperAdmin
             'email' => 'super.admin@example.com',
             'password' => Hash::make('password'),
             'mfa_enabled' => false,
+            'status' => true,
         ], $attributes));
 
         if (! $user->hasRole($role)) {
@@ -82,6 +83,7 @@ trait WithSuperAdmin
             'email' => 'restricted@example.com',
             'password' => Hash::make('password'),
             'mfa_enabled' => false,
+            'status' => true,
         ], $attributes));
 
         $user->assignRole($role);

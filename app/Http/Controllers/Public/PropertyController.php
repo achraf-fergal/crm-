@@ -133,28 +133,49 @@ class PropertyController extends Controller
     {
         $property = Property::published()
             ->where('reference', $reference)
-            ->with(['phase.project', 'propertyType', 'propertyStatus', 'images', 'coverImage'])
+            ->with(['phase.project', 'propertyType', 'propertyStatus', 'images', 'coverImage', 'maquetteApiConnection'])
             ->firstOrFail();
-$maquetteData = session()->pull('maquetteData');
 
-if (is_array($maquetteData)) {
+        $maquetteData = session()->pull('maquetteData');
 
-    $property->loadMissing('phase.project');
+        if (is_array($maquetteData)) {
+            $property->loadMissing(['phase.project', 'maquetteApiConnection']);
 
-    $expectedProjectReference = $property->phase?->project?->reference;
+            $expectedProjectReference = $property->maquetteApiConnection?->external_project_reference
+                ?: $property->phase?->project?->reference;
 
-    $isValidMaquetteData =
-        ($maquetteData['id_apartment'] ?? null) === $property->reference
-        && ($maquetteData['project_reference'] ?? null) === $expectedProjectReference;
+            $isValidMaquetteData =
+                (($maquetteData['id_apartment'] ?? null) === $property->reference || ($maquetteData['id_apartment'] ?? null) === $property->maquette_reference)
+                && (!$expectedProjectReference || ($maquetteData['project_reference'] ?? null) === $expectedProjectReference);
 
-        if (!$isValidMaquetteData) {
-            $maquetteData = null;
+            if (! $isValidMaquetteData) {
+                $maquetteData = null;
+            }
         }
-    }
 
-    // Résolution des plans 2D et 3D depuis public/plans
-    $plan3dUrl = null;
-    $plan2dUrl = null;
+        // Si aucune donnée en session, tenter la résolution directe via la connexion liée au bien
+        if (! is_array($maquetteData)) {
+            $connection = $property->maquetteApiConnection;
+            if ($connection && $connection->isPublished()) {
+                try {
+                    $lookupRef = $property->maquette_reference ?: $property->reference;
+                    $service = app(\App\Services\MaquetteApiService::class);
+                    $dto = $service->getApartmentData($lookupRef, $connection);
+                    if ($dto) {
+                        $expectedRef = $connection->external_project_reference ?: $property->phase?->project?->reference;
+                        if (! $dto->project_reference || ! $expectedRef || hash_equals(trim($expectedRef), trim($dto->project_reference))) {
+                            $maquetteData = $dto->toViewData();
+                        }
+                    }
+                } catch (\Throwable $e) {
+                    // Non-bloquant pour l'affichage de la page publique
+                }
+            }
+        }
+
+        // Résolution des plans 2D et 3D depuis public/plans
+        $plan3dUrl = null;
+        $plan2dUrl = null;
 
     $codeCandidates = array_unique(array_filter([
         $property->reference,

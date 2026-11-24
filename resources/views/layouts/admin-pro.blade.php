@@ -894,6 +894,7 @@ $isDark = $currentTheme === 'dark';
                 $canPermissions = auth()->user()->can('permissions.view');
                 $canLoginHistory = auth()->user()->can('login-history.view');
                 $canAuditLogs = auth()->user()->can('audit-logs.view');
+                $canManageAllConnections = auth()->user()->can('project-api-connections.manage-all');
                 $canAdmin = $canSecurity || $canUsers || $canRoles || $canPermissions || $canLoginHistory || $canAuditLogs;
 
                 $canCampaigns = auth()->user()->can('campaigns.view');
@@ -1038,6 +1039,15 @@ $isDark = $currentTheme === 'dark';
 
     </a>
 </li>
+            @endif
+
+            @if($canManageAllConnections)
+            <li>
+                <a class="{{ request()->routeIs('admin.maquette-api-connections.*') ? 'active' : '' }}" href="{{ route('admin.maquette-api-connections.index') }}">
+                    <i class="ri-links-line"></i>
+                    <span>Connexions Maquette</span>
+                </a>
+            </li>
             @endif
 
             @can('dashboard-widgets.view')

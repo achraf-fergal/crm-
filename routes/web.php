@@ -253,6 +253,30 @@ Route::middleware(['auth', 'account.active', 'mfa', 'maintenance'])->group(funct
     Route::delete('/commercial/projects/{project}/maquette-connections/{api_connection}', [ProjectApiConnectionController::class, 'destroy'])
         ->name('commercial.projects.maquette-connections.destroy');
 
+    /*
+    |--------------------------------------------------------------------------
+    | Centralized Maquette API Connections Management V2 (Admin & Super Admin)
+    |--------------------------------------------------------------------------
+    */
+    Route::prefix('admin/maquette-api-connections')
+        ->name('admin.maquette-api-connections.')
+        ->middleware(['auth', 'can:project-api-connections.manage-all'])
+        ->group(function () {
+            Route::get('/', [ProjectApiConnectionController::class, 'adminIndex'])->name('index');
+            Route::get('/create', [ProjectApiConnectionController::class, 'adminCreate'])->name('create');
+            Route::post('/', [ProjectApiConnectionController::class, 'adminStore'])->name('store');
+            Route::get('/migration', [ProjectApiConnectionController::class, 'adminMigration'])->name('migration');
+            Route::post('/migration/{property}', [ProjectApiConnectionController::class, 'adminMigrateProperty'])->name('migrate-property');
+            Route::get('/{connection}', [ProjectApiConnectionController::class, 'adminShow'])->name('show');
+            Route::get('/{connection}/edit', [ProjectApiConnectionController::class, 'adminEdit'])->name('edit');
+            Route::put('/{connection}', [ProjectApiConnectionController::class, 'adminUpdate'])->name('update');
+            Route::post('/{connection}/test', [ProjectApiConnectionController::class, 'adminTest'])->name('test');
+            Route::post('/{connection}/publish', [ProjectApiConnectionController::class, 'adminPublish'])->name('publish');
+            Route::post('/{connection}/pause', [ProjectApiConnectionController::class, 'adminPause'])->name('pause');
+            Route::post('/{connection}/archive', [ProjectApiConnectionController::class, 'adminArchive'])->name('archive');
+            Route::delete('/{connection}', [ProjectApiConnectionController::class, 'adminDestroy'])->name('destroy');
+        });
+
     Route::get('/maquette-mock', [MockMaquetteController::class, 'index'])
         ->middleware('permission:properties.view')
         ->name('maquette-mock.index');

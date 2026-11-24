@@ -22,3 +22,7 @@
 Homestead.json
 Homestead.yaml
 Thumbs.db
+# Local runtime data, user uploads, backups, and compiled files
+/storage/app/**
+/storage/framework/**
+/storage/logs/**

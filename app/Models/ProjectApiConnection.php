@@ -25,6 +25,8 @@ class ProjectApiConnection extends Model
     protected $fillable = [
         'project_id',
         'name',
+        'external_project_reference',
+        'sample_apartment_reference',
         'provider',
         'base_url',
         'status_url',
@@ -92,6 +94,11 @@ class ProjectApiConnection extends Model
     public function createdBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function creator(): BelongsTo
+    {
+        return $this->createdBy();
     }
 
     public function publishedBy(): BelongsTo
