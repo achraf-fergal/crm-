@@ -212,7 +212,7 @@ class CommercialAcquisitionController extends Controller
         $validated = $request->validate([
             'sale_price' => ['nullable', 'numeric', 'min:0'],
             'reservation_amount' => ['nullable', 'numeric', 'min:0'],
-            'transaction_status' => ['nullable', 'string', 'in:reservation,contrat_signe'],
+            'transaction_status' => ['nullable', 'string', 'in:reservation,contrat_signe,vendu'],
             'notes' => ['nullable', 'string', 'max:1000'],
         ]);
 
@@ -309,12 +309,13 @@ class CommercialAcquisitionController extends Controller
                 ? (float) $validated['reservation_amount']
                 : (float) (data_get($lockedInquiry->details, 'reservation.amount') ?: 0);
 
-            // Règle cycle de vie : l'approbation commerciale est une réservation / accord préalable.
-            // On ne fabrique jamais une fausse date de signature contrat_signed_at = now().
-            // Statut par défaut : STATUS_RESERVATION
-            $targetStatus = ! empty($validated['transaction_status']) && $validated['transaction_status'] === Transaction::STATUS_CONTRAT_SIGNE
-                ? Transaction::STATUS_CONTRAT_SIGNE
-                : Transaction::STATUS_RESERVATION;
+            // Statut de la transaction
+            $targetStatus = match ($validated['transaction_status'] ?? '') {
+                Transaction::STATUS_VENDU => Transaction::STATUS_VENDU,
+                Transaction::STATUS_CONTRAT_SIGNE => Transaction::STATUS_CONTRAT_SIGNE,
+                Transaction::STATUS_RESERVATION => Transaction::STATUS_RESERVATION,
+                default => Transaction::STATUS_RESERVATION,
+            };
 
             // Résolution ou fiabilisation du client
             $client = $lockedInquiry->client;
@@ -365,19 +366,18 @@ class CommercialAcquisitionController extends Controller
 
             $tx = Transaction::create($txData);
 
-            // S'assurer que le bien est au statut réservé et synchroniser avec la maquette
-            // Reservation inquiries remain visible; only an approved purchase hides the property.
-            $reservedStatus = $lockedInquiry->inquiry_type === 'purchase'
-                ? PropertyStatus::where('code', 'reserved')->first()
-                : null;
-            if ($reservedStatus && (int) $property->property_status_id !== (int) $reservedStatus->id) {
+            // S'assurer que le bien est mis à jour et synchronisé avec la maquette (Vendu ou Réservé)
+            $expectedStatusCode = ($targetStatus === Transaction::STATUS_VENDU) ? 'sold' : 'reserved';
+            $nextPropertyStatus = PropertyStatus::where('code', $expectedStatusCode)->first();
+
+            if ($nextPropertyStatus && (int) $property->property_status_id !== (int) $nextPropertyStatus->id) {
                 $oldStatus = $property->propertyStatus;
-                $property->update(['property_status_id' => $reservedStatus->id]);
+                $property->update(['property_status_id' => $nextPropertyStatus->id]);
 
                 $sync = app(PropertyStatusSyncManager::class)->record(
                     $property,
                     $oldStatus,
-                    $reservedStatus,
+                    $nextPropertyStatus,
                     $user->id,
                     $request->ip()
                 );

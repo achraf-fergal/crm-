@@ -493,4 +493,122 @@ class AdminMaquetteApiConnectionTest extends TestCase
         $resMigrate->assertSessionHas('success');
         $this->assertSame($conn->id, $prop->fresh()->maquette_api_connection_id);
     }
+
+    public function test_admin_updating_property_status_syncs_to_maquette(): void
+    {
+        $admin = $this->createAdmin();
+        $proj = Project::factory()->create();
+        $phase = Phase::factory()->create(['project_id' => $proj->id]);
+        $type = PropertyType::factory()->create();
+        $availableStatus = $this->getOrCreateStatus('available', 'Disponible');
+        $reservedStatus = $this->getOrCreateStatus('reserved', 'Réservé', '#F59E0B');
+
+        $conn = ProjectApiConnection::create([
+            'project_id' => $proj->id,
+            'name' => 'Conn Sync',
+            'base_url' => 'https://sync-api.test',
+            'status_url' => 'https://sync-api.test/admin/api_status.php',
+            'publication_status' => ProjectApiConnection::PUBLICATION_PUBLISHED,
+            'health_status' => 'healthy',
+            'created_by' => $admin->id,
+        ]);
+
+        $prop = Property::factory()->create([
+            'phase_id' => $phase->id,
+            'property_type_id' => $type->id,
+            'property_status_id' => $availableStatus->id,
+            'reference' => 'APP-101',
+            'maquette_reference' => 'MAQ-APP-101',
+            'maquette_api_connection_id' => $conn->id,
+        ]);
+
+        Http::fake([
+            'sync-api.test/*' => Http::response([
+                'success' => true,
+                'new_etat' => 'R',
+                'reference_input' => 'MAQ-APP-101',
+            ], 200),
+        ]);
+
+        // 1. Direct status update on table row
+        $response = $this->actingAs($admin)->patch(route('properties.status.update', $prop), [
+            'property_status_id' => $reservedStatus->id,
+        ]);
+
+        $response->assertRedirect(route('properties.index'));
+        $this->assertSame($reservedStatus->id, $prop->fresh()->property_status_id);
+
+        Http::assertSent(function ($request) {
+            return $request->url() === 'https://sync-api.test/admin/api_status.php'
+                && $request['reference'] === 'MAQ-APP-101'
+                && $request['etat'] === 'R';
+        });
+
+        $this->assertDatabaseHas('maquette_status_syncs', [
+            'property_id' => $prop->id,
+            'api_connection_id' => $conn->id,
+            'maquette_reference' => 'MAQ-APP-101',
+            'etat' => 'R',
+            'status' => 'synchronized',
+        ]);
+    }
+
+    public function test_admin_updating_property_auto_links_connection_and_syncs(): void
+    {
+        $admin = $this->createAdmin();
+        $proj = Project::factory()->create();
+        $phase = Phase::factory()->create(['project_id' => $proj->id]);
+        $type = PropertyType::factory()->create();
+        $availableStatus = $this->getOrCreateStatus('available', 'Disponible');
+        $soldStatus = $this->getOrCreateStatus('sold', 'Vendu', '#EF4444');
+
+        $conn = ProjectApiConnection::create([
+            'project_id' => $proj->id,
+            'name' => 'Conn Published',
+            'base_url' => 'https://sold-sync.test',
+            'publication_status' => ProjectApiConnection::PUBLICATION_PUBLISHED,
+            'health_status' => 'healthy',
+            'created_by' => $admin->id,
+        ]);
+
+        // Property initially has NO connection explicitly set
+        $prop = Property::factory()->create([
+            'phase_id' => $phase->id,
+            'property_type_id' => $type->id,
+            'property_status_id' => $availableStatus->id,
+            'reference' => 'LOT-55',
+            'maquette_reference' => null,
+            'maquette_api_connection_id' => null,
+            'surface' => 85,
+            'price' => 1200000,
+            'title' => 'Lot 55',
+        ]);
+
+        Http::fake([
+            'sold-sync.test/*' => Http::response([
+                'success' => true,
+                'new_etat' => 'V',
+                'reference_input' => 'LOT-55',
+            ], 200),
+        ]);
+
+        // Full property update via edit form changing status to sold
+        $response = $this->actingAs($admin)->put(route('properties.update', $prop), [
+            'phase_id' => $phase->id,
+            'property_type_id' => $type->id,
+            'property_status_id' => $soldStatus->id,
+            'reference' => 'LOT-55',
+            'title' => 'Lot 55 Modifié',
+            'surface' => 85,
+            'price' => 1200000,
+        ]);
+
+        $response->assertRedirect(route('properties.index'));
+        $this->assertSame($conn->id, $prop->fresh()->maquette_api_connection_id);
+        $this->assertSame($soldStatus->id, $prop->fresh()->property_status_id);
+
+        Http::assertSent(function ($request) {
+            return $request['reference'] === 'LOT-55' && $request['etat'] === 'V';
+        });
+    }
 }

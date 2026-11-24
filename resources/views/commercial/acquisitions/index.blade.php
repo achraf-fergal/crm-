@@ -524,8 +524,10 @@
                                                                 @if($inquiry->inquiry_type === 'reservation')
                                                                     <option value="reservation" selected>Réservation (Statut: reservation)</option>
                                                                     <option value="contrat_signe">Contrat d'acquisition direct (Statut: contrat_signe)</option>
+                                                                    <option value="vendu">Vente définitive (Statut: Vendu)</option>
                                                                 @else
-                                                                    <option value="reservation" selected>Réservation préalable / Accord (Statut: reservation)</option>
+                                                                    <option value="vendu" selected>Vente définitive (Statut: Vendu)</option>
+                                                                    <option value="reservation">Réservation préalable / Accord (Statut: reservation)</option>
                                                                     <option value="contrat_signe">Contrat d'acquisition direct (Statut: contrat_signe)</option>
                                                                 @endif
                                                             </select>

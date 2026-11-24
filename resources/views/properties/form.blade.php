@@ -20,19 +20,18 @@
             </div>
         @enderror
 
-        @isset($property)
-            <div class="mt-3">
-                <label for="maquette_reference" class="form-label fw-semibold">Référence Maquette</label>
-                <input id="maquette_reference" type="text" name="maquette_reference"
-                       class="form-control @error('maquette_reference') is-invalid @enderror"
-                       value="{{ old('maquette_reference', $property->maquette_reference) }}"
-                       maxlength="100" pattern="[A-Za-z0-9_-]+" autocomplete="off">
-                <div class="form-text">Identifiant exact du bien dans Maquette. Laissez vide si le bien n'y est pas associé.</div>
-                @error('maquette_reference')
-                    <div class="invalid-feedback">{{ $message }}</div>
-                @enderror
-            </div>
-        @endisset
+        <div class="mt-3">
+            <label for="maquette_reference" class="form-label fw-semibold">Référence Maquette</label>
+            <input id="maquette_reference" type="text" name="maquette_reference"
+                   class="form-control @error('maquette_reference') is-invalid @enderror"
+                   value="{{ old('maquette_reference', $property->maquette_reference ?? '') }}"
+                   maxlength="100" pattern="[A-Za-z0-9_-]+" autocomplete="off"
+                   placeholder="Optionnel (Ex : {{ $property->reference ?? 'I101' }})">
+            <div class="form-text">Identifiant exact du bien dans Maquette. Si vide, la référence du bien sera utilisée par défaut.</div>
+            @error('maquette_reference')
+                <div class="invalid-feedback">{{ $message }}</div>
+            @enderror
+        </div>
 
     </div>
 

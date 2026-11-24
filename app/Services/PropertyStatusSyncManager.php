@@ -25,14 +25,28 @@ class PropertyStatusSyncManager
         $code = strtolower(trim($newStatus->code));
         $etat = $mapping[$code] ?? null;
 
+        // Auto-link active published connection if property is missing one
+        $connectionId = $property->maquette_api_connection_id;
+        if (! $connectionId && $property->phase?->project_id) {
+            $activeConn = \App\Models\ProjectApiConnection::where('project_id', $property->phase->project_id)
+                ->published()
+                ->first();
+            if ($activeConn) {
+                $connectionId = $activeConn->id;
+                $property->updateQuietly(['maquette_api_connection_id' => $activeConn->id]);
+            }
+        }
+
         $maquetteRef = !blank($property->maquette_reference)
-            ? $property->maquette_reference
-            : (preg_match('/^I[1-6]/i', (string) $property->reference) ? $property->reference : null);
+            ? trim((string) $property->maquette_reference)
+            : (!empty($connectionId) || preg_match('/^I[1-6]/i', (string) $property->reference)
+                ? trim((string) $property->reference)
+                : (!blank($property->reference) ? trim((string) $property->reference) : null));
 
         $state = $etat === null ? 'unsupported_status' : (blank($maquetteRef) ? 'unmapped' : 'pending');
 
         return $property->maquetteStatusSyncs()->create([
-            'api_connection_id' => $property->maquette_api_connection_id,
+            'api_connection_id' => $connectionId,
             'user_id' => $userId,
             'crm_reference' => $property->reference,
             'maquette_reference' => $maquetteRef,

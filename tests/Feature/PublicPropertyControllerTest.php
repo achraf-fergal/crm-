@@ -214,6 +214,10 @@ class PublicPropertyControllerTest extends TestCase
 
     public function test_show_displays_3d_and_2d_plans_when_available(): void
     {
+        @mkdir(public_path('plans'), 0777, true);
+        file_put_contents(public_path('plans/I1A02_3D.jpg'), 'fake');
+        file_put_contents(public_path('plans/I1A02_2D.jpg'), 'fake');
+
         $property = $this->createProperty([
             'reference' => 'I1A02',
             'title' => 'Appartement I1A02 (F4 - RDC)',
@@ -226,6 +230,9 @@ class PublicPropertyControllerTest extends TestCase
         $response->assertSee('plans/I1A02_2D.jpg');
         $response->assertSee('Visualisation 3D');
         $response->assertSee('Plan 2D');
+
+        @unlink(public_path('plans/I1A02_3D.jpg'));
+        @unlink(public_path('plans/I1A02_2D.jpg'));
     }
 
     public function test_show_falls_back_to_gallery_when_plans_not_available(): void

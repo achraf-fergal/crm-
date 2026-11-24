@@ -61,7 +61,25 @@ class PropertyRequest extends FormRequest
                 'string',
                 'max:100',
                 'regex:/\A[A-Za-z0-9_-]+\z/',
-                Rule::unique('properties', 'maquette_reference')->ignore($property),
+                function ($attribute, $value, $fail) use ($property) {
+                    if (blank($value)) {
+                        return;
+                    }
+                    $connId = $this->input('maquette_api_connection_id');
+                    $query = \App\Models\Property::where('maquette_reference', $value);
+                    if ($property) {
+                        $propId = is_object($property) ? $property->getKey() : $property;
+                        $query->where('id', '!=', $propId);
+                    }
+                    if (! empty($connId)) {
+                        $query->where('maquette_api_connection_id', $connId);
+                    } else {
+                        $query->whereNull('maquette_api_connection_id');
+                    }
+                    if ($query->exists()) {
+                        $fail('Cette référence Maquette est déjà utilisée pour cette connexion.');
+                    }
+                },
             ],
 
             'maquette_api_connection_id' => [

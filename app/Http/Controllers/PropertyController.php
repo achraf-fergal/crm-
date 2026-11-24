@@ -204,15 +204,23 @@ class PropertyController extends Controller implements HasMiddleware
         }
 
         $data['dynamic_fields'] = $dynamicFields;
-        if (filled($data['maquette_reference'] ?? null) && empty($data['maquette_api_connection_id'])) {
-            $connectionIds = ProjectApiConnection::query()
+        if (empty($data['maquette_api_connection_id'])) {
+            $activeConn = ProjectApiConnection::query()
                 ->where('project_id', $phase->project_id)
-                ->whereNull('archived_at')
-                ->where('publication_status', '!=', 'archived')
-                ->limit(2)
-                ->pluck('id');
-            if ($connectionIds->count() === 1) {
-                $data['maquette_api_connection_id'] = $connectionIds->first();
+                ->published()
+                ->first();
+            if ($activeConn) {
+                $data['maquette_api_connection_id'] = $activeConn->id;
+            } elseif (filled($data['maquette_reference'] ?? null)) {
+                $connectionIds = ProjectApiConnection::query()
+                    ->where('project_id', $phase->project_id)
+                    ->whereNull('archived_at')
+                    ->where('publication_status', '!=', 'archived')
+                    ->limit(2)
+                    ->pluck('id');
+                if ($connectionIds->count() === 1) {
+                    $data['maquette_api_connection_id'] = $connectionIds->first();
+                }
             }
         }
 
@@ -349,15 +357,23 @@ class PropertyController extends Controller implements HasMiddleware
         $data['dynamic_fields'] = $dynamicFields;
 
         $targetPhase = Phase::findOrFail($data['phase_id']);
-        if (filled($data['maquette_reference'] ?? null) && empty($data['maquette_api_connection_id'])) {
-            $connectionIds = ProjectApiConnection::query()
+        if (empty($data['maquette_api_connection_id'])) {
+            $activeConn = ProjectApiConnection::query()
                 ->where('project_id', $targetPhase->project_id)
-                ->whereNull('archived_at')
-                ->where('publication_status', '!=', 'archived')
-                ->limit(2)
-                ->pluck('id');
-            if ($connectionIds->count() === 1) {
-                $data['maquette_api_connection_id'] = $connectionIds->first();
+                ->published()
+                ->first();
+            if ($activeConn) {
+                $data['maquette_api_connection_id'] = $activeConn->id;
+            } elseif (filled($data['maquette_reference'] ?? null)) {
+                $connectionIds = ProjectApiConnection::query()
+                    ->where('project_id', $targetPhase->project_id)
+                    ->whereNull('archived_at')
+                    ->where('publication_status', '!=', 'archived')
+                    ->limit(2)
+                    ->pluck('id');
+                if ($connectionIds->count() === 1) {
+                    $data['maquette_api_connection_id'] = $connectionIds->first();
+                }
             }
         }
 
@@ -448,7 +464,7 @@ class PropertyController extends Controller implements HasMiddleware
         try {
             DB::transaction(function () use ($request, $property, $validated, $user, &$statusSync): void {
                 $lockedProperty = Property::query()
-                    ->with('propertyStatus')
+                    ->with(['propertyStatus', 'phase.project'])
                     ->lockForUpdate()
                     ->findOrFail($property->getKey());
 
@@ -461,10 +477,21 @@ class PropertyController extends Controller implements HasMiddleware
                     return;
                 }
 
-                // This focused operation intentionally updates no other property column.
+                $updateFields = ['property_status_id' => $newStatus->id];
+                if (! $lockedProperty->maquette_api_connection_id && $lockedProperty->phase?->project_id) {
+                    $activeConn = ProjectApiConnection::where('project_id', $lockedProperty->phase->project_id)
+                        ->published()
+                        ->first();
+                    if ($activeConn) {
+                        $updateFields['maquette_api_connection_id'] = $activeConn->id;
+                        $lockedProperty->maquette_api_connection_id = $activeConn->id;
+                    }
+                }
+
+                // This focused operation updates property_status_id (and links connection if missing).
                 DB::table('properties')
                     ->where('id', $lockedProperty->getKey())
-                    ->update(['property_status_id' => $newStatus->id]);
+                    ->update($updateFields);
 
                 $lockedProperty->property_status_id = $newStatus->id;
                 $statusSync = $this->createStatusSyncRecord($lockedProperty, $oldStatus, $newStatus, (int) $user->getAuthIdentifier(), $request->ip());
