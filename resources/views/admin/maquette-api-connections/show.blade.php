@@ -15,6 +15,13 @@
             <p class="text-muted mb-0">ID Public : <code>{{ $connection->public_id }}</code> · Créée le {{ $connection->created_at->format('d/m/Y H:i') }}</p>
         </div>
         <div class="d-flex flex-wrap gap-2">
+            <form method="POST" action="{{ route('admin.maquette-api-connections.import-apartments', $connection) }}" class="d-inline" onsubmit="return confirm('Importer et synchroniser l\'ensemble des appartements depuis la Maquette ?')">
+                @csrf
+                <button class="btn btn-success" type="submit">
+                    <i class="ri-download-cloud-2-line me-1"></i> Importer les biens depuis la Maquette
+                </button>
+            </form>
+
             <form method="POST" action="{{ route('admin.maquette-api-connections.test', $connection) }}" class="d-inline">
                 @csrf
                 <button class="btn btn-outline-secondary" type="submit">

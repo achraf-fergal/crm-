@@ -90,6 +90,14 @@
                 @endcan
 
                 <div class="d-flex flex-wrap gap-2">
+                    @can('update', $connection)
+                        <form method="POST" action="{{ route('commercial.projects.maquette-connections.import-apartments', [$project, $connection]) }}" onsubmit="return confirm('Importer/Synchroniser les appartements depuis cette maquette ?')">
+                            @csrf
+                            <button class="btn btn-sm btn-success">
+                                <i class="ri-download-cloud-2-line me-1"></i>Importer les biens depuis la Maquette
+                            </button>
+                        </form>
+                    @endcan
                     @can('test', $connection)<form method="POST" action="{{ route('commercial.projects.maquette-connections.test', [$project, $connection]) }}">@csrf<button class="btn btn-sm btn-outline-primary">Tester la connexion</button></form>@endcan
                     @can('publish', $connection)
                         @if(!$connection->isArchived() && !$connection->isPublished())<form method="POST" action="{{ route('commercial.projects.maquette-connections.publish', [$project, $connection]) }}">@csrf<button class="btn btn-sm btn-outline-success">Publier</button></form>@endif

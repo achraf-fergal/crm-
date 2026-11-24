@@ -250,6 +250,8 @@ Route::middleware(['auth', 'account.active', 'mfa', 'maintenance'])->group(funct
         ->name('commercial.projects.maquette-connections.pause');
     Route::post('/commercial/projects/{project}/maquette-connections/{api_connection}/archive', [ProjectApiConnectionController::class, 'archive'])
         ->name('commercial.projects.maquette-connections.archive');
+    Route::post('/commercial/projects/{project}/maquette-connections/{api_connection}/import-apartments', [ProjectApiConnectionController::class, 'importApartments'])
+        ->name('commercial.projects.maquette-connections.import-apartments');
     Route::delete('/commercial/projects/{project}/maquette-connections/{api_connection}', [ProjectApiConnectionController::class, 'destroy'])
         ->name('commercial.projects.maquette-connections.destroy');
 
@@ -274,6 +276,7 @@ Route::middleware(['auth', 'account.active', 'mfa', 'maintenance'])->group(funct
             Route::post('/{connection}/publish', [ProjectApiConnectionController::class, 'adminPublish'])->name('publish');
             Route::post('/{connection}/pause', [ProjectApiConnectionController::class, 'adminPause'])->name('pause');
             Route::post('/{connection}/archive', [ProjectApiConnectionController::class, 'adminArchive'])->name('archive');
+            Route::post('/{connection}/import-apartments', [ProjectApiConnectionController::class, 'importApartments'])->name('import-apartments');
             Route::delete('/{connection}', [ProjectApiConnectionController::class, 'adminDestroy'])->name('destroy');
         });
 

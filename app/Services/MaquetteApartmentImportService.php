@@ -1,0 +1,210 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services;
+
+use App\Models\Phase;
+use App\Models\ProjectApiConnection;
+use App\Models\Property;
+use App\Models\PropertyStatus;
+use App\Models\PropertyType;
+use App\Services\MaquetteUrlValidator;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+use RuntimeException;
+
+class MaquetteApartmentImportService
+{
+    /**
+     * Fetch all apartments from the Maquette API connection and create/update them in CRM.
+     *
+     * @return array{
+     *     total: int,
+     *     created: int,
+     *     updated: int,
+     *     skipped: int,
+     *     errors: array<string>
+     * }
+     */
+    public function import(ProjectApiConnection $connection, ?int $phaseId = null): array
+    {
+        $baseUrl = rtrim((string) $connection->base_url, '/');
+        if (blank($baseUrl)) {
+            throw new RuntimeException('L\'URL de base de la connexion n\'est pas configurée.');
+        }
+
+        $validatedUrl = MaquetteUrlValidator::validate($baseUrl);
+
+        // Build request URL for apartments list
+        $credentials = $connection->credentials ?? [];
+        $token = is_array($credentials) ? (string) ($credentials['token'] ?? '') : '';
+
+        $client = Http::acceptJson()->timeout(15);
+        if (! blank($token)) {
+            $client = $client->withToken($token);
+        }
+
+        // Try /admin/api.php first, then /api/apartments
+        $endpoint = str_ends_with($validatedUrl, '/api')
+            ? $validatedUrl . '/apartments'
+            : $validatedUrl . '/admin/api.php';
+
+        $response = $client->get($endpoint);
+
+        if (! $response->successful()) {
+            throw new RuntimeException("Échec de communication avec la Maquette (Code HTTP {$response->status()}).");
+        }
+
+        $items = $response->json();
+        if (isset($items['data']) && is_array($items['data'])) {
+            $items = $items['data'];
+        }
+
+        if (! is_array($items)) {
+            throw new RuntimeException('Format de réponse Maquette invalide (tableau attendu).');
+        }
+
+        // Determine target phase
+        $project = $connection->project;
+        $phase = $phaseId ? Phase::where('project_id', $project->id)->find($phaseId) : null;
+        if (! $phase) {
+            $phase = $project->phases()->first();
+        }
+        if (! $phase) {
+            // Create a default phase if none exists
+            $phase = $project->phases()->create([
+                'name' => 'Phase 1',
+                'description' => 'Phase principale générée automatiquement',
+            ]);
+        }
+
+        // Cache statuses and types
+        $statusAvailable = PropertyStatus::where('code', 'available')->first();
+        $statusReserved = PropertyStatus::where('code', 'reserved')->first();
+        $statusSold = PropertyStatus::where('code', 'sold')->first();
+
+        $typeAppartement = PropertyType::where('name', 'Appartement')->first() ?? PropertyType::first();
+        $typeMagasin = PropertyType::where('name', 'Magasin')->first()
+            ?? PropertyType::where('name', 'Local commercial')->first()
+            ?? $typeAppartement;
+
+        $created = 0;
+        $updated = 0;
+        $skipped = 0;
+        $errors = [];
+
+        foreach ($items as $item) {
+            if (! is_array($item)) {
+                $skipped++;
+                continue;
+            }
+
+            $ref = trim((string) ($item['ID_AFFICHE'] ?? $item['ID'] ?? $item['reference'] ?? ''));
+            if (blank($ref)) {
+                $skipped++;
+                continue;
+            }
+
+            try {
+                DB::transaction(function () use (
+                    $item,
+                    $ref,
+                    $phase,
+                    $connection,
+                    $statusAvailable,
+                    $statusReserved,
+                    $statusSold,
+                    $typeAppartement,
+                    $typeMagasin,
+                    &$created,
+                    &$updated
+                ) {
+                    $surface = (float) ($item['SURFACE_APP'] ?? $item['surface'] ?? 0);
+                    $floor = (int) ($item['ETAGE'] ?? $item['floor'] ?? 0);
+                    $rawType = strtoupper(trim((string) ($item['TYPE'] ?? $item['type'] ?? '')));
+                    $rawEtat = strtoupper(trim((string) ($item['ETAT'] ?? $item['etat'] ?? 'D')));
+
+                    // Determine property type
+                    $propType = ($rawType === 'MAG' || str_contains($rawType, 'COMMERCIAL'))
+                        ? $typeMagasin
+                        : $typeAppartement;
+
+                    // Determine property status
+                    $propStatus = match ($rawEtat) {
+                        'R' => $statusReserved ?? $statusAvailable,
+                        'V' => $statusSold ?? $statusAvailable,
+                        default => $statusAvailable,
+                    };
+
+                    // Label / Title
+                    $titlePrefix = ($rawType === 'MAG') ? 'Magasin' : 'Appartement';
+                    $typeDetails = ! blank($rawType) && $rawType !== 'MAG' ? " ({$rawType}" : '';
+                    $floorDetails = $floor === 0 ? ' - RDC)' : ($typeDetails ? " - Étage {$floor})" : " (Étage {$floor})");
+                    $title = "{$titlePrefix} {$ref}" . ($typeDetails ? $floorDetails : ($floor === 0 ? ' (RDC)' : " (Étage {$floor})"));
+
+                    // Find existing property in the project or by connection
+                    $existing = Property::whereHas('phase', function ($q) use ($phase) {
+                        $q->where('project_id', $phase->project_id);
+                    })->where(function ($q) use ($ref, $connection) {
+                        $q->where('reference', $ref)
+                          ->orWhere(function ($sub) use ($ref, $connection) {
+                              $sub->where('maquette_reference', $ref)
+                                  ->where('maquette_api_connection_id', $connection->id);
+                          });
+                    })->first();
+
+                    if ($existing) {
+                        $updateData = [
+                            'maquette_api_connection_id' => $connection->id,
+                            'maquette_reference' => $ref,
+                            'surface' => $surface > 0 ? $surface : $existing->surface,
+                        ];
+
+                        // Update status if currently in an initial state
+                        if ($propStatus && in_array($existing->propertyStatus?->code, ['available', 'reserved'], true)) {
+                            $updateData['property_status_id'] = $propStatus->id;
+                        }
+
+                        $existing->update($updateData);
+                        $updated++;
+                    } else {
+                        Property::create([
+                            'phase_id' => $phase->id,
+                            'property_type_id' => $propType->id,
+                            'property_status_id' => $propStatus?->id ?? 1,
+                            'reference' => $ref,
+                            'maquette_reference' => $ref,
+                            'maquette_api_connection_id' => $connection->id,
+                            'title' => $title,
+                            'surface' => $surface > 0 ? $surface : 50.0,
+                            'price' => 0.0, // Commercial sets the price later or imports from pricing table
+                            'is_published' => true,
+                        ]);
+                        $created++;
+                    }
+                });
+            } catch (\Throwable $e) {
+                $errors[] = "Erreur sur le bien {$ref} : " . $e->getMessage();
+            }
+        }
+
+        // Update connection health and last sync timestamp
+        $connection->update([
+            'health_status' => 'healthy',
+            'last_tested_at' => now(),
+            'last_success_at' => now(),
+            'last_error_code' => null,
+            'last_error_message' => null,
+        ]);
+
+        return [
+            'total' => count($items),
+            'created' => $created,
+            'updated' => $updated,
+            'skipped' => $skipped,
+            'errors' => $errors,
+        ];
+    }
+}

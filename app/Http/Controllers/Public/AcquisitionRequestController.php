@@ -124,13 +124,20 @@ class AcquisitionRequestController extends Controller
 
         /*
         |--------------------------------------------------------------------------
-        | Assign to a commercial linked to the project
+        | Assign to a commercial linked to the project or connection owner
         |--------------------------------------------------------------------------
         */
 
-        $assignedTo = $project->agents()
-            ->orderBy('users.id')
-            ->value('users.id');
+        $assignedTo = null;
+        if ($connection && $connection->created_by && $project->agents()->where('users.id', $connection->created_by)->exists()) {
+            $assignedTo = $connection->created_by;
+        }
+
+        if (! $assignedTo) {
+            $assignedTo = $project->agents()
+                ->orderBy('users.id')
+                ->value('users.id');
+        }
 
         /*
         |--------------------------------------------------------------------------

@@ -809,6 +809,47 @@ class ProjectApiConnectionController extends Controller
         return back()->with('success', "Le bien {$property->reference} a été associé à la connexion « {$connection->name} ».");
     }
 
+    /**
+     * Import / Synchronize all apartments from the Maquette API.
+     */
+    public function importApartments(Request $request, ProjectApiConnection $connection, \App\Services\MaquetteApartmentImportService $importService): RedirectResponse|JsonResponse
+    {
+        $this->authorize('update', $connection);
+
+        $phaseId = $request->input('phase_id') ? (int) $request->input('phase_id') : null;
+
+        try {
+            $summary = $importService->import($connection, $phaseId);
+
+            $msg = "Importation réussie : {$summary['created']} bien(s) créé(s), {$summary['updated']} mis à jour sur un total de {$summary['total']} bien(s) trouvés dans la maquette.";
+
+            $this->audit('maquette_apartments_imported', $msg, [
+                'connection_id' => $connection->id,
+                'project_id' => $connection->project_id,
+                'summary' => $summary,
+            ]);
+
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'success' => true,
+                    'message' => $msg,
+                    'summary' => $summary,
+                ]);
+            }
+
+            return back()->with('success', $msg);
+        } catch (\Throwable $e) {
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'error' => $e->getMessage(),
+                ], 422);
+            }
+
+            return back()->with('error', "Erreur lors de l'importation depuis la Maquette : " . $e->getMessage());
+        }
+    }
+
     private function ensureBelongsToProject(Project $project, ProjectApiConnection $connection): void
     {
         if ((int) $connection->project_id !== (int) $project->id) {
