@@ -123,6 +123,18 @@ class PropertyRequest extends FormRequest
                 'min:0',
             ],
 
+            'building' => ['nullable', 'string', 'max:50'],
+            'apartment_number' => ['nullable', 'string', 'max:50'],
+            'floor' => ['nullable', 'integer', 'min:-5', 'max:100'],
+            'architectural_type' => ['nullable', 'string', 'max:50'],
+            'surface_habitable' => ['nullable', 'numeric', 'min:0'],
+            'surface_terrasse' => ['nullable', 'numeric', 'min:0'],
+            'surface_cadastrale' => ['nullable', 'numeric', 'min:0'],
+            't360' => ['nullable', 'string', 'max:100'],
+            'id_gesimo' => ['nullable', 'string', 'max:100'],
+            'has_2d' => ['nullable', 'boolean'],
+            'has_3d' => ['nullable', 'boolean'],
+
             'price' => [
                 'required',
                 'numeric',

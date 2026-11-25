@@ -319,7 +319,15 @@
 
                     <div class="d-grid gap-2 mt-4">
                         @if($property->propertyStatus?->code === 'available')
-                            <a href="{{ route('public.acquisition-requests.create', ['reference' => $property->reference]) }}" class="btn btn-gold btn-lg shadow-sm">
+                            @php
+                                $acquireParams = ['reference' => $property->reference];
+                                if ($property->maquetteApiConnection) {
+                                    $acquireParams['connection'] = $property->maquetteApiConnection->public_id;
+                                } elseif ($property->phase?->project) {
+                                    $acquireParams['project'] = $property->phase->project->reference;
+                                }
+                            @endphp
+                            <a href="{{ route('public.acquisition-requests.create', $acquireParams) }}" class="btn btn-gold btn-lg shadow-sm">
                                 <i class="ri-shopping-cart-2-line me-1"></i> Acheter / Réserver ce bien
                             </a>
                         @endif

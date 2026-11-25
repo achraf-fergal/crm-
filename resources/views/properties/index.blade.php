@@ -385,20 +385,21 @@
                     <tr>
                         <th>#</th>
                         <th>
-                            <a href="{{ $sortLink('reference') }}" class="text-decoration-none text-muted">Référence {{ $sortIcon('reference') }}</a>
+                            <a href="{{ $sortLink('reference') }}" class="text-decoration-none text-muted">ID / Réf {{ $sortIcon('reference') }}</a>
                         </th>
-                        <th>Titre</th>
-                        <th>Projet</th>
-                        <th>Tranche</th>
+                        <th>Immeuble</th>
+                        <th>App</th>
+                        <th>Étage</th>
                         <th>Type</th>
-                        <th>
-                            <a href="{{ $sortLink('surface') }}" class="text-decoration-none text-muted">Surface {{ $sortIcon('surface') }}</a>
-                        </th>
+                        <th>Sur. App</th>
+                        <th>Sur. Ter</th>
+                        <th>Sur. Cad</th>
+                        <th>360 / Plans</th>
                         <th>
                             <a href="{{ $sortLink('price') }}" class="text-decoration-none text-muted">Prix {{ $sortIcon('price') }}</a>
                         </th>
                         <th>Statut</th>
-                        <th width="140" class="text-center">Actions</th>
+                        <th width="120" class="text-center">Actions</th>
                     </tr>
                 </thead>
 
@@ -410,12 +411,56 @@
                             <td>{{ $property->id }}</td>
                             <td>
                                 <strong>{{ $property->reference }}</strong>
+                                @if($property->id_gesimo)
+                                    <div class="small text-muted" title="ID GESIMO">GES: {{ $property->id_gesimo }}</div>
+                                @endif
+                                <div class="small text-muted" style="font-size: 0.72rem;">{{ $property->phase->project->label }}</div>
                             </td>
-                            <td>{{ $property->title }}</td>
-                            <td>{{ $property->phase->project->label }}</td>
-                            <td>{{ $property->phase->name }}</td>
-                            <td>{{ $property->propertyType->name }}</td>
-                            <td>{{ number_format($property->surface, 2) }} m²</td>
+                            <td>{{ $property->building ?: '—' }}</td>
+                            <td>{{ $property->apartment_number ?: '—' }}</td>
+                            <td>
+                                @if($property->floor !== null)
+                                    <span class="badge bg-light text-dark border">{{ $property->floor === 0 ? 'RDC' : 'Étage ' . $property->floor }}</span>
+                                @else
+                                    <span class="text-muted">—</span>
+                                @endif
+                            </td>
+                            <td>
+                                <span class="badge bg-light text-primary border fw-semibold">
+                                    {{ $property->architectural_type ?: $property->propertyType->name }}
+                                </span>
+                            </td>
+                            <td><strong>{{ number_format($property->surface_habitable ?: $property->surface, 2) }}</strong> m²</td>
+                            <td>
+                                @if($property->surface_terrasse)
+                                    <span>{{ number_format($property->surface_terrasse, 2) }} m²</span>
+                                @else
+                                    <span class="text-muted">—</span>
+                                @endif
+                            </td>
+                            <td>
+                                @if($property->surface_cadastrale)
+                                    <span>{{ number_format($property->surface_cadastrale, 2) }} m²</span>
+                                @else
+                                    <span class="text-muted">—</span>
+                                @endif
+                            </td>
+                            <td>
+                                <div class="d-flex gap-1 align-items-center">
+                                    @if($property->has_2d)
+                                        <span class="badge bg-secondary" title="Plan 2D disponible">2D</span>
+                                    @endif
+                                    @if($property->has_3d)
+                                        <span class="badge bg-primary" title="Plan 3D disponible">3D</span>
+                                    @endif
+                                    @if($property->t360)
+                                        <span class="badge bg-dark" title="Visite 360">360°</span>
+                                    @endif
+                                    @if(!$property->has_2d && !$property->has_3d && !$property->t360)
+                                        <span class="text-muted small">—</span>
+                                    @endif
+                                </div>
+                            </td>
                             <td>{{ number_format($property->price, 2, ',', ' ') }} DH</td>
                             <td>
                                 @if($property->propertyStatus)
@@ -531,11 +576,21 @@
             </div>
             <div class="modal-body">
                 <p class="small text-muted">
-                    Formats acceptés : XLSX, XLS et CSV. Les colonnes obligatoires sont :
-                    Référence, Titre, Projet, Tranche, Type, Surface et Prix. Description et Statut sont facultatifs.<br>
+                    Formats acceptés : XLSX, XLS et CSV. Le modèle standard reste disponible ci-dessous.
+                    Les fichiers d’appartements avec les colonnes ID, IMMEBLE, APP, ETAGE, TYPE, SUR_APP, SUR_TER, SUR_CAD, T360, ID GESIMO, D2 et D3 sont aussi reconnus avec leurs variantes.<br>
                     <a href="{{ route('properties.import.template') }}">Télécharger le modèle CSV</a>
                     · <a href="{{ route('properties.import.template', ['format' => 'xlsx']) }}">Télécharger le modèle Excel (.xlsx)</a>
                 </p>
+                <div class="mb-3">
+                    <label for="properties-import-phase" class="form-label">Tranche (requise pour le format appartements)</label>
+                    <select name="phase_id" id="properties-import-phase" class="form-select">
+                        <option value="">Sélectionner une tranche</option>
+                        @foreach($phases as $phase)
+                            <option value="{{ $phase->id }}">{{ $phase->project?->label }} — {{ $phase->name }}</option>
+                        @endforeach
+                    </select>
+                    <div class="form-text">Le format appartements ne contient pas le projet ni la tranche. Son prix est initialisé à 0.</div>
+                </div>
                 <div class="mb-3">
                     <label for="properties-import-file" class="form-label">Fichier</label>
                     <input type="file" name="file" id="properties-import-file" class="form-control" accept=".csv,.xlsx,.xls" required>
@@ -569,6 +624,13 @@
 
 <script>
 document.addEventListener('DOMContentLoaded', function () {
+    @if(session('show_import_modal'))
+    const importModal = document.getElementById('importPropertiesModal');
+    if (importModal && window.bootstrap) {
+        bootstrap.Modal.getOrCreateInstance(importModal).show();
+    }
+    @endif
+
     // Apply dynamic property status colors
     document.querySelectorAll('.property-status-badge').forEach(function (badge) {
         const color = badge.dataset.statusColor;

@@ -32,7 +32,7 @@ class PropertyController extends Controller
         ]);
 
         $query = Property::published()
-            ->with(['phase.project', 'propertyType', 'propertyStatus', 'coverImage']);
+            ->with(['phase.project', 'propertyType', 'propertyStatus', 'coverImage', 'maquetteApiConnection']);
 
         // Par défaut, on affiche uniquement les biens disponibles sur le portail public.
         if (! $request->filled('status')) {
@@ -127,14 +127,33 @@ class PropertyController extends Controller
     }
 
     /**
-     * Détail d'un bien publié, identifié par sa référence.
+     * Détail d'un bien publié, identifié par sa référence (et optionnellement sa connexion Maquette ou son projet).
      */
-    public function show(string $reference)
+    public function show(Request $request, string $reference)
     {
-        $property = Property::published()
-            ->where('reference', $reference)
-            ->with(['phase.project', 'propertyType', 'propertyStatus', 'images', 'coverImage', 'maquetteApiConnection'])
-            ->firstOrFail();
+        $connectionPublicId = trim((string) ($request->query('connection') ?: session()->pull('maquetteConnectionPublicId', '')));
+        $projectReference = trim((string) $request->query('project', ''));
+
+        $query = Property::published()
+            ->with(['phase.project', 'propertyType', 'propertyStatus', 'images', 'coverImage', 'maquetteApiConnection']);
+
+        if ($connectionPublicId !== '') {
+            $query->whereHas('maquetteApiConnection', function ($q) use ($connectionPublicId) {
+                $q->where('public_id', $connectionPublicId);
+            })->where(function ($q) use ($reference) {
+                $q->where('reference', $reference)
+                    ->orWhere('maquette_reference', $reference);
+            });
+        } elseif ($projectReference !== '') {
+            $query->where('reference', $reference)
+                ->whereHas('phase.project', function ($q) use ($projectReference) {
+                    $q->where('projects.reference', $projectReference);
+                });
+        } else {
+            $query->where('reference', $reference);
+        }
+
+        $property = $query->firstOrFail();
 
         $maquetteData = session()->pull('maquetteData');
 

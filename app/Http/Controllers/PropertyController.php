@@ -648,10 +648,98 @@ class PropertyController extends Controller implements HasMiddleware
         $parsed = $importService->read($request->file('file'));
         $imported = 0;
         $errors = $parsed['errors'];
+        $isMaquetteSheet = ($parsed['schema'] ?? 'standard') === 'maquette';
+        $maquettePhase = null;
+
+        if ($isMaquetteSheet) {
+            $user = $this->authenticatedUser($request);
+            $maquettePhase = Phase::with('project')
+                ->whereKey($request->input('phase_id'))
+                ->whereHas('project', fn ($query) => $query->forUser($user))
+                ->first();
+
+            if (! $maquettePhase) {
+                return redirect()->route('properties.index')
+                    ->with('import_errors', ['Pour ce format Excel, sélectionnez une tranche accessible avant l’import.'])
+                    ->with('show_import_modal', true);
+            }
+        }
 
         foreach ($parsed['records'] as $row) {
             $line = (int) ($row['_row_number'] ?? 0);
             unset($row['_row_number']);
+
+            if ($isMaquetteSheet) {
+                $reference = $importService->normalizeText($row['reference'] ?? null);
+                $rawType = $importService->normalizeText($row['type'] ?? null);
+                $surface = $importService->normalizeNumber($row['surface_habitable'] ?? $row['surface'] ?? null);
+
+                if ($reference === null || mb_strlen($reference) > 50 || $rawType === null || $surface === null || $surface < 0) {
+                    $errors[] = "Ligne Excel {$line} : vérifiez les colonnes ID, TYPE et SUR_APP (surface numérique).";
+                    continue;
+                }
+
+                if (Property::where('phase_id', $maquettePhase->id)->where('reference', $reference)->exists()) {
+                    $errors[] = "Ligne Excel {$line} : la référence « {$reference} » existe déjà dans cette tranche.";
+                    continue;
+                }
+
+                $isCommercial = str_contains($importService->normalizeMatch($rawType), 'mag')
+                    || str_contains($importService->normalizeMatch($rawType), 'commercial');
+                $propertyType = PropertyType::query()
+                    ->where('status', true)
+                    ->where(function ($query) use ($isCommercial) {
+                        $query->where('name', $isCommercial ? 'Magasin' : 'Appartement')
+                            ->when($isCommercial, fn ($q) => $q->orWhere('name', 'Local commercial'));
+                    })
+                    ->first() ?? PropertyType::query()->where('status', true)->first();
+                $propertyStatus = PropertyStatus::where('code', 'available')->first()
+                    ?? PropertyStatus::active()->orderByDesc('is_default')->first();
+
+                if (! $propertyType || ! $propertyStatus) {
+                    $errors[] = "Ligne Excel {$line} : configurez au moins un type de bien et un statut actif avant l’import.";
+                    continue;
+                }
+
+                $apartment = $importService->normalizeText($row['apartment_number'] ?? null);
+                $building = $importService->normalizeText($row['building'] ?? null);
+                $title = trim(($isCommercial ? 'Local commercial' : 'Appartement').' '.($apartment ?: $reference).($building ? " - {$building}" : ''));
+
+                try {
+                    DB::transaction(function () use ($row, $reference, $rawType, $surface, $maquettePhase, $propertyType, $propertyStatus, $title): void {
+                        Property::create([
+                            'phase_id' => $maquettePhase->id,
+                            'property_type_id' => $propertyType->id,
+                            'property_status_id' => $propertyStatus->id,
+                            'reference' => $reference,
+                            'title' => $title,
+                            'description' => null,
+                            'building' => $row['building'] ?? null,
+                            'apartment_number' => $row['apartment_number'] ?? null,
+                            'floor' => $row['floor'] ?? null,
+                            'architectural_type' => $rawType,
+                            'surface' => $surface,
+                            'surface_habitable' => $surface,
+                            'surface_terrasse' => $row['surface_terrasse'] ?? null,
+                            'surface_cadastrale' => $row['surface_cadastrale'] ?? null,
+                            't360' => $row['t360'] ?? null,
+                            'id_gesimo' => $row['id_gesimo'] ?? null,
+                            'has_2d' => $row['has_2d'] ?? false,
+                            'has_3d' => $row['has_3d'] ?? false,
+                            'price' => 0,
+                        ]);
+                    });
+                    $imported++;
+                } catch (\Throwable $exception) {
+                    Log::error('A Maquette property import row failed to save.', [
+                        'excel_row' => $line,
+                        'exception_class' => $exception::class,
+                    ]);
+                    $errors[] = "Ligne Excel {$line} : le bien n’a pas pu être enregistré. Vérifiez les données de cette ligne.";
+                }
+
+                continue;
+            }
 
             foreach (['reference', 'title', 'description', 'project', 'phase', 'type', 'status'] as $field) {
                 $row[$field] = $importService->normalizeText($row[$field] ?? null);

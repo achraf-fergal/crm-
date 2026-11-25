@@ -14,6 +14,28 @@ use Throwable;
 
 class PropertyImportService
 {
+    private const HEADER_ALIASES = [
+        'reference' => ['reference', 'ref', 'reference bien', 'ref bien', 'reference du bien', 'code bien', 'id', 'id affiche'],
+        'title' => ['titre', 'title', 'nom', 'nom bien', 'nom du bien', 'titre du bien'],
+        'description' => ['description'],
+        'project' => ['projet', 'project', 'nom projet', 'nom du projet', 'projet immobilier'],
+        'phase' => ['tranche', 'phase', 'nom tranche', 'nom de la tranche', 'phase du projet'],
+        'type' => ['type', 'type de bien', 'type bien', 'categorie', 'categorie du bien'],
+        'status' => ['statut', 'status', 'etat', 'etat du bien'],
+        'surface' => ['surface', 'superficie', 'surface m2', 'surface m 2', 'superficie m2', 'superficie m 2'],
+        'price' => ['prix', 'price', 'prix de vente', 'prix mad', 'prix dh', 'montant'],
+        'building' => ['immeble', 'immeuble', 'building', 'batiment', 'batiment immeuble'],
+        'apartment_number' => ['app', 'appartement', 'numero appartement', 'numero app', 'apartment', 'apartment number', 'bien'],
+        'floor' => ['etage', 'floor', 'niv', 'niveau'],
+        'surface_habitable' => ['sur app', 'surface app', 'surface habitable', 'sur_app'],
+        'surface_terrasse' => ['sur ter', 'surface ter', 'surface terrasse', 'sur_ter'],
+        'surface_cadastrale' => ['sur cad', 'surface cad', 'surface cadastrale', 'sur_cad'],
+        't360' => ['t360'],
+        'id_gesimo' => ['id gesimo', 'id_gesimo', 'gesimo'],
+        'has_2d' => ['d2', '2d', 'c2d', 'has 2d'],
+        'has_3d' => ['d3', '3d', 'c3d', 'has 3d'],
+    ];
+
     private const REQUIRED_HEADERS = [
         'reference',
         'title',
@@ -27,7 +49,7 @@ class PropertyImportService
     /**
      * Parse a CSV/XLS/XLSX file and preserve the source worksheet row number.
      *
-     * @return array{records: array<int, array<string, mixed>>, errors: array<int, string>}
+     * @return array{records: array<int, array<string, mixed>>, errors: array<int, string>, schema?: string}
      */
     public function read(UploadedFile $file): array
     {
@@ -92,7 +114,12 @@ class PropertyImportService
                 }
             }
 
-            $missing = array_values(array_diff(self::REQUIRED_HEADERS, array_keys($headerColumns)));
+            $isMaquetteSheet = isset($headerColumns['building'], $headerColumns['apartment_number'])
+                && (isset($headerColumns['surface_habitable']) || isset($headerColumns['surface']));
+            $requiredHeaders = $isMaquetteSheet
+                ? ['reference', 'type']
+                : self::REQUIRED_HEADERS;
+            $missing = array_values(array_diff($requiredHeaders, array_keys($headerColumns)));
             if ($missing !== []) {
                 $errors[] = 'Colonnes obligatoires manquantes : '.implode(', ', $missing).'.';
             }
@@ -135,7 +162,7 @@ class PropertyImportService
                 return $this->failure('Aucune ligne de bien n’a été trouvée après les en-têtes.');
             }
 
-            return ['records' => $records, 'errors' => []];
+            return ['records' => $records, 'errors' => [], 'schema' => $isMaquetteSheet ? 'maquette' : 'standard'];
         } catch (Throwable $exception) {
             Log::warning('Unable to read property import workbook.', [
                 'exception_class' => $exception::class,
@@ -249,18 +276,15 @@ class PropertyImportService
     {
         $normalized = $this->normalizeMatch($header);
 
-        return match ($normalized) {
-            'reference', 'ref' => 'reference',
-            'titre', 'title' => 'title',
-            'description' => 'description',
-            'projet', 'project' => 'project',
-            'tranche', 'phase' => 'phase',
-            'type', 'type de bien' => 'type',
-            'statut', 'status' => 'status',
-            'surface', 'superficie' => 'surface',
-            'prix', 'price' => 'price',
-            default => null,
-        };
+        foreach (self::HEADER_ALIASES as $canonical => $aliases) {
+            foreach ($aliases as $alias) {
+                if ($normalized === $this->normalizeMatch($alias)) {
+                    return $canonical;
+                }
+            }
+        }
+
+        return null;
     }
 
     private function cellValue(?array $cell, string $header): mixed
@@ -279,8 +303,14 @@ class PropertyImportService
             $value = $value->getPlainText();
         }
 
-        if (in_array($header, ['surface', 'price'], true)) {
+        if (in_array($header, ['surface', 'price', 'surface_habitable', 'surface_terrasse', 'surface_cadastrale', 'floor'], true)) {
             return $this->normalizeNumber($value);
+        }
+
+        if (in_array($header, ['has_2d', 'has_3d'], true)) {
+            $flag = Str::lower($this->normalizeText($value) ?? '');
+
+            return in_array($flag, ['1', 'oui', 'yes', 'true', 'x', 'y', 'o'], true);
         }
 
         return $this->normalizeText($value);

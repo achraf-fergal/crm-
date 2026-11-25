@@ -61,8 +61,8 @@ class TransactionRequest extends FormRequest
                 Transaction::STATUS_ANNULE,
             ]),
 
-            'sale_price' => 'required|numeric|min:0',
-            'reservation_amount' => 'nullable|numeric|min:0',
+            'sale_price' => 'required|numeric|min:0|max:999999999999.99',
+            'reservation_amount' => 'nullable|numeric|min:0|max:999999999999.99',
 
             'contract_signed_at' => 'nullable|date',
             'payment_completed_at' => 'nullable|date',
@@ -93,6 +93,8 @@ class TransactionRequest extends FormRequest
             'sale_price.required' => 'Le prix de vente est obligatoire.',
             'sale_price.numeric' => 'Le prix de vente doit être un nombre.',
             'sale_price.min' => 'Le prix de vente doit être positif.',
+            'sale_price.max' => 'Le prix de vente ne peut pas dépasser 999 999 999 999,99.',
+            'reservation_amount.max' => 'Le montant de réservation ne peut pas dépasser 999 999 999 999,99.',
         ];
     }
 }

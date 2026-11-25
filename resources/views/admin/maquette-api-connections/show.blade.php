@@ -15,12 +15,18 @@
             <p class="text-muted mb-0">ID Public : <code>{{ $connection->public_id }}</code> · Créée le {{ $connection->created_at->format('d/m/Y H:i') }}</p>
         </div>
         <div class="d-flex flex-wrap gap-2">
-            <form method="POST" action="{{ route('admin.maquette-api-connections.import-apartments', $connection) }}" class="d-inline" onsubmit="return confirm('Importer et synchroniser l\'ensemble des appartements depuis la Maquette ?')">
-                @csrf
-                <button class="btn btn-success" type="submit">
-                    <i class="ri-download-cloud-2-line me-1"></i> Importer les biens depuis la Maquette
+            @if($connection->properties_count > 0)
+                <button class="btn btn-warning text-dark fw-semibold" type="button" data-bs-toggle="modal" data-bs-target="#modalReimportWarning">
+                    <i class="ri-refresh-line me-1"></i> Réimporter les biens ({{ $connection->properties_count }} existants)
                 </button>
-            </form>
+            @else
+                <form method="POST" action="{{ route('admin.maquette-api-connections.import-apartments', $connection) }}" class="d-inline">
+                    @csrf
+                    <button class="btn btn-success" type="submit">
+                        <i class="ri-download-cloud-2-line me-1"></i> Importer les biens depuis la Maquette
+                    </button>
+                </form>
+            @endif
 
             <form method="POST" action="{{ route('admin.maquette-api-connections.test', $connection) }}" class="d-inline">
                 @csrf
@@ -248,6 +254,45 @@
                         </tbody>
                     </table>
                 </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+{{-- MODAL AVERTISSEMENT RÉIMPORTATION ORANGE --}}
+<div class="modal fade" id="modalReimportWarning" tabindex="-1" aria-labelledby="modalReimportWarningLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-warning text-dark border-0">
+                <h5 class="modal-title fw-bold" id="modalReimportWarningLabel">
+                    <i class="ri-alert-line me-2 fs-5"></i>Attention : Biens déjà importés
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fermer"></button>
+            </div>
+            <div class="modal-body p-4">
+                <div class="p-3 mb-3 rounded" style="background-color: #FFFBEB; border-left: 4px solid #F59E0B;">
+                    <div class="d-flex gap-2">
+                        <i class="ri-information-fill text-warning fs-4"></i>
+                        <div>
+                            <strong class="text-dark">Cette connexion possède déjà {{ $connection->properties_count }} bien(s) enregistré(s) dans le CRM.</strong>
+                            <p class="text-muted small mb-0 mt-1">
+                                Une nouvelle importation synchronisera les informations depuis la maquette. Les biens existants seront mis à jour avec les dernières données (surfaces, états, plans) et les nouveaux lots éventuels seront ajoutés.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+                <p class="mb-0 small text-secondary">
+                    Souhaitez-vous confirmer la réimportation et la synchronisation complète de tous les lots ?
+                </p>
+            </div>
+            <div class="modal-footer bg-light border-0">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Annuler</button>
+                <form method="POST" action="{{ route('admin.maquette-api-connections.import-apartments', $connection) }}">
+                    @csrf
+                    <button type="submit" class="btn btn-warning text-dark fw-bold">
+                        <i class="ri-refresh-line me-1"></i> Confirmer la réimportation
+                    </button>
+                </form>
             </div>
         </div>
     </div>

@@ -34,31 +34,60 @@ class ProjectApiConnectionPolicy
 
     public function view(User $user, ProjectApiConnection $connection): bool
     {
+        if ($this->manageAll($user) || (int) $connection->created_by === (int) $user->id) {
+            return true;
+        }
+
         return $this->allowsForProject($user, $connection->project, 'project-api-connections.view');
     }
 
     public function update(User $user, ProjectApiConnection $connection): bool
     {
+        if ($this->manageAll($user) || (int) $connection->created_by === (int) $user->id) {
+            return true;
+        }
+
         return $this->allowsForProject($user, $connection->project, 'project-api-connections.edit');
+    }
+
+    public function import(User $user, ProjectApiConnection $connection): bool
+    {
+        return $this->update($user, $connection);
     }
 
     public function test(User $user, ProjectApiConnection $connection): bool
     {
+        if ($this->manageAll($user) || (int) $connection->created_by === (int) $user->id) {
+            return true;
+        }
+
         return $this->allowsForProject($user, $connection->project, 'project-api-connections.test');
     }
 
     public function publish(User $user, ProjectApiConnection $connection): bool
     {
+        if ($this->manageAll($user) || (int) $connection->created_by === (int) $user->id) {
+            return true;
+        }
+
         return $this->allowsForProject($user, $connection->project, 'project-api-connections.publish');
     }
 
     public function pause(User $user, ProjectApiConnection $connection): bool
     {
+        if ($this->manageAll($user) || (int) $connection->created_by === (int) $user->id) {
+            return true;
+        }
+
         return $this->allowsForProject($user, $connection->project, 'project-api-connections.pause');
     }
 
     public function archive(User $user, ProjectApiConnection $connection): bool
     {
+        if ($this->manageAll($user) || (int) $connection->created_by === (int) $user->id) {
+            return true;
+        }
+
         return $this->allowsForProject($user, $connection->project, 'project-api-connections.archive');
     }
 

@@ -7,6 +7,7 @@ use App\Models\Project;
 use App\Models\ProjectApiConnection;
 use App\Models\Property;
 use App\Models\User;
+use App\Services\MaquetteApartmentImportService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Http;
@@ -92,6 +93,16 @@ class CommercialProjectManagementTest extends TestCase
         $this->assertSame('Rabat', $project->city);
         $this->assertFalse($project->status);
         $this->assertSame([$this->commercial->id], $project->agents()->pluck('users.id')->all());
+    }
+
+    public function test_commercial_can_open_dedicated_project_list_route(): void
+    {
+        $project = Project::factory()->create(['label' => 'Projet via route commerciale']);
+        $project->agents()->attach($this->commercial);
+
+        $this->actingAs($this->commercial)->get(route('commercial.projects.index'))
+            ->assertOk()
+            ->assertSee('Projet via route commerciale');
     }
 
     public function test_commercial_cannot_access_or_edit_an_unassigned_project(): void
@@ -211,6 +222,53 @@ class CommercialProjectManagementTest extends TestCase
         $this->actingAs($this->commercial)->post(route('projects.api-connections.store', $unassigned), [
             'name' => 'Forbidden', 'base_url' => 'https://example.test/forbidden',
         ])->assertForbidden();
+    }
+
+    public function test_commercial_import_route_binds_project_and_connection_and_rejects_mismatched_connection(): void
+    {
+        $project = Project::factory()->create();
+        $project->agents()->attach($this->commercial);
+        $connection = ProjectApiConnection::create([
+            'project_id' => $project->id,
+            'name' => 'Import connection',
+            'base_url' => 'https://example.test/api',
+            'created_by' => $this->commercial->id,
+        ]);
+
+        $importer = $this->mock(MaquetteApartmentImportService::class);
+        $importer->shouldReceive('import')
+            ->once()
+            ->withArgs(fn ($receivedConnection, $phaseId) => $receivedConnection->is($connection) && $phaseId === null)
+            ->andReturn(['created' => 0, 'updated' => 0, 'total' => 0]);
+
+        $this->actingAs($this->commercial)
+            ->post(route('commercial.projects.maquette-connections.import-apartments', [$project, $connection]))
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $otherProject = Project::factory()->create();
+        $this->actingAs($this->commercial)
+            ->post(route('commercial.projects.maquette-connections.import-apartments', [$otherProject, $connection]))
+            ->assertNotFound();
+    }
+
+    public function test_maquette_import_generates_required_reference_for_automatic_phase(): void
+    {
+        $project = Project::factory()->create();
+        $connection = ProjectApiConnection::create([
+            'project_id' => $project->id,
+            'name' => 'Import connection without phase',
+            'base_url' => 'https://example.test',
+            'created_by' => $this->commercial->id,
+        ]);
+        Http::fake(['https://example.test/admin/api.php' => Http::response([], 200)]);
+
+        $summary = app(MaquetteApartmentImportService::class)->import($connection);
+
+        $phase = $project->phases()->firstOrFail();
+        $this->assertMatchesRegularExpression('/^PHS-[A-Z0-9]{12}$/', $phase->reference);
+        $this->assertSame(0, $summary['total']);
+        $this->assertSame(0, $summary['created']);
     }
 
     public function test_administrator_keeps_global_project_access(): void

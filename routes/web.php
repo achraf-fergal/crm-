@@ -88,10 +88,13 @@ Route::get('/maquette/{apartmentId}/reserver', function (
     $resolved = $resolver->resolve($apartmentId);
 
     session()->put('maquetteData', $resolved['maquetteViewData']);
+    $params = ['reference' => $resolved['property']->reference];
+    if ($resolved['connection']) {
+        session()->put('maquetteConnectionPublicId', $resolved['connection']->public_id);
+        $params['connection'] = $resolved['connection']->public_id;
+    }
 
-    return redirect()->route('public.properties.show', [
-        'reference' => $resolved['property']->reference,
-    ]);
+    return redirect()->route('public.properties.show', $params);
 })
     ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
     ->middleware(['throttle:30,1', 'auth'])
@@ -148,6 +151,7 @@ Route::get('/maquette/{connectionPublicId}/apartments/{apartmentId}/reserver', f
 
     return redirect()->route('public.properties.show', [
         'reference' => $resolved['property']->reference,
+        'connection' => $connection->public_id,
     ]);
 })
     ->where('connectionPublicId', '[A-Za-z0-9_-]{1,64}')
@@ -230,6 +234,9 @@ Route::get('/search', SearchController::class)
 */
 
 Route::middleware(['auth', 'account.active', 'mfa', 'maintenance'])->group(function () {
+    Route::get('/commercial/projects', [ProjectController::class, 'index'])
+        ->middleware('permission:projects.view')
+        ->name('commercial.projects.index');
     Route::get('/commercial/projects/create', [ProjectController::class, 'commercialCreate'])
         ->middleware('permission:projects.create')
         ->name('commercial.projects.create');
@@ -250,7 +257,7 @@ Route::middleware(['auth', 'account.active', 'mfa', 'maintenance'])->group(funct
         ->name('commercial.projects.maquette-connections.pause');
     Route::post('/commercial/projects/{project}/maquette-connections/{api_connection}/archive', [ProjectApiConnectionController::class, 'archive'])
         ->name('commercial.projects.maquette-connections.archive');
-    Route::post('/commercial/projects/{project}/maquette-connections/{api_connection}/import-apartments', [ProjectApiConnectionController::class, 'importApartments'])
+    Route::post('/commercial/projects/{project}/maquette-connections/{connection}/import-apartments', [ProjectApiConnectionController::class, 'importApartments'])
         ->name('commercial.projects.maquette-connections.import-apartments');
     Route::delete('/commercial/projects/{project}/maquette-connections/{api_connection}', [ProjectApiConnectionController::class, 'destroy'])
         ->name('commercial.projects.maquette-connections.destroy');
@@ -276,7 +283,7 @@ Route::middleware(['auth', 'account.active', 'mfa', 'maintenance'])->group(funct
             Route::post('/{connection}/publish', [ProjectApiConnectionController::class, 'adminPublish'])->name('publish');
             Route::post('/{connection}/pause', [ProjectApiConnectionController::class, 'adminPause'])->name('pause');
             Route::post('/{connection}/archive', [ProjectApiConnectionController::class, 'adminArchive'])->name('archive');
-            Route::post('/{connection}/import-apartments', [ProjectApiConnectionController::class, 'importApartments'])->name('import-apartments');
+            Route::post('/{connection}/import-apartments', [ProjectApiConnectionController::class, 'adminImportApartments'])->name('import-apartments');
             Route::delete('/{connection}', [ProjectApiConnectionController::class, 'adminDestroy'])->name('destroy');
         });
 

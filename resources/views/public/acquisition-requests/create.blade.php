@@ -283,7 +283,7 @@
 
         {{-- PAGE HEADER --}}
         <div class="page-heading">
-            <a href="{{ route('public.properties.show', ['reference' => $property->reference]) }}" class="btn btn-sm btn-outline-secondary mb-3">
+            <a href="{{ route('public.properties.show', array_filter(['reference' => $property->reference, 'connection' => ($connection ?? $property->maquetteApiConnection)?->public_id, 'project' => ($connection ?? $property->maquetteApiConnection) ? null : $project->reference])) }}" class="btn btn-sm btn-outline-secondary mb-3">
                 <i class="ri-arrow-left-line me-1"></i>Retour à la fiche du bien
             </a>
             <div class="section-label">Votre projet immobilier</div>

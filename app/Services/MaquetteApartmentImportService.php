@@ -75,6 +75,7 @@ class MaquetteApartmentImportService
         if (! $phase) {
             // Create a default phase if none exists
             $phase = $project->phases()->create([
+                'reference' => 'PHS-'.Str::upper(Str::random(12)),
                 'name' => 'Phase 1',
                 'description' => 'Phase principale générée automatiquement',
             ]);
@@ -122,9 +123,17 @@ class MaquetteApartmentImportService
                     &$updated
                 ) {
                     $surface = (float) ($item['SURFACE_APP'] ?? $item['surface'] ?? 0);
+                    $surfaceTer = isset($item['SURFACE_TER']) && is_numeric($item['SURFACE_TER']) ? (float) $item['SURFACE_TER'] : null;
+                    $surfaceCad = isset($item['SURFACE_CAD']) && is_numeric($item['SURFACE_CAD']) ? (float) $item['SURFACE_CAD'] : null;
+                    $building = trim((string) ($item['IMMEBLE'] ?? ''));
+                    $appNum = trim((string) ($item['BIEN'] ?? $item['APP'] ?? ''));
                     $floor = (int) ($item['ETAGE'] ?? $item['floor'] ?? 0);
                     $rawType = strtoupper(trim((string) ($item['TYPE'] ?? $item['type'] ?? '')));
                     $rawEtat = strtoupper(trim((string) ($item['ETAT'] ?? $item['etat'] ?? 'D')));
+                    $t360 = trim((string) ($item['T360'] ?? ''));
+                    $idGesimo = trim((string) ($item['ID_GESIMO'] ?? ''));
+                    $has2d = !empty($item['C2D']) || !empty($item['2D']);
+                    $has3d = !empty($item['C3D']) || !empty($item['3D']);
 
                     // Determine property type
                     $propType = ($rawType === 'MAG' || str_contains($rawType, 'COMMERCIAL'))
@@ -159,7 +168,18 @@ class MaquetteApartmentImportService
                         $updateData = [
                             'maquette_api_connection_id' => $connection->id,
                             'maquette_reference' => $ref,
+                            'building' => $building ?: $existing->building,
+                            'apartment_number' => $appNum ?: $existing->apartment_number,
+                            'floor' => $floor,
+                            'architectural_type' => $rawType ?: $existing->architectural_type,
                             'surface' => $surface > 0 ? $surface : $existing->surface,
+                            'surface_habitable' => $surface > 0 ? $surface : $existing->surface_habitable,
+                            'surface_terrasse' => $surfaceTer ?? $existing->surface_terrasse,
+                            'surface_cadastrale' => $surfaceCad ?? $existing->surface_cadastrale,
+                            't360' => $t360 ?: $existing->t360,
+                            'id_gesimo' => $idGesimo ?: $existing->id_gesimo,
+                            'has_2d' => $has2d,
+                            'has_3d' => $has3d,
                         ];
 
                         // Update status if currently in an initial state
@@ -178,7 +198,18 @@ class MaquetteApartmentImportService
                             'maquette_reference' => $ref,
                             'maquette_api_connection_id' => $connection->id,
                             'title' => $title,
+                            'building' => $building ?: null,
+                            'apartment_number' => $appNum ?: null,
+                            'floor' => $floor,
+                            'architectural_type' => $rawType ?: null,
                             'surface' => $surface > 0 ? $surface : 50.0,
+                            'surface_habitable' => $surface > 0 ? $surface : null,
+                            'surface_terrasse' => $surfaceTer,
+                            'surface_cadastrale' => $surfaceCad,
+                            't360' => $t360 ?: null,
+                            'id_gesimo' => $idGesimo ?: null,
+                            'has_2d' => $has2d,
+                            'has_3d' => $has3d,
                             'price' => 0.0, // Commercial sets the price later or imports from pricing table
                             'is_published' => true,
                         ]);

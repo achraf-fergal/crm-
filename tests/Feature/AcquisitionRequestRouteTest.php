@@ -138,6 +138,21 @@ class AcquisitionRequestRouteTest extends TestCase
         $response->assertSee('APT-200');
     }
 
+    public function test_property_page_button_opens_acquisition_form_without_requiring_maquette_api(): void
+    {
+        $this->createProperty('APT-200');
+        Http::preventStrayRequests();
+
+        $propertyPage = $this->get(route('public.properties.show', 'APT-200'));
+        $formUrl = route('public.acquisition-requests.create', 'APT-200');
+        $propertyPage->assertOk()->assertSee($formUrl);
+
+        $this->get($formUrl)
+            ->assertOk()
+            ->assertSee('id="acquisitionForm"', false)
+            ->assertSee('APT-200');
+    }
+
     public function test_maquette_reserver_redirects_to_biens_page(): void
     {
         $property = $this->createProperty('APT-200');
@@ -1023,5 +1038,85 @@ class AcquisitionRequestRouteTest extends TestCase
         $response->assertSee('Banque Populaire');
         $response->assertSee("9. Pièces justificatives & Documents d'identité", false);
         $response->assertSee('Paiement par chèque');
+    }
+
+    public function test_two_maquettes_with_same_apartment_reference_are_separated_by_connection(): void
+    {
+        $propertyA = $this->createProperty('APT-101');
+        $propertyA->update(['title' => 'Bien Maquette A']);
+        $phase = $propertyA->phase;
+        $project = $phase->project;
+
+        $connA = \App\Models\ProjectApiConnection::create([
+            'project_id' => $project->id,
+            'public_id' => (string) \Illuminate\Support\Str::uuid(),
+            'name' => 'Maquette A',
+            'provider' => 'maquette',
+            'base_url' => 'https://maquette-a.test',
+            'endpoint_mode' => 'v1',
+            'publication_status' => 'published',
+            'created_by' => auth()->id(),
+        ]);
+
+        $connB = \App\Models\ProjectApiConnection::create([
+            'project_id' => $project->id,
+            'public_id' => (string) \Illuminate\Support\Str::uuid(),
+            'name' => 'Maquette B',
+            'provider' => 'maquette',
+            'base_url' => 'https://maquette-b.test',
+            'endpoint_mode' => 'v1',
+            'publication_status' => 'published',
+            'created_by' => auth()->id(),
+        ]);
+
+        $propertyA->update([
+            'maquette_api_connection_id' => $connA->id,
+            'maquette_reference' => 'APT-101',
+        ]);
+
+        $phaseB = \App\Models\Phase::create([
+            'project_id' => $project->id,
+            'reference' => 'PHS-TEST-B',
+            'name' => 'Phase B',
+            'status' => true,
+            'is_published' => true,
+        ]);
+
+        $propertyB = Property::create([
+            'phase_id' => $phaseB->id,
+            'property_type_id' => $propertyA->property_type_id,
+            'property_status_id' => $propertyA->property_status_id,
+            'reference' => 'APT-101',
+            'maquette_reference' => 'APT-101',
+            'maquette_api_connection_id' => $connB->id,
+            'title' => 'Bien Maquette B',
+            'surface' => 110,
+            'price' => 1200000,
+            'is_published' => true,
+        ]);
+
+        Http::fake([
+            'https://maquette-a.test/admin/api.php?id=APT-101' => Http::response($this->apartmentPayload('APT-101'), 200),
+            'https://maquette-b.test/admin/api.php?id=APT-101' => Http::response($this->apartmentPayload('APT-101'), 200),
+        ]);
+
+        $redirectResponse = $this->get(route('public.maquette.connection.apartments.show', [
+            'connectionPublicId' => $connB->public_id,
+            'apartmentId' => 'APT-101',
+        ]));
+
+        $redirectResponse->assertRedirect(route('public.properties.show', [
+            'reference' => 'APT-101',
+            'connection' => $connB->public_id,
+        ]));
+
+        $showResponse = $this->get(route('public.properties.show', [
+            'reference' => 'APT-101',
+            'connection' => $connB->public_id,
+        ]));
+
+        $showResponse->assertOk();
+        $showResponse->assertSee('Bien Maquette B');
+        $showResponse->assertDontSee('Bien Maquette A');
     }
 }

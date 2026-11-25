@@ -91,12 +91,18 @@
 
                 <div class="d-flex flex-wrap gap-2">
                     @can('update', $connection)
-                        <form method="POST" action="{{ route('commercial.projects.maquette-connections.import-apartments', [$project, $connection]) }}" onsubmit="return confirm('Importer/Synchroniser les appartements depuis cette maquette ?')">
-                            @csrf
-                            <button class="btn btn-sm btn-success">
-                                <i class="ri-download-cloud-2-line me-1"></i>Importer les biens depuis la Maquette
+                        @if($connection->properties_count > 0)
+                            <button class="btn btn-sm btn-warning text-dark fw-semibold" type="button" data-bs-toggle="modal" data-bs-target="#modalReimportComm{{ $connection->id }}">
+                                <i class="ri-refresh-line me-1"></i>Réimporter les biens ({{ $connection->properties_count }})
                             </button>
-                        </form>
+                        @else
+                            <form method="POST" action="{{ route('commercial.projects.maquette-connections.import-apartments', [$project, $connection]) }}">
+                                @csrf
+                                <button class="btn btn-sm btn-success">
+                                    <i class="ri-download-cloud-2-line me-1"></i>Importer les biens depuis la Maquette
+                                </button>
+                            </form>
+                        @endif
                     @endcan
                     @can('test', $connection)<form method="POST" action="{{ route('commercial.projects.maquette-connections.test', [$project, $connection]) }}">@csrf<button class="btn btn-sm btn-outline-primary">Tester la connexion</button></form>@endcan
                     @can('publish', $connection)
@@ -110,6 +116,47 @@
                         @if($connection->properties_count === 0 && $connection->status_syncs_count === 0)<form method="POST" action="{{ route('commercial.projects.maquette-connections.destroy', [$project, $connection]) }}" onsubmit="return confirm('Supprimer cette connexion ?')">@csrf @method('DELETE')<button class="btn btn-sm btn-outline-danger">Supprimer</button></form>@endif
                     @endcan
                 </div>
+
+                {{-- MODAL AVERTISSEMENT ORANGE COMMERCIAL --}}
+                @if($connection->properties_count > 0)
+                <div class="modal fade" id="modalReimportComm{{ $connection->id }}" tabindex="-1" aria-labelledby="modalReimportCommLabel{{ $connection->id }}" aria-hidden="true">
+                    <div class="modal-dialog modal-dialog-centered">
+                        <div class="modal-content border-0 shadow">
+                            <div class="modal-header bg-warning text-dark border-0">
+                                <h5 class="modal-title fw-bold" id="modalReimportCommLabel{{ $connection->id }}">
+                                    <i class="ri-alert-line me-2 fs-5"></i>Attention : Biens déjà importés
+                                </h5>
+                                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fermer"></button>
+                            </div>
+                            <div class="modal-body p-4">
+                                <div class="p-3 mb-3 rounded" style="background-color: #FFFBEB; border-left: 4px solid #F59E0B;">
+                                    <div class="d-flex gap-2">
+                                        <i class="ri-information-fill text-warning fs-4"></i>
+                                        <div>
+                                            <strong class="text-dark">Cette connexion possède déjà {{ $connection->properties_count }} bien(s) enregistré(s) pour ce projet.</strong>
+                                            <p class="text-muted small mb-0 mt-1">
+                                                Une nouvelle importation synchronisera les informations depuis la maquette. Les biens existants seront mis à jour avec les dernières données et les nouveaux lots éventuels seront ajoutés.
+                                            </p>
+                                        </div>
+                                    </div>
+                                </div>
+                                <p class="mb-0 small text-secondary">
+                                    Souhaitez-vous confirmer la réimportation et la synchronisation complète de tous les lots ?
+                                </p>
+                            </div>
+                            <div class="modal-footer bg-light border-0">
+                                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Annuler</button>
+                                <form method="POST" action="{{ route('commercial.projects.maquette-connections.import-apartments', [$project, $connection]) }}">
+                                    @csrf
+                                    <button type="submit" class="btn btn-warning text-dark fw-bold">
+                                        <i class="ri-refresh-line me-1"></i> Confirmer la réimportation
+                                    </button>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                @endif
             </div>
         </article>
     @empty

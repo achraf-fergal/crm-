@@ -188,7 +188,10 @@ class DashboardController extends Controller
             abort(403, 'Accès non autorisé à ce document.');
         }
 
-        $cartoushDir = base_path('CARTOUSH');
+        $cartoushDirectories = array_filter([
+            base_path('CARTOUSH'),
+            base_path('crm-immobilier/CARTOUSH'),
+        ], 'is_dir');
 
         // Chercher le fichier PDF par référence ou maquette_reference
         $candidateNames = array_unique(array_filter([
@@ -200,10 +203,12 @@ class DashboardController extends Controller
 
         $foundFilePath = null;
         foreach ($candidateNames as $name) {
-            $path = $cartoushDir . DIRECTORY_SEPARATOR . $name . '.pdf';
-            if (file_exists($path)) {
-                $foundFilePath = $path;
-                break;
+            foreach ($cartoushDirectories as $cartoushDir) {
+                $path = $cartoushDir . DIRECTORY_SEPARATOR . $name . '.pdf';
+                if (is_file($path)) {
+                    $foundFilePath = $path;
+                    break 2;
+                }
             }
         }
 

@@ -14,6 +14,7 @@ use App\Services\MaquetteUrlValidator;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
@@ -78,7 +79,7 @@ class ProjectApiConnectionController extends Controller
             'credentials' => $credentials,
             'publication_status' => ProjectApiConnection::PUBLICATION_DRAFT,
             'health_status' => 'unknown',
-            'created_by' => auth()->id(),
+            'created_by' => Auth::id(),
         ]);
 
         $this->audit('project_api_connection_created', "Création de la connexion API Maquette : {$connection->name}", [
@@ -248,7 +249,7 @@ class ProjectApiConnectionController extends Controller
 
         $api_connection->update([
             'publication_status' => ProjectApiConnection::PUBLICATION_PUBLISHED,
-            'published_by' => auth()->id(),
+            'published_by' => Auth::id(),
             'published_at' => now(),
         ]);
 
@@ -491,7 +492,7 @@ class ProjectApiConnectionController extends Controller
             'credentials' => $credentials,
             'publication_status' => ProjectApiConnection::PUBLICATION_DRAFT,
             'health_status' => 'unknown',
-            'created_by' => auth()->id(),
+            'created_by' => Auth::id(),
         ]);
 
         $this->audit('admin_project_api_connection_created', "Création centralisée de la connexion API Maquette : {$connection->name}", [
@@ -674,7 +675,7 @@ class ProjectApiConnectionController extends Controller
 
         $connection->update([
             'publication_status' => ProjectApiConnection::PUBLICATION_PUBLISHED,
-            'published_by' => auth()->id(),
+            'published_by' => Auth::id(),
             'published_at' => now(),
         ]);
 
@@ -810,9 +811,23 @@ class ProjectApiConnectionController extends Controller
     }
 
     /**
-     * Import / Synchronize all apartments from the Maquette API.
+     * Import / Synchronize all apartments from the Maquette API (Commercial Project Route).
      */
-    public function importApartments(Request $request, ProjectApiConnection $connection, \App\Services\MaquetteApartmentImportService $importService): RedirectResponse|JsonResponse
+    public function importApartments(Request $request, Project $project, ProjectApiConnection $connection, \App\Services\MaquetteApartmentImportService $importService): RedirectResponse|JsonResponse
+    {
+        $this->ensureBelongsToProject($project, $connection);
+        return $this->processImport($request, $connection, $importService);
+    }
+
+    /**
+     * Import / Synchronize all apartments from the Maquette API (Central Admin Route).
+     */
+    public function adminImportApartments(Request $request, ProjectApiConnection $connection, \App\Services\MaquetteApartmentImportService $importService): RedirectResponse|JsonResponse
+    {
+        return $this->processImport($request, $connection, $importService);
+    }
+
+    private function processImport(Request $request, ProjectApiConnection $connection, \App\Services\MaquetteApartmentImportService $importService): RedirectResponse|JsonResponse
     {
         $this->authorize('update', $connection);
 
@@ -868,7 +883,7 @@ class ProjectApiConnectionController extends Controller
     {
         try {
             AuditLog::create([
-                'user_id' => auth()->id(),
+                'user_id' => Auth::id(),
                 'action' => $action,
                 'description' => $description,
                 'ip_address' => request()->ip(),

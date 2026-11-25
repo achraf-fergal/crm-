@@ -43,8 +43,11 @@ class AcquisitionRequestController extends Controller
             $user->assignRole('Client');
         }
 
+        $connectionPublicId ??= $request->filled('connection') ? trim((string) $request->query('connection')) : null;
+        $projectReference = $request->filled('project') ? trim((string) $request->query('project')) : null;
+
         $connection = null;
-        if ($connectionPublicId !== null) {
+        if ($connectionPublicId !== null && $connectionPublicId !== '') {
             $connection = ProjectApiConnection::where('public_id', $connectionPublicId)->first();
             abort_unless($connection !== null, 404, 'Connexion Maquette introuvable.');
         }
@@ -54,13 +57,27 @@ class AcquisitionRequestController extends Controller
         | Resolve apartment using the exact same verification codes
         |--------------------------------------------------------------------------
         */
-        $resolved = $resolver->resolve($reference, false, $connection);
+        $resolved = $connection === null
+            ? $this->resolvePublishedCrmProperty($reference, $projectReference)
+            : null;
+
+        // A property already published in the CRM is the source of truth for
+        // this URL. Loading its request form must not depend on Maquette uptime.
+        $resolved ??= $resolver->resolve($reference, false, $connection);
 
         $property = $resolved['property'];
 
         if ($property->propertyStatus?->code !== 'available') {
+            $redirectParams = ['reference' => $property->reference];
+            $activeConnection = $connection ?? $resolved['connection'];
+            if ($activeConnection) {
+                $redirectParams['connection'] = $activeConnection->public_id;
+            } elseif ($resolved['project']) {
+                $redirectParams['project'] = $resolved['project']->reference;
+            }
+
             return redirect()
-                ->route('public.properties.show', ['reference' => $property->reference])
+                ->route('public.properties.show', $redirectParams)
                 ->with('error', 'Cet appartement n’est plus disponible à la réservation.');
         }
 
@@ -100,8 +117,11 @@ class AcquisitionRequestController extends Controller
             $user->assignRole('Client');
         }
 
+        $connectionPublicId ??= $request->filled('connection') ? trim((string) $request->query('connection')) : null;
+        $projectReference = $request->filled('project') ? trim((string) $request->query('project')) : null;
+
         $connection = null;
-        if ($connectionPublicId !== null) {
+        if ($connectionPublicId !== null && $connectionPublicId !== '') {
             $connection = ProjectApiConnection::where('public_id', $connectionPublicId)->first();
             abort_unless($connection !== null, 404, 'Connexion Maquette introuvable.');
         }
@@ -117,7 +137,13 @@ class AcquisitionRequestController extends Controller
         |
         */
 
-        $resolved = $resolver->resolve($apartmentId, false, $connection);
+        $resolved = $connection === null
+            ? $this->resolvePublishedCrmProperty($apartmentId, $projectReference)
+            : null;
+
+        // Re-resolve CRM properties locally on submission as well, so a Maquette
+        // outage cannot prevent a request for an already published property.
+        $resolved ??= $resolver->resolve($apartmentId, false, $connection);
 
         $property = $resolved['property'];
         $project = $resolved['project'];
@@ -569,5 +595,39 @@ class AcquisitionRequestController extends Controller
                 'success',
                 'Votre demande '.$inquiry->reference.' a été envoyée avec succès. Notre équipe commerciale vous contactera.'
             );
+    }
+
+    /**
+     * Resolve an existing published CRM property without making an API call.
+     * Maquette-only identifiers continue through MaquettePropertyResolver.
+     *
+     * @return array{maquetteViewData:null,property:Property,project:\App\Models\Project,connection:?ProjectApiConnection}|null
+     */
+    private function resolvePublishedCrmProperty(string $reference, ?string $projectReference = null): ?array
+    {
+        $query = Property::query()
+            ->with(['propertyType', 'propertyStatus', 'phase.project.agents', 'maquetteApiConnection'])
+            ->published()
+            ->where('reference', $reference);
+
+        if ($projectReference !== null && $projectReference !== '') {
+            $query->whereHas('phase.project', fn ($q) => $q->where('projects.reference', $projectReference));
+        }
+
+        $property = $query->first();
+
+        if (! $property) {
+            return null;
+        }
+
+        $project = $property->phase?->project;
+        abort_unless($project, 404, 'Projet immobilier introuvable.');
+
+        return [
+            'maquetteViewData' => null,
+            'property' => $property,
+            'project' => $project,
+            'connection' => $property->maquetteApiConnection,
+        ];
     }
 }

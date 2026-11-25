@@ -122,7 +122,7 @@
             @forelse($properties as $property)
                 <div class="col-md-6 col-lg-4">
                     <article class="card-premium">
-                        <a href="{{ route('public.properties.show', $property->reference) }}" class="text-decoration-none">
+                        <a href="{{ route('public.properties.show', array_filter(['reference' => $property->reference, 'connection' => $property->maquetteApiConnection?->public_id, 'project' => $property->maquetteApiConnection ? null : $property->phase?->project?->reference])) }}" class="text-decoration-none">
                             <div class="card-image">
                                 @if($property->coverImage)
                                     <img src="{{ $property->coverImage->url }}" alt="{{ $property->title }}">
@@ -143,7 +143,7 @@
                                 {{ $property->phase?->project?->city ?? 'Ville non précisée' }}
                             </p>
                             <h3 class="card-title">
-                                <a href="{{ route('public.properties.show', $property->reference) }}" class="text-decoration-none text-navy">{{ $property->title }}</a>
+                                <a href="{{ route('public.properties.show', array_filter(['reference' => $property->reference, 'connection' => $property->maquetteApiConnection?->public_id, 'project' => $property->maquetteApiConnection ? null : $property->phase?->project?->reference])) }}" class="text-decoration-none text-navy">{{ $property->title }}</a>
                             </h3>
                             <div class="d-flex flex-wrap gap-3 mb-3 small text-muted-custom">
                                 @if($property->surface)

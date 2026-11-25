@@ -36,6 +36,7 @@ class MaquetteController extends Controller
 
         return redirect()->route('public.properties.show', [
             'reference' => $resolved['property']->reference,
+            'connection' => $connection->public_id,
         ]);
     }
 
@@ -55,12 +56,14 @@ class MaquetteController extends Controller
         $resolved = $resolver->resolve($apartmentId);
 
         session()->put('maquetteData', $resolved['maquetteViewData']);
+        $redirectParams = [
+            'reference' => $resolved['property']->reference,
+        ];
         if ($resolved['connection']) {
             session()->put('maquetteConnectionPublicId', $resolved['connection']->public_id);
+            $redirectParams['connection'] = $resolved['connection']->public_id;
         }
 
-        return redirect()->route('public.properties.show', [
-            'reference' => $resolved['property']->reference,
-        ]);
+        return redirect()->route('public.properties.show', $redirectParams);
     }
 }

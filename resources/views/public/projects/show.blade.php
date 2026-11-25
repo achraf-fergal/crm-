@@ -71,7 +71,7 @@
                                                 <div class="fw-semibold text-navy text-truncate">{{ $property->title }}</div>
                                                 <div class="small text-muted-custom text-truncate">{{ $property->propertyType?->name ?? 'Bien' }}</div>
                                                 <div class="fw-semibold small mt-1" style="color:var(--gold);">{{ number_format($property->price, 0, ',', ' ') }} DH</div>
-                                                <a href="{{ route('public.properties.show', $property->reference) }}" class="stretched-link small text-decoration-none" style="color:var(--navy-soft);">Voir le bien</a>
+                                                <a href="{{ route('public.properties.show', array_filter(['reference' => $property->reference, 'connection' => $property->maquetteApiConnection?->public_id, 'project' => $property->maquetteApiConnection ? null : $project->reference])) }}" class="stretched-link small text-decoration-none" style="color:var(--navy-soft);">Voir le bien</a>
                                             </div>
                                         </div>
                                     </div>
