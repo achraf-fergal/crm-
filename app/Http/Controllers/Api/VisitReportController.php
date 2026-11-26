@@ -30,16 +30,23 @@ class VisitReportController extends Controller implements HasMiddleware
      */
     public function index(Request $request): JsonResponse
     {
+        $user = $request->user();
+        $isAdmin = $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
+
         $search = $request->search;
         $interestLevel = $request->interest_level;
         $clientPresent = $request->client_present;
         $followUpDate = $request->follow_up_date;
 
-        $reports = VisitReport::with([
-            'appointment.client',
-            'appointment.property',
-            'appointment.user',
-        ])
+        $reports = VisitReport::query()
+            ->when(! $isAdmin, function ($q) use ($user) {
+                $q->whereHas('appointment', fn ($aq) => $aq->where('user_id', $user->id));
+            })
+            ->with([
+                'appointment.client',
+                'appointment.property',
+                'appointment.user',
+            ])
             ->when($search, function ($query) use ($search) {
                 $query->whereHas('appointment', function ($q) use ($search) {
                     $q->where('reference', 'like', "%{$search}%")
@@ -137,6 +144,8 @@ class VisitReportController extends Controller implements HasMiddleware
      */
     public function show(VisitReport $visit_report): JsonResponse
     {
+        $this->authorize('view', $visit_report);
+
         $visit_report->load([
             'appointment.client',
             'appointment.property',
@@ -154,6 +163,8 @@ class VisitReportController extends Controller implements HasMiddleware
      */
     public function update(VisitReportRequest $request, VisitReport $visit_report): JsonResponse
     {
+        $this->authorize('update', $visit_report);
+
         try {
             $report = DB::transaction(function () use ($request, $visit_report) {
                 $user = $request->user();
@@ -219,6 +230,8 @@ class VisitReportController extends Controller implements HasMiddleware
      */
     public function destroy(Request $request, VisitReport $visit_report): JsonResponse
     {
+        $this->authorize('delete', $visit_report);
+
         try {
             DB::transaction(function () use ($request, $visit_report) {
                 $user = $request->user();

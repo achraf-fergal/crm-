@@ -35,11 +35,18 @@ class InquiryController extends Controller implements HasMiddleware
      */
     public function index(Request $request): JsonResponse
     {
+        $user = $request->user();
+        $isAdmin = $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
+
         $search = $request->search;
         $status = $request->status;
         $type = $request->inquiry_type;
 
-        $inquiries = Inquiry::with(['client', 'property', 'project', 'assignedTo'])
+        $inquiries = Inquiry::query()
+            ->when(! $isAdmin, function ($query) use ($user) {
+                $query->where('assigned_to', $user->id);
+            })
+            ->with(['client', 'property', 'project', 'assignedTo'])
             ->when($search, function ($query) use ($search) {
                 $query->where(function ($q) use ($search) {
                     $q->where('reference', 'like', "%{$search}%")
@@ -79,6 +86,8 @@ class InquiryController extends Controller implements HasMiddleware
      */
     public function show(Inquiry $inquiry): JsonResponse
     {
+        $this->authorize('view', $inquiry);
+
         $inquiry->load(['client', 'property', 'project', 'assignedTo', 'activities.user']);
 
         return response()->json([
@@ -121,6 +130,16 @@ class InquiryController extends Controller implements HasMiddleware
 
                 if (! empty($data['project_reference'])) {
                     $project = Project::where('reference', $data['project_reference'])->first();
+                }
+
+                if ($property && $project) {
+                    $property->loadMissing('phase');
+                    if ((int) $property->phase?->project_id !== (int) $project->id) {
+                        throw new \InvalidArgumentException('Le bien sélectionné n’appartient pas au projet spécifié.');
+                    }
+                } elseif ($property && ! $project) {
+                    $property->loadMissing('phase.project');
+                    $project = $property->phase?->project;
                 }
 
                 $email = $data['email'] ?? null;
@@ -170,6 +189,11 @@ class InquiryController extends Controller implements HasMiddleware
                 'data' => new InquiryResource($inquiry->load(['client', 'property', 'project'])),
             ], 201);
 
+        } catch (\InvalidArgumentException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+            ], 422);
         } catch (\Throwable $e) {
             report($e);
 
@@ -185,6 +209,8 @@ class InquiryController extends Controller implements HasMiddleware
      */
     public function update(InquiryRequest $request, Inquiry $inquiry): JsonResponse
     {
+        $this->authorize('update', $inquiry);
+
         try {
             $inquiry = DB::transaction(function () use ($request, $inquiry) {
                 $user = $request->user();
@@ -248,6 +274,8 @@ class InquiryController extends Controller implements HasMiddleware
      */
     public function destroy(Request $request, Inquiry $inquiry): JsonResponse
     {
+        $this->authorize('delete', $inquiry);
+
         try {
             DB::transaction(function () use ($request, $inquiry) {
                 $user = $request->user();

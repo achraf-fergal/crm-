@@ -123,18 +123,32 @@ class AppointmentController extends Controller implements HasMiddleware
      */
     public function create()
     {
-        $clients = Client::orderBy('first_name')
+        $user = auth()->user();
+        $isAdmin = $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
+
+        $clients = Client::query()
+            ->when(! $isAdmin, function ($q) use ($user) {
+                $q->where(function ($sq) use ($user) {
+                    $sq->where('assigned_to', $user->id)
+                        ->orWhere('created_by', $user->id);
+                });
+            })
+            ->orderBy('first_name')
             ->orderBy('last_name')
             ->get();
 
-        $properties = Property::whereDoesntHave('propertyStatus', function ($q) {
-            $q->where('code', 'sold');
-        })
-            ->orWhereNull('property_status_id')
+        $properties = Property::forUser($user)
+            ->where(function ($query) {
+                $query->whereDoesntHave('propertyStatus', function ($q) {
+                    $q->where('code', 'sold');
+                })->orWhereNull('property_status_id');
+            })
             ->orderBy('reference')
             ->get();
 
-        $users = User::orderBy('name')->get();
+        $users = $isAdmin
+            ? User::orderBy('name')->get()
+            : User::where('id', $user->id)->get();
 
         return view('appointments.create', compact(
             'clients',
@@ -200,21 +214,36 @@ class AppointmentController extends Controller implements HasMiddleware
     {
         $this->authorize('update', $appointment);
 
-        $clients = Client::orderBy('first_name')
+        $user = auth()->user();
+        $isAdmin = $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
+
+        $clients = Client::query()
+            ->when(! $isAdmin, function ($q) use ($user) {
+                $q->where(function ($sq) use ($user) {
+                    $sq->where('assigned_to', $user->id)
+                        ->orWhere('created_by', $user->id);
+                });
+            })
+            ->orWhere('id', $appointment->client_id)
+            ->orderBy('first_name')
             ->orderBy('last_name')
             ->get();
 
         $soldStatusId = PropertyStatus::where('code', 'sold')->value('id');
 
-        $properties = Property::where(function ($query) use ($soldStatusId) {
-            $query->where('property_status_id', '!=', $soldStatusId)
-                ->orWhereNull('property_status_id');
-        })
-            ->orWhere('id', $appointment->property_id)
+        $properties = Property::forUser($user)
+            ->where(function ($query) use ($soldStatusId, $appointment) {
+                $query->where(function ($sq) use ($soldStatusId) {
+                    $sq->where('property_status_id', '!=', $soldStatusId)
+                        ->orWhereNull('property_status_id');
+                })->orWhere('id', $appointment->property_id);
+            })
             ->orderBy('reference')
             ->get();
 
-        $users = User::orderBy('name')->get();
+        $users = $isAdmin
+            ? User::orderBy('name')->get()
+            : User::where('id', $appointment->user_id)->get();
 
         return view('appointments.edit', compact(
             'appointment',

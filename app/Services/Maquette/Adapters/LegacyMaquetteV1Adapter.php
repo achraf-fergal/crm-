@@ -58,7 +58,7 @@ class LegacyMaquetteV1Adapter implements MaquetteConnectorInterface
 
         foreach ($candidateBases as $candidateBase) {
             $candidateBase = rtrim($candidateBase, '/');
-            $client = Http::acceptJson()->connectTimeout(2)->timeout(5);
+            $client = Http::acceptJson()->connectTimeout(2)->timeout(5)->withOptions(['allow_redirects' => false]);
             if ($token !== '') {
                 $client = $client->withToken($token);
             }
@@ -213,7 +213,7 @@ class LegacyMaquetteV1Adapter implements MaquetteConnectorInterface
 
         foreach ($candidateUrls as $candidateUrl) {
             try {
-                $client = Http::acceptJson()->connectTimeout(2)->timeout(5);
+                $client = Http::acceptJson()->connectTimeout(2)->timeout(5)->withOptions(['allow_redirects' => false]);
                 if ($token !== '') {
                     $client = $client->withToken($token);
                 }
@@ -343,7 +343,7 @@ class LegacyMaquetteV1Adapter implements MaquetteConnectorInterface
         $response = null;
 
         foreach ($candidateBases as $candidateBase) {
-            $client = Http::acceptJson()->connectTimeout(2)->timeout(5);
+            $client = Http::acceptJson()->connectTimeout(2)->timeout(5)->withOptions(['allow_redirects' => false]);
             if ($token !== '') {
                 $client = $client->withToken($token);
             }
@@ -564,7 +564,7 @@ class LegacyMaquetteV1Adapter implements MaquetteConnectorInterface
 
         foreach ($candidateBases as $candidateBase) {
             $candidateBase = rtrim($candidateBase, '/');
-            $client = Http::acceptJson()->connectTimeout(2)->timeout(5);
+            $client = Http::acceptJson()->connectTimeout(2)->timeout(5)->withOptions(['allow_redirects' => false]);
             if ($token !== '') {
                 $client = $client->withToken($token);
             }

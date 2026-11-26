@@ -30,7 +30,7 @@ class VisitReportPolicy
         }
 
         return ($visitReport->appointment && $visitReport->appointment->user_id === $user->id)
-            || $user->hasRole('Administrateur');
+            || $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
     }
 
     /**
@@ -51,7 +51,7 @@ class VisitReportPolicy
         }
 
         return ($visitReport->appointment && $visitReport->appointment->user_id === $user->id)
-            || $user->hasRole('Administrateur');
+            || $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
     }
 
     /**
@@ -64,7 +64,7 @@ class VisitReportPolicy
         }
 
         return ($visitReport->appointment && $visitReport->appointment->user_id === $user->id)
-            || $user->hasRole('Administrateur');
+            || $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
     }
 
     /**

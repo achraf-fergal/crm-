@@ -34,7 +34,8 @@ class ProjectController extends Controller implements HasMiddleware
         $status = $request->status;
         $city = $request->city;
 
-        $cities = Project::distinct()
+        $cities = Project::forUser(auth()->user())
+            ->distinct()
             ->whereNotNull('city')
             ->orderBy('city')
             ->pluck('city');

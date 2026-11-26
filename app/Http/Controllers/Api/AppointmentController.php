@@ -30,27 +30,36 @@ class AppointmentController extends Controller implements HasMiddleware
      */
     public function index(Request $request): JsonResponse
     {
+        $user = $request->user();
+        $isAdmin = $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
+
         $search = $request->search;
         $status = $request->status;
         $appointmentDate = $request->appointment_date;
 
-        $appointments = Appointment::with([
-            'client',
-            'property',
-            'user',
-        ])
+        $appointments = Appointment::query()
+            ->when(! $isAdmin, function ($q) use ($user) {
+                $q->where('user_id', $user->id);
+            })
+            ->with([
+                'client',
+                'property',
+                'user',
+            ])
             ->when($search, function ($query) use ($search) {
-                $query->where('reference', 'like', "%{$search}%")
-                    ->orWhereHas('client', function ($q) use ($search) {
-                        $q->where('first_name', 'like', "%{$search}%")
-                            ->orWhere('last_name', 'like', "%{$search}%");
-                    })
-                    ->orWhereHas('property', function ($q) use ($search) {
-                        $q->where('reference', 'like', "%{$search}%");
-                    })
-                    ->orWhereHas('user', function ($q) use ($search) {
-                        $q->where('name', 'like', "%{$search}%");
-                    });
+                $query->where(function ($q) use ($search) {
+                    $q->where('reference', 'like', "%{$search}%")
+                        ->orWhereHas('client', function ($clientQ) use ($search) {
+                            $clientQ->where('first_name', 'like', "%{$search}%")
+                                ->orWhere('last_name', 'like', "%{$search}%");
+                        })
+                        ->orWhereHas('property', function ($propQ) use ($search) {
+                            $propQ->where('reference', 'like', "%{$search}%");
+                        })
+                        ->orWhereHas('user', function ($userQ) use ($search) {
+                            $userQ->where('name', 'like', "%{$search}%");
+                        });
+                });
             })
             ->when($status, function ($query) use ($status) {
                 $query->where('status', $status);
@@ -131,6 +140,8 @@ class AppointmentController extends Controller implements HasMiddleware
      */
     public function show(Appointment $appointment): JsonResponse
     {
+        $this->authorize('view', $appointment);
+
         $appointment->load([
             'client',
             'property',
@@ -149,6 +160,8 @@ class AppointmentController extends Controller implements HasMiddleware
      */
     public function update(AppointmentRequest $request, Appointment $appointment): JsonResponse
     {
+        $this->authorize('update', $appointment);
+
         try {
             $appointment = DB::transaction(function () use ($request, $appointment) {
                 $user = $request->user();
@@ -213,6 +226,8 @@ class AppointmentController extends Controller implements HasMiddleware
      */
     public function destroy(Request $request, Appointment $appointment): JsonResponse
     {
+        $this->authorize('delete', $appointment);
+
         try {
             DB::transaction(function () use ($request, $appointment) {
                 $user = $request->user();

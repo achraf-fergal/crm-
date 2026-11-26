@@ -658,7 +658,7 @@ Route::put('/maquette-api', [
         |notifications
         |--------------------------------------------------------------------------
         */
-    Route::get('/notifications/{id}/read', [NotificationController::class, 'markAsRead'])
+    Route::match(['POST', 'PATCH'], '/notifications/{id}/read', [NotificationController::class, 'markAsRead'])
         ->name('notifications.read');
 
     Route::post('/notifications/read-all', [NotificationController::class, 'markAllAsRead'])

@@ -46,8 +46,10 @@ class PropertyController extends Controller implements HasMiddleware
         ])
             ->forUser($request->user())
             ->when($search, function ($query) use ($search) {
-                $query->where('reference', 'like', "%{$search}%")
-                    ->orWhere('title', 'like', "%{$search}%");
+                $query->where(function ($searchQuery) use ($search) {
+                    $searchQuery->where('reference', 'like', "%{$search}%")
+                        ->orWhere('title', 'like', "%{$search}%");
+                });
             })
             ->when($propertyTypeId, function ($query) use ($propertyTypeId) {
                 $query->where('property_type_id', $propertyTypeId);
@@ -77,9 +79,12 @@ class PropertyController extends Controller implements HasMiddleware
     public function store(PropertyRequest $request): JsonResponse
     {
         try {
-            $property = DB::transaction(function () use ($request) {
+            $data = $request->validated();
+            $phase = \App\Models\Phase::with('project')->findOrFail($data['phase_id']);
+            $this->authorize('create', [Property::class, $phase]);
+
+            $property = DB::transaction(function () use ($request, $data) {
                 $user = $request->user();
-                $data = $request->validated();
                 $data['dynamic_fields'] = $this->filterDynamicFields($request);
 
                 $property = Property::create($data);
@@ -128,6 +133,8 @@ class PropertyController extends Controller implements HasMiddleware
      */
     public function show(Property $property): JsonResponse
     {
+        $this->authorize('view', $property);
+
         $property->load([
             'phase.project',
             'propertyType',
@@ -172,6 +179,8 @@ class PropertyController extends Controller implements HasMiddleware
      */
     public function update(PropertyRequest $request, Property $property): JsonResponse
     {
+        $this->authorize('update', $property);
+
         try {
             $statusSync = null;
             $property = DB::transaction(function () use ($request, $property, &$statusSync) {
@@ -271,6 +280,8 @@ class PropertyController extends Controller implements HasMiddleware
      */
     public function destroy(Request $request, Property $property): JsonResponse
     {
+        $this->authorize('delete', $property);
+
         try {
             DB::transaction(function () use ($request, $property) {
                 $user = $request->user();
@@ -320,6 +331,10 @@ class PropertyController extends Controller implements HasMiddleware
      */
     public function destroyImage(Request $request, PropertyImage $image): JsonResponse
     {
+        $image->loadMissing('property');
+        abort_unless($image->property, 404);
+        $this->authorize('update', $image->property);
+
         try {
             Storage::disk('public')->delete($image->path);
             $image->delete();

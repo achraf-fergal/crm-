@@ -16,16 +16,18 @@ class VisitReportControllerTest extends TestCase
     /**
      * Crée un utilisateur authentifié avec le rôle "Super Administrateur".
      */
+    private ?User $currentUser = null;
+
     private function apiUser(): array
     {
         $role = Role::firstOrCreate(
             ['name' => 'Super Administrateur', 'guard_name' => 'web']
         );
 
-        $user = User::factory()->create();
-        $user->assignRole($role);
+        $this->currentUser = User::factory()->create();
+        $this->currentUser->assignRole($role);
 
-        $token = $user->createToken('crm-api')->plainTextToken;
+        $token = $this->currentUser->createToken('crm-api')->plainTextToken;
 
         return ['Authorization' => "Bearer {$token}"];
     }
@@ -53,7 +55,12 @@ class VisitReportControllerTest extends TestCase
 
     public function test_can_store_visit_report(): void
     {
-        $appointment = Appointment::factory()->create();
+        $headers = $this->apiUser();
+
+        $appointment = Appointment::factory()->create([
+            'status' => 'Effectué',
+            'user_id' => $this->currentUser->id,
+        ]);
 
         $payload = [
             'appointment_id' => $appointment->id,
@@ -64,7 +71,7 @@ class VisitReportControllerTest extends TestCase
             'follow_up_date' => now()->addWeek()->format('Y-m-d'),
         ];
 
-        $response = $this->withHeaders($this->apiUser())
+        $response = $this->withHeaders($headers)
             ->postJson('/api/visit-reports', $payload);
 
         $response->assertCreated()
@@ -100,8 +107,19 @@ class VisitReportControllerTest extends TestCase
 
     public function test_can_update_visit_report(): void
     {
-        $visitReport = VisitReport::factory()->create();
-        $newAppointment = Appointment::factory()->create();
+        $headers = $this->apiUser();
+
+        $appointment = Appointment::factory()->create([
+            'status' => 'Effectué',
+            'user_id' => $this->currentUser->id,
+        ]);
+        $visitReport = VisitReport::factory()->create([
+            'appointment_id' => $appointment->id,
+        ]);
+        $newAppointment = Appointment::factory()->create([
+            'status' => 'Effectué',
+            'user_id' => $this->currentUser->id,
+        ]);
 
         $payload = [
             'appointment_id' => $newAppointment->id,
@@ -112,7 +130,7 @@ class VisitReportControllerTest extends TestCase
             'follow_up_date' => now()->addMonth()->format('Y-m-d'),
         ];
 
-        $response = $this->withHeaders($this->apiUser())
+        $response = $this->withHeaders($headers)
             ->putJson("/api/visit-reports/{$visitReport->id}", $payload);
 
         $response->assertOk()

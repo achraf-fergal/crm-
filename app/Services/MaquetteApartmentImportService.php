@@ -40,7 +40,7 @@ class MaquetteApartmentImportService
         $credentials = $connection->credentials ?? [];
         $token = is_array($credentials) ? (string) ($credentials['token'] ?? '') : '';
 
-        $client = Http::acceptJson()->timeout(15);
+        $client = Http::acceptJson()->timeout(15)->withOptions(['allow_redirects' => false]);
         if (! blank($token)) {
             $client = $client->withToken($token);
         }
@@ -106,15 +106,27 @@ class MaquetteApartmentImportService
                 continue;
             }
 
+            $rawEtat = strtoupper(trim((string) ($item['ETAT'] ?? $item['etat'] ?? '')));
+            $propStatus = match ($rawEtat) {
+                'D' => $statusAvailable,
+                'R' => $statusReserved,
+                'V' => $statusSold,
+                default => null,
+            };
+
+            if (! $propStatus) {
+                $errors[] = "État Maquette absent ou non supporté pour {$ref}.";
+                $skipped++;
+                continue;
+            }
+
             try {
                 DB::transaction(function () use (
                     $item,
                     $ref,
                     $phase,
                     $connection,
-                    $statusAvailable,
-                    $statusReserved,
-                    $statusSold,
+                    $propStatus,
                     $typeAppartement,
                     $typeMagasin,
                     &$created,
@@ -127,7 +139,6 @@ class MaquetteApartmentImportService
                     $appNum = trim((string) ($item['BIEN'] ?? $item['APP'] ?? ''));
                     $floor = (int) ($item['ETAGE'] ?? $item['floor'] ?? 0);
                     $rawType = strtoupper(trim((string) ($item['TYPE'] ?? $item['type'] ?? '')));
-                    $rawEtat = strtoupper(trim((string) ($item['ETAT'] ?? $item['etat'] ?? 'D')));
                     $t360 = trim((string) ($item['T360'] ?? ''));
                     $idGesimo = trim((string) ($item['ID_GESIMO'] ?? ''));
                     $has2d = !empty($item['C2D']) || !empty($item['2D']);
@@ -139,16 +150,6 @@ class MaquetteApartmentImportService
                         : $typeAppartement;
                     if (! $propType) {
                         throw new RuntimeException('Aucun type de bien correspondant n’est configuré dans le CRM.');
-                    }
-
-                    // Determine property status
-                    $propStatus = match ($rawEtat) {
-                        'R' => $statusReserved,
-                        'V' => $statusSold,
-                        default => $statusAvailable,
-                    };
-                    if (! $propStatus) {
-                        throw new RuntimeException("Le statut CRM requis pour l’état Maquette '{$rawEtat}' n’est pas configuré.");
                     }
 
                     // Label / Title
@@ -168,7 +169,6 @@ class MaquetteApartmentImportService
                             'maquette_reference' => $ref,
                             'building' => $building ?: $existing->building,
                             'apartment_number' => $appNum ?: $existing->apartment_number,
-                            'floor' => $floor,
                             'architectural_type' => $rawType ?: $existing->architectural_type,
                             'surface' => $surface > 0 ? $surface : $existing->surface,
                             'surface_habitable' => $surface > 0 ? $surface : $existing->surface_habitable,
@@ -176,9 +176,22 @@ class MaquetteApartmentImportService
                             'surface_cadastrale' => $surfaceCad ?? $existing->surface_cadastrale,
                             't360' => $t360 ?: $existing->t360,
                             'id_gesimo' => $idGesimo ?: $existing->id_gesimo,
-                            'has_2d' => $has2d,
-                            'has_3d' => $has3d,
                         ];
+
+                        if (array_key_exists('ETAGE', $item) || array_key_exists('floor', $item)) {
+                            $floorValue = $item['ETAGE'] ?? $item['floor'];
+                            if (is_numeric($floorValue)) {
+                                $updateData['floor'] = (int) $floorValue;
+                            }
+                        }
+
+                        if (array_key_exists('C2D', $item) || array_key_exists('2D', $item)) {
+                            $updateData['has_2d'] = ! empty($item['C2D'] ?? $item['2D']);
+                        }
+
+                        if (array_key_exists('C3D', $item) || array_key_exists('3D', $item)) {
+                            $updateData['has_3d'] = ! empty($item['C3D'] ?? $item['3D']);
+                        }
 
                         // Update status if currently in an initial state
                         $hasActiveTransaction = $existing->transactions()

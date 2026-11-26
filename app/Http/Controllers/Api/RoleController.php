@@ -10,6 +10,8 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Routing\Controllers\Middleware;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Role;
 
 class RoleController extends Controller implements HasMiddleware
@@ -69,23 +71,41 @@ class RoleController extends Controller implements HasMiddleware
     public function store(Request $request): JsonResponse
     {
         try {
+            $validated = $request->validate([
+                'name' => 'required|string|max:255|unique:roles,name',
+                'permissions' => 'nullable|array',
+                'permissions.*' => [
+                    'required',
+                    'string',
+                    'distinct',
+                    Rule::exists('permissions', 'name')->where('guard_name', 'web'),
+                ],
+            ]);
 
-            $role = DB::transaction(function () use ($request) {
+            $permissions = $validated['permissions'] ?? [];
+            $globalPermission = 'project-api-connections.manage-all';
+            $allowedGlobalRoles = ['Administrateur', 'Super Administrateur'];
 
-                $user = $request->user();
-
-                $validated = $request->validate([
-                    'name' => 'required|unique:roles,name',
-                    'permissions' => 'nullable|array',
-                    'permissions.*' => 'string|exists:permissions,name',
+            if (
+                in_array($globalPermission, $permissions, true)
+                && ! in_array($validated['name'], $allowedGlobalRoles, true)
+            ) {
+                throw ValidationException::withMessages([
+                    'permissions' => [
+                        'La gestion globale des connexions Maquette est réservée aux administrateurs.',
+                    ],
                 ]);
+            }
+
+            $role = DB::transaction(function () use ($request, $validated, $permissions) {
+                $user = $request->user();
 
                 $role = Role::create([
                     'name' => $validated['name'],
                 ]);
 
-                if (! empty($validated['permissions'])) {
-                    $role->syncPermissions($validated['permissions']);
+                if (! empty($permissions)) {
+                    $role->syncPermissions($permissions);
                 }
 
                 $risk = AuditLog::riskLevel(AuditLog::ROLE_CREATED);
@@ -100,13 +120,12 @@ class RoleController extends Controller implements HasMiddleware
                     'details' => [
                         'created_by' => $user->name,
                         'role' => $role->name,
-                        'permissions' => $validated['permissions'] ?? [],
+                        'permissions' => $permissions,
                         'risk_label' => $risk['label'],
                     ],
                 ]);
 
                 return $role;
-
             });
 
             return response()->json([
@@ -115,15 +134,15 @@ class RoleController extends Controller implements HasMiddleware
                 'data' => new RoleResource($role->load('permissions')),
             ], 201);
 
+        } catch (ValidationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
-
             report($e);
 
             return response()->json([
                 'success' => false,
                 'message' => 'Une erreur est survenue lors de la création du rôle.',
             ], 500);
-
         }
     }
 
@@ -132,6 +151,8 @@ class RoleController extends Controller implements HasMiddleware
      */
     public function show(Role $role): JsonResponse
     {
+        $this->authorize('view', $role);
+
         $role->load('permissions');
 
         return response()->json([
@@ -145,17 +166,42 @@ class RoleController extends Controller implements HasMiddleware
      */
     public function update(Request $request, Role $role): JsonResponse
     {
+        $this->authorize('update', $role);
+
         try {
+            $validated = $request->validate([
+                'name' => [
+                    'required',
+                    'string',
+                    'max:255',
+                    Rule::unique('roles', 'name')->ignore($role->id),
+                ],
+                'permissions' => 'nullable|array',
+                'permissions.*' => [
+                    'required',
+                    'string',
+                    'distinct',
+                    Rule::exists('permissions', 'name')->where('guard_name', 'web'),
+                ],
+            ]);
 
-            $role = DB::transaction(function () use ($request, $role) {
+            $permissions = $validated['permissions'] ?? [];
+            $globalPermission = 'project-api-connections.manage-all';
+            $allowedGlobalRoles = ['Administrateur', 'Super Administrateur'];
 
-                $user = $request->user();
-
-                $validated = $request->validate([
-                    'name' => 'required|unique:roles,name,'.$role->id,
-                    'permissions' => 'nullable|array',
-                    'permissions.*' => 'string|exists:permissions,name',
+            if (
+                in_array($globalPermission, $permissions, true)
+                && ! in_array($validated['name'], $allowedGlobalRoles, true)
+            ) {
+                throw ValidationException::withMessages([
+                    'permissions' => [
+                        'La gestion globale des connexions Maquette est réservée aux administrateurs.',
+                    ],
                 ]);
+            }
+
+            $role = DB::transaction(function () use ($request, $role, $validated, $permissions) {
+                $user = $request->user();
 
                 $oldName = $role->name;
                 $oldPermissions = $role->permissions->pluck('name')->toArray();
@@ -164,7 +210,7 @@ class RoleController extends Controller implements HasMiddleware
                     'name' => $validated['name'],
                 ]);
 
-                $role->syncPermissions($validated['permissions'] ?? []);
+                $role->syncPermissions($permissions);
 
                 $risk = AuditLog::riskLevel(AuditLog::ROLE_UPDATED);
 
@@ -184,14 +230,13 @@ class RoleController extends Controller implements HasMiddleware
                         ],
                         'after' => [
                             'name' => $role->name,
-                            'permissions' => $validated['permissions'] ?? [],
+                            'permissions' => $permissions,
                         ],
                         'risk_label' => $risk['label'],
                     ],
                 ]);
 
                 return $role;
-
             });
 
             return response()->json([
@@ -200,15 +245,15 @@ class RoleController extends Controller implements HasMiddleware
                 'data' => new RoleResource($role->load('permissions')),
             ]);
 
+        } catch (ValidationException $e) {
+            throw $e;
         } catch (\Throwable $e) {
-
             report($e);
 
             return response()->json([
                 'success' => false,
                 'message' => 'Une erreur est survenue lors de la modification du rôle.',
             ], 500);
-
         }
     }
 
@@ -217,6 +262,8 @@ class RoleController extends Controller implements HasMiddleware
      */
     public function destroy(Request $request, Role $role): JsonResponse
     {
+        $this->authorize('delete', $role);
+
         try {
 
             DB::transaction(function () use ($request, $role) {

@@ -639,9 +639,12 @@ class TransactionController extends Controller implements HasMiddleware
 
         try {
             DB::transaction(function () use ($transaction, $data, $previousPropertyId, $previousStatus, $userId, $ipAddress) {
+                $targetPropertyId = (int) $data['property_id'];
+                $newStatus = (string) ($data['status'] ?? $transaction->status);
+
                 // Si le bien est modifié, vérification atomique avec verrou
-                if ((int) $transaction->property_id !== (int) $data['property_id']) {
-                    $newProperty = Property::lockForUpdate()->with('propertyStatus')->findOrFail($data['property_id']);
+                if ((int) $transaction->property_id !== $targetPropertyId) {
+                    $newProperty = Property::lockForUpdate()->with('propertyStatus')->findOrFail($targetPropertyId);
 
                     if ($newProperty->propertyStatus?->code !== 'available') {
                         throw new \InvalidArgumentException('Ce bien n’est plus disponible.');
@@ -660,6 +663,30 @@ class TransactionController extends Controller implements HasMiddleware
 
                     if ($hasConflict) {
                         throw new \InvalidArgumentException('Ce bien fait déjà l\'objet d\'une réservation ou transaction active.');
+                    }
+                } else {
+                    Property::where('id', $targetPropertyId)->lockForUpdate()->first();
+
+                    if (in_array($newStatus, [
+                        Transaction::STATUS_RESERVATION,
+                        Transaction::STATUS_CONTRAT_SIGNE,
+                        Transaction::STATUS_PAIEMENT,
+                        Transaction::STATUS_VENDU,
+                    ], true)) {
+                        $hasConflict = Transaction::where('property_id', $targetPropertyId)
+                            ->where('id', '!=', $transaction->id)
+                            ->whereIn('status', [
+                                Transaction::STATUS_RESERVATION,
+                                Transaction::STATUS_CONTRAT_SIGNE,
+                                Transaction::STATUS_PAIEMENT,
+                                Transaction::STATUS_VENDU,
+                            ])
+                            ->lockForUpdate()
+                            ->exists();
+
+                        if ($hasConflict) {
+                            throw new \InvalidArgumentException('Ce bien fait déjà l\'objet d\'une réservation ou transaction active.');
+                        }
                     }
                 }
 

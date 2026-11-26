@@ -31,27 +31,39 @@ class TransactionController extends Controller implements HasMiddleware
      */
     public function index(Request $request): JsonResponse
     {
+        $user = $request->user();
+        $isAdmin = $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
+
         $search = $request->search;
         $status = $request->status;
         $clientId = $request->client_id;
         $propertyId = $request->property_id;
 
-        $transactions = Transaction::with([
-            'client',
-            'property',
-            'user',
-            'appointment',
-        ])
+        $transactions = Transaction::query()
+            ->when(! $isAdmin, function ($q) use ($user) {
+                $q->where(function ($scope) use ($user) {
+                    $scope->where('user_id', $user->id)
+                        ->orWhere('created_by', $user->id);
+                });
+            })
+            ->with([
+                'client',
+                'property',
+                'user',
+                'appointment',
+            ])
             ->when($search, function ($query) use ($search) {
-                $query->where('reference', 'like', "%{$search}%")
-                    ->orWhereHas('client', function ($q) use ($search) {
-                        $q->where('first_name', 'like', "%{$search}%")
-                            ->orWhere('last_name', 'like', "%{$search}%");
-                    })
-                    ->orWhereHas('property', function ($q) use ($search) {
-                        $q->where('reference', 'like', "%{$search}%")
-                            ->orWhere('title', 'like', "%{$search}%");
-                    });
+                $query->where(function ($q) use ($search) {
+                    $q->where('reference', 'like', "%{$search}%")
+                        ->orWhereHas('client', function ($clientQuery) use ($search) {
+                            $clientQuery->where('first_name', 'like', "%{$search}%")
+                                ->orWhere('last_name', 'like', "%{$search}%");
+                        })
+                        ->orWhereHas('property', function ($propQuery) use ($search) {
+                            $propQuery->where('reference', 'like', "%{$search}%")
+                                ->orWhere('title', 'like', "%{$search}%");
+                        });
+                });
             })
             ->when($status, function ($query) use ($status) {
                 $query->where('status', $status);
@@ -152,6 +164,8 @@ class TransactionController extends Controller implements HasMiddleware
      */
     public function show(Transaction $transaction): JsonResponse
     {
+        $this->authorize('view', $transaction);
+
         $transaction->load([
             'client',
             'property',
@@ -171,6 +185,8 @@ class TransactionController extends Controller implements HasMiddleware
      */
     public function update(TransactionRequest $request, Transaction $transaction): JsonResponse
     {
+        $this->authorize('update', $transaction);
+
         try {
             $transaction = DB::transaction(function () use ($request, $transaction) {
                 $user = $request->user();
@@ -178,7 +194,26 @@ class TransactionController extends Controller implements HasMiddleware
                 $previousPropertyId = (int) $transaction->property_id;
                 $previousStatus = (string) $transaction->status;
 
-                $transaction->update($request->validated());
+                $validated = $request->validated();
+                $newPropertyId = isset($validated['property_id']) ? (int) $validated['property_id'] : $previousPropertyId;
+                $newStatus = (string) ($validated['status'] ?? $transaction->status);
+
+                if ($newPropertyId) {
+                    \App\Models\Property::where('id', $newPropertyId)->lockForUpdate()->first();
+
+                    if (in_array($newStatus, ['active', 'reserved', 'compromis', 'acte', 'paid', 'complete'], true)) {
+                        $activeConflict = Transaction::where('property_id', $newPropertyId)
+                            ->where('id', '!=', $transaction->id)
+                            ->whereIn('status', ['active', 'reserved', 'compromis', 'acte', 'paid', 'complete'])
+                            ->exists();
+
+                        if ($activeConflict) {
+                            throw new \InvalidArgumentException('Ce bien fait déjà l’objet d’une transaction active.');
+                        }
+                    }
+                }
+
+                $transaction->update($validated);
                 app(TransactionPropertyStatusSynchronizer::class)->synchronize(
                     $transaction,
                     $previousPropertyId,
@@ -250,6 +285,8 @@ class TransactionController extends Controller implements HasMiddleware
      */
     public function destroy(Request $request, Transaction $transaction): JsonResponse
     {
+        $this->authorize('delete', $transaction);
+
         try {
             DB::transaction(function () use ($request, $transaction) {
                 $user = $request->user();

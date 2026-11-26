@@ -11,7 +11,7 @@ class NotificationControllerTest extends TestCase
 
     public function test_guest_is_redirected_to_login_on_mark_as_read(): void
     {
-        $response = $this->get(route('notifications.read', 1));
+        $response = $this->post(route('notifications.read', 1));
 
         $response->assertRedirect(route('login'));
     }
@@ -26,7 +26,7 @@ class NotificationControllerTest extends TestCase
             'read_at' => null,
         ]);
 
-        $response = $this->get(route('notifications.read', $notification->id));
+        $response = $this->post(route('notifications.read', $notification->id));
 
         $response->assertRedirect(route('dashboard'));
         $this->assertNotNull($notification->fresh()->read_at);
@@ -42,7 +42,7 @@ class NotificationControllerTest extends TestCase
             'read_at' => null,
         ]);
 
-        $response = $this->get(route('notifications.read', $notification->id));
+        $response = $this->post(route('notifications.read', $notification->id));
 
         $response->assertRedirect(route('dashboard'));
         $this->assertNotNull($notification->fresh()->read_at);

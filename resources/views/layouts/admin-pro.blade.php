@@ -1244,7 +1244,10 @@ $isDark = $currentTheme === 'dark';
                     <li><hr class="dropdown-divider"></li>
                     @forelse(Auth::user()->notifications->take(8) as $notification)
                         <li>
-<a href="{{ route('notifications.read', $notification->id) }}" class="dropdown-item {{ $notification->read_at ? 'opacity-50' : '' }}" style="white-space:normal;">                                @if($notification->data['type'] === 'appointment_reminder')
+                            <form action="{{ route('notifications.read', $notification->id) }}" method="POST" class="m-0 p-0">
+                                @csrf
+                                <button type="submit" class="dropdown-item {{ $notification->read_at ? 'opacity-50' : '' }}" style="white-space:normal; width:100%; text-align:left; background:none; border:none; display:flex; align-items:center; gap:8px;">
+                                @if($notification->data['type'] === 'appointment_reminder')
                                     <i class="ri-calendar-event-line" style="color:var(--primary);"></i>
                                     <span><strong>RDV {{ $notification->data['timing'] === '1h' ? 'dans 1h' : 'demain' }}</strong> — {{ $notification->data['client_name'] }}</span>
                                 @elseif($notification->data['type'] === 'follow_up_reminder')
@@ -1255,7 +1258,8 @@ $isDark = $currentTheme === 'dark';
                                     <span><strong>Transaction {{ $notification->data['new_status_label'] ?? $notification->data['new_status'] }}</strong> — {{ $notification->data['client_name'] ?? '-' }}</span>
                                 @endif
                                 <div style="font-size:.72rem; color:var(--ink-muted); margin-left:auto;">{{ $notification->created_at->diffForHumans() }}</div>
-                            </a>
+                                </button>
+                            </form>
                         </li>
                     @empty
                         <li class="px-3 py-3 text-center" style="color:var(--ink-muted); font-size:.85rem;">Aucune notification.</li>

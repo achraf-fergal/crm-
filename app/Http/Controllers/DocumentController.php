@@ -57,9 +57,11 @@ class DocumentController extends Controller implements HasMiddleware
                 });
             })
             ->when($search, function ($query) use ($search) {
-                $query->where('title', 'like', "%{$search}%")
-                    ->orWhere('original_name', 'like', "%{$search}%")
-                    ->orWhere('reference', 'like', "%{$search}%");
+                $query->where(function ($q) use ($search) {
+                    $q->where('title', 'like', "%{$search}%")
+                        ->orWhere('original_name', 'like', "%{$search}%")
+                        ->orWhere('reference', 'like', "%{$search}%");
+                });
             })
             ->when($categoryId, function ($query) use ($categoryId) {
                 $query->where('document_category_id', $categoryId);
@@ -89,16 +91,47 @@ class DocumentController extends Controller implements HasMiddleware
 
     public function create(Request $request)
     {
+        $user = $this->currentUser();
+        $isAdmin = $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
+
         $categories = DocumentCategory::where('status', true)
             ->orderBy('sort_order')
             ->orderBy('name')
             ->get();
 
-        $clients = Client::orderBy('last_name')->orderBy('first_name')->get();
-        $properties = Property::orderBy('reference')->get();
-        $transactions = Transaction::with('client', 'property')->latest()->get();
-        $appointments = Appointment::with('client', 'property')->latest()->get();
-        $projects = Project::forUser($this->currentUser())->orderBy('label')->get();
+        $clients = Client::query()
+            ->when(! $isAdmin, function ($q) use ($user) {
+                $q->where(function ($sq) use ($user) {
+                    $sq->where('assigned_to', $user->id)
+                        ->orWhere('created_by', $user->id);
+                });
+            })
+            ->orderBy('last_name')
+            ->orderBy('first_name')
+            ->get();
+
+        $properties = Property::forUser($user)->orderBy('reference')->get();
+
+        $transactions = Transaction::query()
+            ->when(! $isAdmin, function ($q) use ($user) {
+                $q->where(function ($sq) use ($user) {
+                    $sq->where('user_id', $user->id)
+                        ->orWhere('created_by', $user->id);
+                });
+            })
+            ->with('client', 'property')
+            ->latest()
+            ->get();
+
+        $appointments = Appointment::query()
+            ->when(! $isAdmin, function ($q) use ($user) {
+                $q->where('user_id', $user->id);
+            })
+            ->with('client', 'property')
+            ->latest()
+            ->get();
+
+        $projects = Project::forUser($user)->orderBy('label')->get();
 
         $preselected = $this->preselectedParent($request);
 
@@ -147,7 +180,7 @@ class DocumentController extends Controller implements HasMiddleware
 
             return back()
                 ->withInput()
-                ->withErrors(['file' => $e->getMessage()]);
+                ->withErrors(['file' => 'Une erreur est survenue lors de l’enregistrement du fichier.']);
         }
     }
 
@@ -166,15 +199,45 @@ class DocumentController extends Controller implements HasMiddleware
 
         $document->load('documentable');
 
+        $user = $this->currentUser();
+        $isAdmin = $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
+
         $categories = DocumentCategory::where('status', true)
             ->orderBy('sort_order')
             ->orderBy('name')
             ->get();
 
-        $clients = Client::orderBy('last_name')->orderBy('first_name')->get();
-        $properties = Property::orderBy('reference')->get();
-        $transactions = Transaction::with('client', 'property')->latest()->get();
-        $appointments = Appointment::with('client', 'property')->latest()->get();
+        $clients = Client::query()
+            ->when(! $isAdmin, function ($q) use ($user) {
+                $q->where(function ($sq) use ($user) {
+                    $sq->where('assigned_to', $user->id)
+                        ->orWhere('created_by', $user->id);
+                });
+            })
+            ->orderBy('last_name')
+            ->orderBy('first_name')
+            ->get();
+
+        $properties = Property::forUser($user)->orderBy('reference')->get();
+
+        $transactions = Transaction::query()
+            ->when(! $isAdmin, function ($q) use ($user) {
+                $q->where(function ($sq) use ($user) {
+                    $sq->where('user_id', $user->id)
+                        ->orWhere('created_by', $user->id);
+                });
+            })
+            ->with('client', 'property')
+            ->latest()
+            ->get();
+
+        $appointments = Appointment::query()
+            ->when(! $isAdmin, function ($q) use ($user) {
+                $q->where('user_id', $user->id);
+            })
+            ->with('client', 'property')
+            ->latest()
+            ->get();
 
         return view('documents.edit', compact(
             'document',
@@ -190,22 +253,29 @@ class DocumentController extends Controller implements HasMiddleware
     {
         $this->authorize('update', $document);
 
+        $newPath = null;
+        $oldPath = null;
         try {
             $data = $request->only(['document_category_id', 'title', 'notes']);
 
             if ($request->hasFile('file')) {
-                $this->deleteFile($document);
-
                 $file = $request->file('file');
                 $documentable = $document->documentable;
 
+                $newPath = $file->store('documents/'.strtolower(class_basename($documentable)).'s/'.$documentable->id, 'local');
+                $oldPath = $document->path;
+
                 $data['original_name'] = $file->getClientOriginalName();
-                $data['path'] = $file->store('documents/'.strtolower(class_basename($documentable)).'s/'.$documentable->id, 'local');
+                $data['path'] = $newPath;
                 $data['mime_type'] = $file->getMimeType();
                 $data['size'] = $file->getSize();
             }
 
             $document->update($data);
+
+            if ($oldPath && Storage::disk('local')->exists($oldPath)) {
+                Storage::disk('local')->delete($oldPath);
+            }
 
             $this->logAction($this->currentUser(), AuditLog::DOCUMENT_UPDATED, 'Modification du document : '.$document->reference, $document);
 
@@ -214,11 +284,14 @@ class DocumentController extends Controller implements HasMiddleware
                 ->with('success', 'Document modifié avec succès.');
 
         } catch (\Throwable $e) {
+            if ($newPath && Storage::disk('local')->exists($newPath)) {
+                Storage::disk('local')->delete($newPath);
+            }
             report($e);
 
             return back()
                 ->withInput()
-                ->withErrors(['file' => $e->getMessage()]);
+                ->withErrors(['file' => 'Une erreur est survenue lors de l’enregistrement du fichier.']);
         }
     }
 

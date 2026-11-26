@@ -47,18 +47,23 @@ class MaquetteUrlValidator
                 throw new InvalidArgumentException('Les adresses locales ne sont pas autorisées en production.');
             }
 
-            $ips = @gethostbynamel($host);
-            if ($ips === false || empty($ips)) {
-                if (filter_var($host, FILTER_VALIDATE_IP)) {
-                    $ips = [$host];
-                } else {
-                    throw new InvalidArgumentException('Impossible de résoudre l\'adresse de l\'hôte.');
-                }
+            $dnsRecords = @dns_get_record($host, DNS_A | DNS_AAAA);
+            $ips = collect($dnsRecords ?: [])
+                ->map(fn ($record) => $record['ip'] ?? $record['ipv6'] ?? null)
+                ->filter()
+                ->values();
+
+            if (filter_var($host, FILTER_VALIDATE_IP)) {
+                $ips = collect([$host]);
+            }
+
+            if ($ips->isEmpty()) {
+                throw new InvalidArgumentException('Impossible de résoudre l’adresse de l’hôte.');
             }
 
             foreach ($ips as $ip) {
                 if (! filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
-                    throw new InvalidArgumentException('L\'URL cible pointe vers une adresse IP privée ou réservée.');
+                    throw new InvalidArgumentException('L’URL cible pointe vers une adresse IP privée ou réservée.');
                 }
             }
         }

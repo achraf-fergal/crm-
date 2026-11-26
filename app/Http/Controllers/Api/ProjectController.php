@@ -38,9 +38,11 @@ class ProjectController extends Controller implements HasMiddleware
 
             $projects = Project::forUser($request->user())
                 ->when($search, function ($query) use ($search) {
-                    $query->where('reference', 'like', "%{$search}%")
-                        ->orWhere('label', 'like', "%{$search}%")
-                        ->orWhere('city', 'like', "%{$search}%");
+                    $query->where(function ($searchQuery) use ($search) {
+                        $searchQuery->where('reference', 'like', "%{$search}%")
+                            ->orWhere('label', 'like', "%{$search}%")
+                            ->orWhere('city', 'like', "%{$search}%");
+                    });
                 })
                 ->latest()
                 ->paginate(10)
@@ -77,23 +79,29 @@ class ProjectController extends Controller implements HasMiddleware
         try {
 
             $project = DB::transaction(function () use ($request) {
+                $user = $request->user();
+                $isAdmin = $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
 
                 $project = Project::create($request->validated());
 
-                $project->agents()->sync($request->input('agent_ids', []));
+                if ($isAdmin) {
+                    $project->agents()->sync($request->input('agent_ids', []));
+                } else {
+                    $project->agents()->sync([$user->id]);
+                }
 
                 $this->handleImagesUpload($request, $project);
 
                 $risk = AuditLog::riskLevel('project_created');
 
                 AuditLog::create([
-                    'user_id' => auth()->id(),
+                    'user_id' => $user->id,
                     'action' => 'project_created',
                     'description' => 'Création du projet : '.$project->label,
-                    'ip_address' => request()->ip(),
+                    'ip_address' => $request->ip(),
                     'risk_score' => $risk['score'],
                     'details' => [
-                        'created_by' => auth()->user()->name,
+                        'created_by' => $user->name,
                         'project_id' => $project->id,
                         'reference' => $project->reference,
                         'label' => $project->label,
@@ -103,7 +111,6 @@ class ProjectController extends Controller implements HasMiddleware
                 ]);
 
                 return $project;
-
             });
 
             return response()->json([
@@ -129,6 +136,8 @@ class ProjectController extends Controller implements HasMiddleware
      */
     public function show(Project $project): JsonResponse
     {
+        $this->authorize('view', $project);
+
         $project->load('phases', 'images', 'coverImage');
 
         return response()->json([
@@ -142,15 +151,21 @@ class ProjectController extends Controller implements HasMiddleware
      */
     public function update(ProjectRequest $request, Project $project): JsonResponse
     {
+        $this->authorize('update', $project);
+
         try {
 
             $project = DB::transaction(function () use ($request, $project) {
+                $user = $request->user();
+                $isAdmin = $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
 
                 $original = $project->getOriginal();
 
                 $project->update($request->validated());
 
-                $project->agents()->sync($request->input('agent_ids', []));
+                if ($isAdmin && $request->has('agent_ids')) {
+                    $project->agents()->sync($request->input('agent_ids', []));
+                }
 
                 if ($request->filled('delete_images')) {
 
@@ -183,13 +198,13 @@ class ProjectController extends Controller implements HasMiddleware
                 $risk = AuditLog::riskLevel('project_updated');
 
                 AuditLog::create([
-                    'user_id' => auth()->id(),
+                    'user_id' => $user->id,
                     'action' => 'project_updated',
                     'description' => 'Modification du projet : '.$project->label,
-                    'ip_address' => request()->ip(),
+                    'ip_address' => $request->ip(),
                     'risk_score' => $risk['score'],
                     'details' => [
-                        'updated_by' => auth()->user()->name,
+                        'updated_by' => $user->name,
                         'project_id' => $project->id,
                         'before' => [
                             'reference' => $original['reference'] ?? null,
@@ -232,6 +247,8 @@ class ProjectController extends Controller implements HasMiddleware
      */
     public function destroy(Request $request, Project $project): JsonResponse
     {
+        $this->authorize('delete', $project);
+
         try {
 
             DB::transaction(function () use ($request, $project) {
@@ -288,6 +305,10 @@ class ProjectController extends Controller implements HasMiddleware
 
     public function destroyImage(ProjectImage $image): JsonResponse
     {
+        $image->loadMissing('project');
+        abort_unless($image->project, 404);
+        $this->authorize('update', $image->project);
+
         Storage::disk('public')->delete($image->path);
 
         $image->delete();

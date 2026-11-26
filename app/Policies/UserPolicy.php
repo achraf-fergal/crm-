@@ -3,6 +3,7 @@
 namespace App\Policies;
 
 use App\Models\User;
+use Spatie\Permission\Models\Role;
 
 class UserPolicy
 {
@@ -48,7 +49,38 @@ class UserPolicy
      */
     public function update(User $user, User $model): bool
     {
-        return $user->hasPermissionTo('users.edit');
+        if (! $user->hasPermissionTo('users.edit')) {
+            return false;
+        }
+
+        if ($model->hasAnyRole(['Super Administrateur', 'Administrateur']) && ! $user->hasRole('Super Administrateur') && $user->id !== $model->id) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Determine whether the user can assign a specific role.
+     */
+    public function assignRole(User $user, Role $role): bool
+    {
+        $administrativeRoles = [
+            'Super Administrateur',
+            'Administrateur',
+        ];
+
+        if (in_array($role->name, $administrativeRoles, true)) {
+            return $user->hasRole('Super Administrateur') && $user->hasAnyPermission([
+                'users.create',
+                'users.edit',
+            ]);
+        }
+
+        return $user->hasAnyPermission([
+            'users.create',
+            'users.edit',
+        ]);
     }
 
     /**
@@ -61,6 +93,10 @@ class UserPolicy
         }
 
         if (in_array($model->email, self::PROTECTED_USERS, true)) {
+            return false;
+        }
+
+        if ($model->hasAnyRole(['Super Administrateur', 'Administrateur']) && ! $user->hasRole('Super Administrateur')) {
             return false;
         }
 
@@ -81,6 +117,14 @@ class UserPolicy
     public function forceDelete(User $user, User $model): bool
     {
         if ($user->id === $model->id) {
+            return false;
+        }
+
+        if (in_array($model->email, self::PROTECTED_USERS, true)) {
+            return false;
+        }
+
+        if ($model->hasAnyRole(['Super Administrateur', 'Administrateur']) && ! $user->hasRole('Super Administrateur')) {
             return false;
         }
 

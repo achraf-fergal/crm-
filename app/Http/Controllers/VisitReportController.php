@@ -43,6 +43,9 @@ class VisitReportController extends Controller implements HasMiddleware
      */
     public function index(Request $request)
     {
+        $user = auth()->user();
+        $isAdmin = $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
+
         $search = $request->search;
         $interestLevel = $request->interest_level;
         $clientPresent = $request->client_present;
@@ -53,28 +56,23 @@ class VisitReportController extends Controller implements HasMiddleware
             'appointment.property',
             'appointment.user',
         ])
-
+            ->when(! $isAdmin, function ($q) use ($user) {
+                $q->whereHas('appointment', fn ($aq) => $aq->where('user_id', $user->id));
+            })
             ->when($search, function ($query) use ($search) {
-
                 $query->whereHas('appointment', function ($q) use ($search) {
-
                     $q->where('reference', 'like', "%{$search}%")
-
                         ->orWhereHas('client', function ($c) use ($search) {
                             $c->where('first_name', 'like', "%{$search}%")
                                 ->orWhere('last_name', 'like', "%{$search}%");
                         })
-
                         ->orWhereHas('property', function ($p) use ($search) {
                             $p->where('reference', 'like', "%{$search}%");
                         })
-
                         ->orWhereHas('user', function ($u) use ($search) {
                             $u->where('name', 'like', "%{$search}%");
                         });
-
                 });
-
             })
 
             ->when($interestLevel, function ($query) use ($interestLevel) {
@@ -107,12 +105,18 @@ class VisitReportController extends Controller implements HasMiddleware
      */
     public function create(Request $request)
     {
+        $user = auth()->user();
+        $isAdmin = $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
+
         $appointments = Appointment::with([
             'client',
             'property',
         ])
             ->whereDoesntHave('report')
             ->where('status', 'Effectué')
+            ->when(! $isAdmin, function ($q) use ($user) {
+                $q->where('user_id', $user->id);
+            })
             ->orderByDesc('appointment_date')
             ->get();
 
@@ -182,6 +186,9 @@ class VisitReportController extends Controller implements HasMiddleware
     {
         $this->authorize('update', $visitReport);
 
+        $user = auth()->user();
+        $isAdmin = $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
+
         $visitReport->load([
             'appointment.client',
             'appointment.property',
@@ -196,6 +203,9 @@ class VisitReportController extends Controller implements HasMiddleware
                     ->orWhere('id', $visitReport->appointment_id);
             })
             ->where('status', 'Effectué')
+            ->when(! $isAdmin, function ($q) use ($user) {
+                $q->where('user_id', $user->id);
+            })
             ->orderByDesc('appointment_date')
             ->get();
 

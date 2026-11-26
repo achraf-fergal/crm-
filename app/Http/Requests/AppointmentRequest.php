@@ -64,6 +64,54 @@ class AppointmentRequest extends FormRequest
         ];
     }
 
+    public function withValidator($validator): void
+    {
+        $validator->after(function ($validator) {
+            $user = $this->user();
+            $isAdmin = $user && $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
+
+            // 1. Restriction pour le commercial sur l'agent assigné
+            if ($user && ! $isAdmin && $user->hasRole('Commercial')) {
+                if ($this->filled('user_id') && (int) $this->input('user_id') !== (int) $user->id) {
+                    $validator->errors()->add(
+                        'user_id',
+                        'Vous ne pouvez pas attribuer ce rendez-vous à un autre agent.'
+                    );
+                }
+            }
+
+            // 2. Vérification que le client appartient au périmètre autorisé
+            if ($clientId = $this->input('client_id')) {
+                $clientQuery = \App\Models\Client::whereKey($clientId);
+                if ($user && ! $isAdmin) {
+                    $clientQuery->where(function ($q) use ($user) {
+                        $q->where('assigned_to', $user->id)
+                            ->orWhere('created_by', $user->id);
+                    });
+                }
+                if (! $clientQuery->exists()) {
+                    $validator->errors()->add(
+                        'client_id',
+                        'Vous ne pouvez pas planifier un rendez-vous pour ce client.'
+                    );
+                }
+            }
+
+            // 3. Vérification de l'accès au bien immobilier pour les non-administrateurs
+            if ($propertyId = $this->input('property_id')) {
+                if ($user && ! $isAdmin) {
+                    $hasPropertyAccess = Property::forUser($user)->where('id', $propertyId)->exists();
+                    if (! $hasPropertyAccess) {
+                        $validator->errors()->add(
+                            'property_id',
+                            'Vous n’avez pas accès à ce bien immobilier.'
+                        );
+                    }
+                }
+            }
+        });
+    }
+
     public function messages(): array
     {
         return [

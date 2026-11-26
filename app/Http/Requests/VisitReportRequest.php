@@ -34,6 +34,54 @@ class VisitReportRequest extends FormRequest
         ];
     }
 
+    public function withValidator($validator): void
+    {
+        $validator->after(function ($validator) {
+            $appointmentId = $this->input('appointment_id');
+            if (! $appointmentId) {
+                return;
+            }
+
+            $appointment = \App\Models\Appointment::find($appointmentId);
+            if (! $appointment) {
+                return;
+            }
+
+            $user = $this->user();
+            $isAdmin = $user && $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
+
+            // 1. Doit appartenir à l'utilisateur (si non-admin)
+            if ($user && ! $isAdmin && (int) $appointment->user_id !== (int) $user->id) {
+                $validator->errors()->add(
+                    'appointment_id',
+                    'Vous ne pouvez pas rédiger un compte rendu pour le rendez-vous d’un autre agent.'
+                );
+            }
+
+            // 2. Le statut doit être Effectué
+            if ($appointment->status !== 'Effectué') {
+                $validator->errors()->add(
+                    'appointment_id',
+                    'Le compte rendu ne peut être rédigé que pour un rendez-vous avec le statut « Effectué ».'
+                );
+            }
+
+            // 3. Un seul compte rendu par rendez-vous
+            $existingReportQuery = \App\Models\VisitReport::where('appointment_id', $appointment->id);
+            $currentReport = $this->route('visit_report');
+            if ($currentReport) {
+                $currentReportId = is_object($currentReport) ? $currentReport->id : $currentReport;
+                $existingReportQuery->where('id', '!=', $currentReportId);
+            }
+            if ($existingReportQuery->exists()) {
+                $validator->errors()->add(
+                    'appointment_id',
+                    'Ce rendez-vous possède déjà un compte rendu de visite.'
+                );
+            }
+        });
+    }
+
     /**
      * Messages personnalisés.
      */
