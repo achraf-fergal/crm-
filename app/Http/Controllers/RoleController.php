@@ -10,6 +10,7 @@ use Illuminate\Routing\Controllers\Middleware;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class RoleController extends Controller implements HasMiddleware
 {
@@ -50,24 +51,54 @@ class RoleController extends Controller implements HasMiddleware
     public function store(Request $request)
     {
         $validated = $request->validate([
-            'name' => ['required', 'string', 'max:255', 'unique:roles,name'],
-            'permissions' => ['sometimes', 'array'],
-            'permissions.*' => ['string', Rule::exists('permissions', 'name')->where('guard_name', 'web')],
+            'name' => [
+                'required',
+                'string',
+                'max:255',
+                Rule::unique('roles', 'name'),
+            ],
+
+            'permissions' => [
+                'sometimes',
+                'array',
+            ],
+
+            'permissions.*' => [
+                'required',
+                'string',
+                'distinct',
+                Rule::exists('permissions', 'name')
+                    ->where('guard_name', 'web'),
+            ],
         ]);
 
-        if (in_array('project-api-connections.manage-all', $validated['permissions'] ?? [], true)
-            && (! $request->user()->hasRole('Super Administrateur') || $request->input('name') === 'Commercial')) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
-                'permissions' => ['Seul un Super Administrateur peut attribuer cette permission.'],
+        $permissions = $validated['permissions'] ?? [];
+
+        // الإدارة المركزية تبقى للأدوار الإدارية فقط.
+        $globalPermission = 'project-api-connections.manage-all';
+
+        $allowedGlobalRoles = [
+            'Administrateur',
+            'Super Administrateur',
+        ];
+
+        if (
+            in_array($globalPermission, $permissions, true)
+            && ! in_array($validated['name'], $allowedGlobalRoles, true)
+        ) {
+            throw ValidationException::withMessages([
+                'permissions' => [
+                    'La gestion globale des connexions Maquette est réservée aux administrateurs.',
+                ],
             ]);
         }
 
         /** @var Role $role */
         $role = Role::create([
-            'name' => $request->name,
+            'name' => $validated['name'],
         ]);
 
-        $role->syncPermissions($validated['permissions'] ?? []);
+        $role->syncPermissions($permissions);
 
         $risk = AuditLog::riskLevel('role_created');
 
@@ -83,7 +114,7 @@ class RoleController extends Controller implements HasMiddleware
             'details' => [
                 'created_by' => $user->name,
                 'role' => $role->name,
-                'permissions' => $request->permissions ?? [],
+                'permissions' => $permissions,
                 'risk_label' => $risk['label'],
             ],
         ]);
@@ -118,15 +149,45 @@ class RoleController extends Controller implements HasMiddleware
         $this->authorize('update', $role);
 
         $validated = $request->validate([
-            'name' => ['required', 'string', 'max:255', 'unique:roles,name,'.$role->id],
-            'permissions' => ['sometimes', 'array'],
-            'permissions.*' => ['string', Rule::exists('permissions', 'name')->where('guard_name', 'web')],
+            'name' => [
+                'required',
+                'string',
+                'max:255',
+                Rule::unique('roles', 'name')->ignore($role->id),
+            ],
+
+            'permissions' => [
+                'sometimes',
+                'array',
+            ],
+
+            'permissions.*' => [
+                'required',
+                'string',
+                'distinct',
+                Rule::exists('permissions', 'name')
+                    ->where('guard_name', 'web'),
+            ],
         ]);
 
-        if (in_array('project-api-connections.manage-all', $validated['permissions'] ?? [], true)
-            && (! $request->user()->hasRole('Super Administrateur') || $role->name === 'Commercial' || $validated['name'] === 'Commercial')) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
-                'permissions' => ['Seul un Super Administrateur peut attribuer cette permission.'],
+        $permissions = $validated['permissions'] ?? [];
+
+        // الإدارة المركزية تبقى للأدوار الإدارية فقط.
+        $globalPermission = 'project-api-connections.manage-all';
+
+        $allowedGlobalRoles = [
+            'Administrateur',
+            'Super Administrateur',
+        ];
+
+        if (
+            in_array($globalPermission, $permissions, true)
+            && ! in_array($validated['name'], $allowedGlobalRoles, true)
+        ) {
+            throw ValidationException::withMessages([
+                'permissions' => [
+                    'La gestion globale des connexions Maquette est réservée aux administrateurs.',
+                ],
             ]);
         }
 
@@ -134,10 +195,9 @@ class RoleController extends Controller implements HasMiddleware
         $oldPermissions = $role->permissions->pluck('name')->toArray();
 
         $role->update([
-            'name' => $request->name,
+            'name' => $validated['name'],
         ]);
 
-        $permissions = $validated['permissions'] ?? [];
         $role->syncPermissions($permissions);
 
         $risk = AuditLog::riskLevel('role_updated');

@@ -17,6 +17,23 @@ class CommercialTransactionWorkflowTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        PropertyStatus::firstOrCreate(
+            ['code' => 'available'],
+            ['name' => 'Disponible', 'color' => '#10b981', 'icon' => 'ri-checkbox-circle-line', 'sort_order' => 1, 'is_default' => true, 'active' => true]
+        );
+        PropertyStatus::firstOrCreate(
+            ['code' => 'reserved'],
+            ['name' => 'Réservé', 'color' => '#f59e0b', 'icon' => 'ri-time-line', 'sort_order' => 2, 'is_default' => false, 'active' => true]
+        );
+        PropertyStatus::firstOrCreate(
+            ['code' => 'sold'],
+            ['name' => 'Vendu', 'color' => '#dc2626', 'icon' => 'ri-close-circle-line', 'sort_order' => 3, 'is_default' => false, 'active' => true]
+        );
+    }
+
     private function createCommercialUser(): User
     {
         $role = Role::findOrCreate('Commercial', 'web');
@@ -144,7 +161,7 @@ class CommercialTransactionWorkflowTest extends TestCase
         $phase = Phase::factory()->create(['project_id' => $projectUnassigned->id]);
         $property = Property::factory()->create(['phase_id' => $phase->id]);
 
-        $client = Client::factory()->create();
+        $client = Client::factory()->create(['assigned_to' => $commercial->id]);
 
         $this->actingAs($commercial);
 
@@ -177,7 +194,7 @@ class CommercialTransactionWorkflowTest extends TestCase
             'price' => 200000,
         ]);
 
-        $client = Client::factory()->create();
+        $client = Client::factory()->create(['assigned_to' => $commercial->id]);
 
         $this->actingAs($commercial);
 

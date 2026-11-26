@@ -379,17 +379,21 @@ class CommercialProjectManagementTest extends TestCase
         $this->actingAs($defaultCommercial)->post(route('projects.store'), $this->projectPayload())->assertForbidden();
         $this->actingAs($defaultCommercial)->post(route('commercial.projects.store'), $this->projectPayload())->assertForbidden();
 
-        // Même assigné à un projet, ne peut pas éditer ou gérer les connexions sans permission
+        // Même assigné à un projet, ne peut pas gérer les connexions sans permission
         $project = Project::factory()->create();
         $project->agents()->attach($defaultCommercial);
 
-        $this->actingAs($defaultCommercial)->get(route('projects.edit', $project))->assertForbidden();
-        $this->actingAs($defaultCommercial)->put(route('projects.update', $project), $this->projectPayload())->assertForbidden();
         $this->actingAs($defaultCommercial)->get(route('commercial.projects.maquette-connections.index', $project))->assertForbidden();
         $this->actingAs($defaultCommercial)->post(route('commercial.projects.maquette-connections.store', $project), [
             'name' => 'Maquette Test',
             'base_url' => 'https://example.test',
         ])->assertForbidden();
+
+        // Si projects.edit est révoqué du rôle, il ne peut plus éditer le projet
+        Role::findByName('Commercial', 'web')->revokePermissionTo('projects.edit');
+        app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
+        $this->actingAs($defaultCommercial)->get(route('projects.edit', $project))->assertForbidden();
+        $this->actingAs($defaultCommercial)->put(route('projects.update', $project), $this->projectPayload())->assertForbidden();
     }
 
     public function test_revoking_permission_blocks_commercial_even_if_created_by(): void
@@ -427,12 +431,11 @@ class CommercialProjectManagementTest extends TestCase
             'name' => 'Commercial',
             'permissions' => [
                 'projects.view',
-                'project-api-connections.manage-all', // Devrait être filtré
+                'project-api-connections.manage-all', // Rejeté par validation
             ],
-        ])->assertRedirect(route('roles.index'));
+        ])->assertSessionHasErrors(['permissions']);
 
         $commercialRole->refresh();
         $this->assertFalse($commercialRole->hasPermissionTo('project-api-connections.manage-all'));
-        $this->assertTrue($commercialRole->hasPermissionTo('projects.view'));
     }
 }

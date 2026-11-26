@@ -8,6 +8,7 @@ use App\Models\Property;
 use App\Models\Transaction;
 use App\Models\Client;
 use App\Models\Appointment;
+use App\Models\Inquiry;
 use Illuminate\Foundation\Http\FormRequest;
 
 class TransactionRequest extends FormRequest
@@ -91,47 +92,11 @@ class TransactionRequest extends FormRequest
             $propertyId = $this->input('property_id');
             $user = $this->user();
 
-            // 1. Scoping commercial sur le projet
-            if ($projectId && $user && $user->hasRole('Commercial') && ! $user->hasAnyRole(['Super Administrateur', 'Administrateur'])) {
+            // 1. Scoping sur le projet pour les utilisateurs non-administrateurs
+            if ($projectId && $user && ! $user->hasAnyRole(['Super Administrateur', 'Administrateur'])) {
                 $hasProjectAccess = Project::forUser($user)->where('id', $projectId)->exists();
                 if (! $hasProjectAccess) {
                     $validator->errors()->add('project_id', "Vous n'avez pas accès à ce projet.");
-                }
-            }
-
-            if ($user && $user->hasRole('Commercial') && ! $user->hasAnyRole(['Super Administrateur', 'Administrateur'])) {
-                if ($this->input('user_id') && (int) $this->input('user_id') !== (int) $user->id) {
-                    $validator->errors()->add('user_id', 'Un commercial ne peut attribuer la transaction qu’à lui-même.');
-                }
-                if ($this->input('client_id') && ! Client::whereKey($this->input('client_id'))
-                    ->where(function ($q) use ($user) {
-                        $q->where('assigned_to', $user->id)->orWhere('created_by', $user->id);
-                    })->exists()) {
-                    $validator->errors()->add('client_id', 'Ce client ne vous est pas attribué.');
-                }
-                if ($this->input('appointment_id') && ! Appointment::whereKey($this->input('appointment_id'))
-                    ->where('user_id', $user->id)->exists()) {
-                    $validator->errors()->add('appointment_id', 'Ce rendez-vous ne vous est pas attribué.');
-                }
-            }
-
-            if ($projectId && $this->input('user_id') && $user && $user->hasAnyRole(['Super Administrateur', 'Administrateur'])) {
-                $assignedCommercial = Project::whereKey($projectId)->whereHas('agents', function ($q) {
-                    $q->where('users.id', $this->input('user_id'))->role('Commercial');
-                })->exists();
-                if (! $assignedCommercial) {
-                    $validator->errors()->add('user_id', 'Le commercial choisi n’est pas affecté au projet sélectionné.');
-                }
-            }
-
-            if ($this->input('appointment_id')) {
-                $appointment = Appointment::with('property.phase')->find($this->input('appointment_id'));
-                if ($appointment && (
-                    ((int) $appointment->client_id !== (int) $this->input('client_id'))
-                    || ((int) $appointment->user_id !== (int) $this->input('user_id'))
-                    || ($projectId && (int) ($appointment->property?->phase?->project_id ?? 0) !== (int) $projectId)
-                )) {
-                    $validator->errors()->add('appointment_id', 'Le rendez-vous ne correspond pas au client, au commercial et au projet sélectionnés.');
                 }
             }
 
@@ -159,8 +124,18 @@ class TransactionRequest extends FormRequest
                     $isCurrentProperty = $currentTransaction && (int) $currentTransaction->property_id === (int) $property->id;
 
                     if (! $isCurrentProperty) {
-                        if ($property->propertyStatus?->code !== 'available') {
-                            $validator->errors()->add('property_id', 'Ce bien n’est pas disponible.');
+                        $statusCode = $property->propertyStatus?->code;
+
+                        if (in_array($statusCode, ['sold', 'reserved'], true)) {
+                            $validator->errors()->add(
+                                'property_id',
+                                'Ce bien n’est pas disponible pour une nouvelle transaction.'
+                            );
+                        } elseif ($statusCode !== 'available') {
+                            $validator->errors()->add(
+                                'property_id',
+                                'Ce bien n’est pas disponible.'
+                            );
                         } else {
                             $hasActiveConflict = Transaction::where('property_id', $property->id)
                                 ->whereIn('status', [
@@ -177,6 +152,92 @@ class TransactionRequest extends FormRequest
                             }
                         }
                     }
+                }
+            }
+
+            // 5. Vérifier que le client appartient au périmètre autorisé.
+            if ($clientId = $this->input('client_id')) {
+                $clientQuery = Client::whereKey($clientId);
+
+                if (
+                    $user
+                    && ! $user->hasAnyRole([
+                        'Super Administrateur',
+                        'Administrateur',
+                    ])
+                ) {
+                    $clientQuery->where(function ($q) use ($user) {
+                        $q->where('assigned_to', $user->id)
+                          ->orWhere('created_by', $user->id);
+                    });
+                }
+
+                if (! $clientQuery->exists()) {
+                    $validator->errors()->add(
+                        'client_id',
+                        'Vous ne pouvez pas utiliser ce client.'
+                    );
+                }
+            }
+
+            // 6. Le Commercial ne peut pas attribuer la transaction à un autre agent.
+            if (
+                $user
+                && $user->hasRole('Commercial')
+                && (int) $this->input('user_id') !== (int) $user->id
+            ) {
+                $validator->errors()->add(
+                    'user_id',
+                    'Vous ne pouvez pas attribuer cette transaction à un autre commercial.'
+                );
+            }
+
+            // 7. Vérifier la cohérence du rendez-vous.
+            if ($appointmentId = $this->input('appointment_id')) {
+                $appointment = Appointment::find($appointmentId);
+
+                if (
+                    ! $appointment
+                    || (int) $appointment->client_id !== (int) $clientId
+                ) {
+                    $validator->errors()->add(
+                        'appointment_id',
+                        'Le rendez-vous ne correspond pas au client sélectionné.'
+                    );
+                } elseif (
+                    $appointment->property_id
+                    && (int) $appointment->property_id !== (int) $propertyId
+                ) {
+                    $validator->errors()->add(
+                        'appointment_id',
+                        'Le rendez-vous ne correspond pas au bien sélectionné.'
+                    );
+                } elseif (
+                    $user
+                    && $user->hasRole('Commercial')
+                    && (int) $appointment->user_id !== (int) $user->id
+                ) {
+                    $validator->errors()->add(
+                        'appointment_id',
+                        'Vous ne pouvez pas utiliser le rendez-vous d’un autre commercial.'
+                    );
+                }
+            }
+
+            // 8. Vérifier la cohérence de l'Inquiry.
+            if ($inquiryId = $this->input('inquiry_id')) {
+                $inquiry = Inquiry::find($inquiryId);
+
+                if (
+                    ! $inquiry
+                    || (int) $inquiry->client_id !== (int) $clientId
+                    || (int) $inquiry->property_id !== (int) $propertyId
+                    || (int) $inquiry->project_id !== (int) $projectId
+                ) {
+                    $validator->errors()->add(
+                        'inquiry_id',
+                        'La demande sélectionnée ne correspond pas au client, au projet et au bien.'
+                    );
                 }
             }
         });

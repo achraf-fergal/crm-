@@ -167,6 +167,47 @@ class TransactionController extends Controller implements HasMiddleware
         ));
     }
 
+    private function visibleClientsQuery(User $user)
+    {
+        return Client::query()
+            ->when(
+                ! $user->hasAnyRole([
+                    'Super Administrateur',
+                    'Administrateur',
+                ]),
+                function ($query) use ($user) {
+                    $query->where(function ($q) use ($user) {
+                        $q->where('assigned_to', $user->id)
+                          ->orWhere('created_by', $user->id);
+                    });
+                }
+            );
+    }
+
+    private function visibleAppointmentsQuery(User $user)
+    {
+        return Appointment::with([
+            'client',
+            'property.phase.project',
+            'user',
+        ])
+            ->when(
+                ! $user->hasAnyRole([
+                    'Super Administrateur',
+                    'Administrateur',
+                ]),
+                function ($query) use ($user) {
+                    $query->where('user_id', $user->id)
+                        ->whereHas('client', function ($clientQuery) use ($user) {
+                            $clientQuery->where(function ($q) use ($user) {
+                                $q->where('assigned_to', $user->id)
+                                  ->orWhere('created_by', $user->id);
+                            });
+                        });
+                }
+            );
+    }
+
     /**
      * Charge les projets autorisés, leurs tranches et biens disponibles pour la transaction.
      */
@@ -279,33 +320,56 @@ class TransactionController extends Controller implements HasMiddleware
     {
         $user = auth()->user();
 
-        $clients = Client::when($user->hasRole('Commercial') && ! $user->hasAnyRole(['Super Administrateur', 'Administrateur']), function ($q) use ($user) {
-                $q->where(fn ($sub) => $sub->where('assigned_to', $user->id)->orWhere('created_by', $user->id));
-            })->orderBy('first_name')
+        $targetPropertyId = $request->property_id;
+
+        if ($targetPropertyId) {
+            $hasAccess = Property::query()
+                ->whereKey($targetPropertyId)
+                ->whereHas('phase.project', function ($query) use ($user) {
+                    $query->forUser($user);
+                })
+                ->exists();
+
+            abort_unless($hasAccess, 404);
+        }
+
+        $clients = $this->visibleClientsQuery($user)
+            ->orderBy('first_name')
             ->orderBy('last_name')
             ->get();
 
-        $appointment = $request->filled('appointment_id')
-            ? Appointment::with('client', 'property.phase.project')->when($user->hasRole('Commercial') && ! $user->hasAnyRole(['Super Administrateur', 'Administrateur']), fn ($q) => $q->where('user_id', $user->id))->find($request->appointment_id)
-            : null;
+        $appointmentsQuery = $this->visibleAppointmentsQuery($user);
 
-        $targetPropertyId = $request->property_id ?? $appointment?->property_id;
+        $appointments = (clone $appointmentsQuery)
+            ->when(
+                $request->filled('client_id'),
+                fn ($q) => $q->where('client_id', $request->client_id)
+            )
+            ->orderByDesc('appointment_date')
+            ->get();
+
+        $appointment = null;
+
+        if ($request->filled('appointment_id')) {
+            $appointment = (clone $appointmentsQuery)
+                ->whereKey($request->appointment_id)
+                ->firstOrFail();
+
+            if (! $targetPropertyId && $appointment->property_id) {
+                $targetPropertyId = $appointment->property_id;
+            }
+        }
+
+        $users = $user->hasAnyRole([
+            'Super Administrateur',
+            'Administrateur',
+        ])
+            ? User::role('Commercial')->orderBy('name')->get()
+            : collect([$user]);
 
         [$projects, $projectsData] = $this->getTransactionProjectsData($user, $targetPropertyId ? (int) $targetPropertyId : null);
 
         $properties = $projects->flatMap(fn ($prj) => $prj->phases->flatMap(fn ($phs) => $phs->properties));
-
-        $users = $user->hasRole('Commercial') && ! $user->hasAnyRole(['Super Administrateur', 'Administrateur'])
-            ? collect([$user])
-            : User::role('Commercial')->orderBy('name')->get();
-
-        $appointments = Appointment::with('client', 'property')
-            ->when($user->hasRole('Commercial') && ! $user->hasAnyRole(['Super Administrateur', 'Administrateur']), fn ($q) => $q->where('user_id', $user->id))
-            ->when($request->appointment_id, function ($query) use ($request) {
-                $query->where('id', $request->appointment_id);
-            })
-            ->orderBy('appointment_date', 'desc')
-            ->get();
 
         $initialProperty = $targetPropertyId ? Property::forUser($user)->with('phase.project')->find($targetPropertyId) : null;
 
@@ -505,9 +569,8 @@ class TransactionController extends Controller implements HasMiddleware
         $this->authorize('update', $transaction);
         $user = auth()->user();
 
-        $clients = Client::when($user->hasRole('Commercial') && ! $user->hasAnyRole(['Super Administrateur', 'Administrateur']), function ($q) use ($user) {
-                $q->where(fn ($sub) => $sub->where('assigned_to', $user->id)->orWhere('created_by', $user->id));
-            })->orderBy('first_name')
+        $clients = $this->visibleClientsQuery($user)
+            ->orderBy('first_name')
             ->orderBy('last_name')
             ->get();
 
@@ -517,15 +580,21 @@ class TransactionController extends Controller implements HasMiddleware
 
         $properties = $projects->flatMap(fn ($prj) => $prj->phases->flatMap(fn ($phs) => $phs->properties));
 
-        $users = $user->hasRole('Commercial') && ! $user->hasAnyRole(['Super Administrateur', 'Administrateur'])
-            ? collect([$user])
-            : $projects->flatMap(fn ($project) => $project->agents)->unique('id')->sortBy('name')->values();
+        $users = $user->hasAnyRole([
+            'Super Administrateur',
+            'Administrateur',
+        ])
+            ? User::role('Commercial')->orderBy('name')->get()
+            : collect([$user]);
 
-        $appointments = Appointment::with('client', 'property')
-            ->when($user->hasRole('Commercial') && ! $user->hasAnyRole(['Super Administrateur', 'Administrateur']), fn ($q) => $q->where('user_id', $user->id))
-            ->where('client_id', $transaction->client_id)
-            ->orWhere('id', $transaction->appointment_id)
-            ->orderBy('appointment_date', 'desc')
+        $appointments = $this->visibleAppointmentsQuery($user)
+            ->where(function ($q) use ($transaction) {
+                $q->where('client_id', $transaction->client_id);
+                if ($transaction->appointment_id) {
+                    $q->orWhere('id', $transaction->appointment_id);
+                }
+            })
+            ->orderByDesc('appointment_date')
             ->get();
 
         $paymentMethods = PaymentMethod::where('status', true)

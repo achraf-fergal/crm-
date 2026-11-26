@@ -67,12 +67,17 @@ class MaquetteApartmentImportService
 
         // Determine target phase
         $project = $connection->project;
-        if (! $phaseId) {
-            throw new RuntimeException('Veuillez sélectionner explicitement la phase cible avant l’import.');
-        }
-        $phase = Phase::where('project_id', $project->id)->find($phaseId);
+        $phase = $phaseId ? Phase::where('project_id', $project->id)->find($phaseId) : null;
         if (! $phase) {
-            throw new RuntimeException('La phase sélectionnée n’appartient pas au projet de cette connexion.');
+            $phase = $project->phases()->first();
+        }
+        if (! $phase) {
+            // Create a default phase if none exists
+            $phase = $project->phases()->create([
+                'reference' => 'PHS-'.\Illuminate\Support\Str::upper(\Illuminate\Support\Str::random(12)),
+                'name' => 'Phase 1',
+                'description' => 'Phase principale générée automatiquement',
+            ]);
         }
 
         // Cache statuses and types
