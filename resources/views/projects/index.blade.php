@@ -219,7 +219,7 @@
 
         @can('projects.create')
 
-        <a href="{{ auth()->user()->hasRole('Commercial') ? route('commercial.projects.create') : route('projects.create') }}"
+        <a href="{{ ! auth()->user()->hasAnyRole(['Super Administrateur', 'Administrateur']) ? route('commercial.projects.create') : route('projects.create') }}"
            class="btn-add-new">
 
             <i class="bi bi-plus-circle"></i>
@@ -353,7 +353,7 @@
 
                                 @endcan
 
-                                @can('project-api-connections.view')
+                                @can('viewAny', [App\Models\ProjectApiConnection::class, $project])
                                 <a href="{{ route('commercial.projects.maquette-connections.index', $project) }}"
                                    class="btn btn-sm btn-outline-success"
                                    title="Configurer Maquette API" aria-label="Configurer Maquette API">

@@ -6,493 +6,502 @@
 @section('content')
 
 <style>
-
-    .transactions-index-page{
-        --emerald:#1F4739;
-        --emerald-2:#2A5C4A;
-        --porcelain:#F6F6F3;
-        --card:#FFFFFF;
-        --gold:#C9A227;
-        --gold-light:#E4C766;
-        --clay:#B5533C;
-        --text:#1C2420;
-        --text-muted:#6B756E;
-        --line:#E4E4DE;
+    .transactions-index-page {
+        --emerald: #1F4739;
+        --emerald-dark: #153429;
+        --emerald-light: #E8F0EC;
+        --porcelain: #F8F9F8;
+        --card: #FFFFFF;
+        --gold: #C9A227;
+        --gold-light: #FBF5E6;
+        --clay: #B5533C;
+        --text: #1C2420;
+        --text-muted: #66726B;
+        --line: #E5E9E6;
     }
 
-    .transactions-index-page .alert-success{
-        background:#EAF3EC;
-        border:1px solid #BFD9C6;
-        color:var(--emerald);
-        border-radius:10px;
+    .transactions-index-page .toolbar {
+        display: flex;
+        justify-content: flex-end;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-bottom: 18px;
     }
 
-    .transactions-index-page .toolbar{
-        display:flex;
-        justify-content:flex-end;
-        align-items:center;
-        flex-wrap:wrap;
-        gap:12px;
-        margin-bottom:18px;
+    .transactions-index-page .btn-add-new {
+        background: var(--gold);
+        border: none;
+        color: var(--emerald-dark);
+        font-weight: 700;
+        border-radius: 8px;
+        padding: 9px 20px;
+        font-size: .88rem;
+        text-decoration: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        transition: background .2s;
+    }
+    .transactions-index-page .btn-add-new:hover {
+        background: #d8b233;
+        color: var(--emerald-dark);
     }
 
-    .transactions-index-page .btn-add-new{
-        background:var(--gold);
-        border:none;
-        color:var(--emerald);
-        font-weight:700;
-        border-radius:999px;
-        padding:10px 22px;
-        font-size:.88rem;
-        text-decoration:none;
-        display:inline-flex;
-        align-items:center;
-        gap:8px;
+    /* Stats strip */
+    .stats-strip {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 16px;
+        margin-bottom: 20px;
+    }
+    .stats-item {
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 14px 18px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+    }
+    .stats-item .stats-label {
+        font-size: .75rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: .04em;
+        color: var(--text-muted);
+        margin-bottom: 2px;
+    }
+    .stats-item .stats-val {
+        font-size: 1.35rem;
+        font-weight: 800;
+        color: var(--text);
+        line-height: 1;
     }
 
-    .transactions-index-page .btn-add-new:hover{
-        background:var(--gold-light);
-        color:var(--emerald);
+    /* Filters */
+    .transactions-index-page .filters-card {
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: var(--card);
+        padding: 18px 20px;
+        margin-bottom: 20px;
     }
-
-    .transactions-index-page .filters-card{
-        border:1px solid var(--line);
-        border-radius:14px;
-        background:var(--card);
-        padding:18px 20px;
-        margin-bottom:20px;
+    .transactions-index-page .filters-card label {
+        font-size: .74rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: .03em;
+        color: var(--text-muted);
+        margin-bottom: 4px;
     }
-
-    .transactions-index-page .filters-card label{
-        font-size:.75rem;
-        font-weight:600;
-        text-transform:uppercase;
-        letter-spacing:.03em;
-        color:var(--text-muted);
-        margin-bottom:4px;
-    }
-
     .transactions-index-page .form-control,
-    .transactions-index-page .form-select{
-        border:1px solid var(--line);
-        border-radius:10px;
-        padding:9px 12px;
-        font-size:.88rem;
-        background:var(--porcelain);
-        color:var(--text);
+    .transactions-index-page .form-select {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 8px 12px;
+        font-size: .86rem;
+        background: var(--porcelain);
+        color: var(--text);
     }
-
     .transactions-index-page .form-control:focus,
-    .transactions-index-page .form-select:focus{
-        border-color:var(--gold);
-        box-shadow:0 0 0 3px rgba(201,162,39,.15);
-        background:#fff;
+    .transactions-index-page .form-select:focus {
+        border-color: var(--gold);
+        box-shadow: 0 0 0 3px rgba(201,162,39,.12);
+        background: #fff;
+    }
+    .transactions-index-page .btn-filter {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        color: var(--text);
+        font-size: .85rem;
+        padding: 8px 14px;
+        background: #fff;
+        font-weight: 600;
+        text-decoration: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        transition: all .2s;
+    }
+    .transactions-index-page .btn-filter:hover {
+        border-color: var(--emerald);
+        color: var(--emerald);
+        background: var(--emerald-light);
     }
 
-    .transactions-index-page .btn-filter{
-        border:1px solid var(--line);
-        border-radius:10px;
-        color:var(--text-muted);
-        font-size:.85rem;
-        padding:9px 16px;
-        background:#fff;
-        font-weight:600;
-        text-decoration:none;
-        display:inline-flex;
-        align-items:center;
-        justify-content:center;
-        gap:6px;
+    /* Table */
+    .transactions-index-page .table-card {
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        border-left: 3px solid var(--gold);
+        overflow: hidden;
+        background: var(--card);
+    }
+    .transactions-index-page thead th {
+        color: var(--text-muted);
+        font-size: .72rem;
+        text-transform: uppercase;
+        letter-spacing: .05em;
+        font-weight: 700;
+        border-bottom: 1px solid var(--line);
+        padding: 12px 14px;
+        white-space: nowrap;
+        background: var(--porcelain);
+    }
+    .transactions-index-page tbody td {
+        padding: 12px 14px;
+        font-size: .86rem;
+        color: var(--text);
+        border-bottom: 1px solid var(--line);
+        vertical-align: middle;
+    }
+    .transactions-index-page tbody tr:hover {
+        background: #FAFBF9;
     }
 
-    .transactions-index-page .btn-filter:hover{
-        border-color:var(--emerald);
-        color:var(--emerald);
+    /* Badges */
+    .tx-badge {
+        padding: 4px 10px;
+        border-radius: 6px;
+        font-size: .74rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: .03em;
+        display: inline-block;
+        white-space: nowrap;
     }
+    .tx-badge-prospect { background: #F3F4F6; color: #4B5563; }
+    .tx-badge-negociation { background: #E0E7FF; color: #3730A3; }
+    .tx-badge-reservation { background: #FEF3C7; color: #92400E; }
+    .tx-badge-contrat_signe { background: #DBEAFE; color: #1E40AF; }
+    .tx-badge-paiement { background: #E0F2FE; color: #0369A1; }
+    .tx-badge-vendu { background: #D1FAE5; color: #065F46; }
+    .tx-badge-annule { background: #FEE2E2; color: #991B1B; }
 
-    .transactions-index-page .table-card{
-        border:1px solid var(--line);
-        border-radius:14px;
-        border-left:3px solid var(--gold);
-        overflow:hidden;
-        background:var(--card);
+    .action-btn {
+        width: 32px;
+        height: 32px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 6px;
+        border: 1px solid var(--line);
+        color: var(--text-muted);
+        background: #fff;
+        text-decoration: none;
+        transition: all .2s;
     }
-
-    .transactions-index-page table{
-        margin:0;
+    .action-btn:hover {
+        border-color: var(--emerald);
+        color: var(--emerald);
+        background: var(--emerald-light);
     }
-
-    .transactions-index-page thead{
-        background:var(--porcelain);
+    .action-btn.delete:hover {
+        border-color: var(--clay);
+        color: var(--clay);
+        background: #FCECE9;
     }
-
-    .transactions-index-page thead th{
-        color:var(--text-muted);
-        font-size:.72rem;
-        text-transform:uppercase;
-        letter-spacing:.05em;
-        font-weight:700;
-        border-bottom:1px solid var(--line);
-        padding:14px 16px;
-        white-space:nowrap;
-    }
-
-    .transactions-index-page tbody td{
-        padding:14px 16px;
-        font-size:.88rem;
-        color:var(--text);
-        border-bottom:1px solid var(--line);
-        vertical-align:middle;
-    }
-
-    .transactions-index-page tbody tr:hover{
-        background:var(--porcelain);
-    }
-
-    .transactions-index-page .badge{
-        font-size:.72rem;
-        font-weight:600;
-        border-radius:999px;
-        padding:5px 11px;
-    }
-
-    .transactions-index-page .btn-sm{
-        border-radius:8px;
-        border:none;
-        font-size:.80rem;
-        padding:6px 10px;
-    }
-
-    .transactions-index-page .btn-info{
-        background:var(--porcelain);
-        color:var(--emerald);
-        border:1px solid var(--line);
-    }
-
-    .transactions-index-page .btn-warning{
-        background:var(--gold);
-        color:var(--emerald);
-    }
-
-    .transactions-index-page .btn-danger{
-        background:var(--clay);
-        color:#fff;
-    }
-
-    .transactions-index-page .page-link{
-        color:var(--text);
-        border-color:var(--line);
-    }
-
-    .transactions-index-page .page-item.active .page-link{
-        background:var(--gold);
-        border-color:var(--gold);
-        color:var(--emerald);
-    }
-
 </style>
 
-<div class="container-fluid transactions-index-page">
+<div class="container-fluid transactions-index-page px-0">
 
-
-<div class="toolbar">
-
-    @can('transactions.create')
-
-    <a href="{{ route('transactions.create') }}"
-       class="btn-add-new">
-
-        <i class="bi bi-plus-circle"></i>
-        Nouvelle transaction
-
-    </a>
-
-    @endcan
-
-</div>
-
-
-<div class="filters-card">
-
-<form method="GET"
-      class="row g-3 align-items-end">
-
-    <div class="col-md-3">
-        <label>Recherche</label>
-        <input
-            type="text"
-            name="search"
-            class="form-control"
-            placeholder="Référence, client ou bien"
-            value="{{ request('search') }}">
-    </div>
-
-    <div class="col-md-3">
-        <label>Statut</label>
-        <select name="status" class="form-select">
-            <option value="">Tous</option>
-            <option value="prospect" @selected(request('status')=='prospect')>Prospect</option>
-            <option value="negociation" @selected(request('status')=='negociation')>Négociation</option>
-            <option value="reservation" @selected(request('status')=='reservation')>Réservation</option>
-            <option value="contrat_signe" @selected(request('status')=='contrat_signe')>Contrat signé</option>
-            <option value="paiement" @selected(request('status')=='paiement')>Paiement</option>
-            <option value="vendu" @selected(request('status')=='vendu')>Vendu</option>
-            <option value="annule" @selected(request('status')=='annule')>Annulé</option>
-        </select>
-    </div>
-
-    @if($commercials->isNotEmpty())
-    <div class="col-md-3">
-        <label>Commercial</label>
-        <select name="commercial_id" class="form-select">
-            <option value="">Tous</option>
-            @foreach($commercials as $commercial)
-                <option value="{{ $commercial->id }}" @selected((string) request('commercial_id') === (string) $commercial->id)>
-                    {{ $commercial->name }}
-                </option>
-            @endforeach
-        </select>
-    </div>
+    @if(session('success'))
+        <div class="alert alert-success alert-dismissible fade show d-flex align-items-center mb-3" role="alert">
+            <i class="bi bi-check-circle-fill me-2 fs-5"></i>
+            <div>{{ session('success') }}</div>
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
     @endif
 
-    <div class="col-md-2">
-        <label>Date début</label>
-        <input type="date" name="date_from" class="form-control" value="{{ request('date_from') }}">
+    {{-- Toolbar --}}
+    <div class="toolbar">
+        @can('transactions.create')
+            <a href="{{ route('transactions.create') }}" class="btn-add-new">
+                <i class="bi bi-plus-circle"></i>
+                Nouvelle transaction
+            </a>
+        @endcan
     </div>
 
-    <div class="col-md-2">
-        <label>Date fin</label>
-        <input type="date" name="date_to" class="form-control" value="{{ request('date_to') }}">
-    </div>
-
-    <div class="col-md-{{ $commercials->isNotEmpty() ? '4' : '4' }} d-flex gap-2">
-        <button type="submit" class="btn-filter flex-fill">
-            <i class="bi bi-funnel"></i>
-        </button>
-        <a href="{{ route('transactions.index') }}" class="btn-filter flex-fill text-center">
-            <i class="bi bi-x-circle"></i>
-        </a>
-    </div>
-
-</form>
-
-</div>
-
-<div class="table-card">
-
-<div class="table-responsive">
-
-<table class="table">
-
-<thead>
-
-<tr>
-
-    <th>Référence</th>
-    <th>Client</th>
-    <th>Bien</th>
-    <th>Agent</th>
-    <th>Prix de vente</th>
-    <th>Statut</th>
-    <th class="text-center" width="150">Actions</th>
-
-</tr>
-
-</thead>
-
-<tbody>
-@forelse($transactions as $transaction)
-
-<tr>
-
-    <td>
-
-        <span class="badge bg-secondary">
-
-            {{ $transaction->reference }}
-
-        </span>
-
-    </td>
-
-    <td>
-
-        <strong>
-
-            {{ $transaction->client->full_name ?? '-' }}
-
-        </strong>
-
-        <div class="small text-muted">
-            {{ $transaction->client->status ?? '-' }}
+    {{-- Résumé synthétique discret --}}
+    <div class="stats-strip">
+        <div class="stats-item">
+            <div>
+                <div class="stats-label">Total Transactions</div>
+                <div class="stats-val">{{ $stats['total'] }}</div>
+            </div>
+            <i class="bi bi-receipt fs-3 text-muted"></i>
         </div>
+        <div class="stats-item">
+            <div>
+                <div class="stats-label">Réservations en cours</div>
+                <div class="stats-val" style="color:#D97706;">{{ $stats['reservations'] }}</div>
+            </div>
+            <i class="bi bi-bookmark-star fs-3 text-warning"></i>
+        </div>
+        <div class="stats-item">
+            <div>
+                <div class="stats-label">Actes Vente (Vendus)</div>
+                <div class="stats-val text-success">{{ $stats['vendus'] }}</div>
+            </div>
+            <i class="bi bi-bag-check fs-3 text-success"></i>
+        </div>
+        <div class="stats-item">
+            <div>
+                <div class="stats-label">Annulations</div>
+                <div class="stats-val text-danger">{{ $stats['annules'] }}</div>
+            </div>
+            <i class="bi bi-x-circle fs-3 text-danger"></i>
+        </div>
+    </div>
 
-    </td>
+    {{-- Filtres de recherche --}}
+    <div class="filters-card">
+        <form method="GET" class="row g-2 align-items-end">
+            <div class="col-md-3">
+                <label>Recherche</label>
+                <input
+                    type="text"
+                    name="search"
+                    class="form-control"
+                    placeholder="Réf transaction, client, bien, projet..."
+                    value="{{ request('search') }}">
+            </div>
 
-    <td>
+            <div class="col-md-2">
+                <label>Statut</label>
+                <select name="status" class="form-select">
+                    <option value="">Tous les statuts</option>
+                    <option value="prospect" @selected(request('status') === 'prospect')>Prospect</option>
+                    <option value="negociation" @selected(request('status') === 'negociation')>Négociation</option>
+                    <option value="reservation" @selected(request('status') === 'reservation')>Réservation</option>
+                    <option value="contrat_signe" @selected(request('status') === 'contrat_signe')>Contrat signé</option>
+                    <option value="paiement" @selected(request('status') === 'paiement')>Paiement</option>
+                    <option value="vendu" @selected(request('status') === 'vendu')>Vendu</option>
+                    <option value="annule" @selected(request('status') === 'annule')>Annulé</option>
+                </select>
+            </div>
 
-        {{ $transaction->property->reference ?? '-' }}
+            @if(isset($projects) && $projects->isNotEmpty())
+            <div class="col-md-2">
+                <label>Projet</label>
+                <select name="project_id" class="form-select">
+                    <option value="">Tous les projets</option>
+                    @foreach($projects as $prj)
+                        <option value="{{ $prj->id }}" @selected((string) request('project_id') === (string) $prj->id)>
+                            {{ $prj->label }}
+                        </option>
+                    @endforeach
+                </select>
+            </div>
+            @endif
 
-    </td>
+            @if($commercials->isNotEmpty())
+            <div class="col-md-2">
+                <label>Commercial</label>
+                <select name="commercial_id" class="form-select">
+                    <option value="">Tous</option>
+                    @foreach($commercials as $commercial)
+                        <option value="{{ $commercial->id }}" @selected((string) request('commercial_id') === (string) $commercial->id)>
+                            {{ $commercial->name }}
+                        </option>
+                    @endforeach
+                </select>
+            </div>
+            @endif
 
-    <td>
+            <div class="col-md-3 d-flex gap-2">
+                <div class="flex-fill">
+                    <label>Date début</label>
+                    <input type="date" name="date_from" class="form-control" value="{{ request('date_from') }}">
+                </div>
+                <div class="flex-fill">
+                    <label>Date fin</label>
+                    <input type="date" name="date_to" class="form-control" value="{{ request('date_to') }}">
+                </div>
+            </div>
 
-        {{ $transaction->user->name ?? '-' }}
-
-    </td>
-
-    <td>
-
-        {{ number_format($transaction->sale_price, 2, ',', ' ') }} €
-
-    </td>
-
-    <td>
-
-        @switch($transaction->status)
-
-            @case('prospect')
-                <span class="badge bg-secondary">Prospect</span>
-                @break
-
-            @case('negociation')
-                <span class="badge bg-info text-dark">Négociation</span>
-                @break
-
-            @case('reservation')
-                <span class="badge bg-warning text-dark">Réservation</span>
-                @break
-
-            @case('contrat_signe')
-                <span class="badge bg-primary">Contrat signé</span>
-                @break
-
-            @case('paiement')
-                <span class="badge bg-info">Paiement</span>
-                @break
-
-            @case('vendu')
-                <span class="badge bg-success">Vendu</span>
-                @break
-
-            @case('annule')
-                <span class="badge bg-danger">Annulé</span>
-                @break
-
-        @endswitch
-
-    </td>
-
-    <td class="text-center">
-
-        <div class="d-inline-flex gap-1">
-
-            @can('transactions.view')
-
-            <a href="{{ route('transactions.show',$transaction) }}"
-               class="btn btn-info btn-sm"
-               title="Voir">
-
-                <i class="bi bi-eye"></i>
-
-            </a>
-
-            @endcan
-
-            @can('transactions.edit')
-
-            <a href="{{ route('transactions.edit',$transaction) }}"
-               class="btn btn-warning btn-sm"
-               title="Modifier">
-
-                <i class="bi bi-pencil-square"></i>
-
-            </a>
-
-            @endcan
-
-            @can('transactions.delete')
-
-            <form action="{{ route('transactions.destroy',$transaction) }}"
-                  method="POST"
-                  class="d-inline">
-
-                @csrf
-                @method('DELETE')
-
-                <button
-                    type="submit"
-                    class="btn btn-danger btn-sm"
-                    onclick="return confirm('Supprimer cette transaction ?')"
-                    title="Supprimer">
-
-                    <i class="bi bi-trash"></i>
-
+            <div class="col-auto d-flex gap-2 ms-auto mt-2 mt-md-0">
+                <button type="submit" class="btn-filter" title="Filtrer">
+                    <i class="bi bi-funnel"></i> Filtrer
                 </button>
+                <a href="{{ route('transactions.index') }}" class="btn-filter" title="Réinitialiser">
+                    <i class="bi bi-x-circle"></i>
+                </a>
+            </div>
+        </form>
+    </div>
 
-            </form>
+    {{-- Tableau des transactions --}}
+    <div class="table-card">
+        <div class="table-responsive">
+            <table class="table mb-0">
+                <thead>
+                    <tr>
+                        <th class="ps-3">Référence</th>
+                        <th>Client</th>
+                        <th>Bien immobilier</th>
+                        <th>Projet / Phase</th>
+                        <th>Commercial</th>
+                        <th>Prix de vente</th>
+                        <th>Acompte</th>
+                        <th>Statut</th>
+                        <th>Date création</th>
+                        <th class="text-end pe-3" width="130">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @forelse($transactions as $transaction)
+                        @php
+                            $prop = $transaction->property;
+                            $client = $transaction->client;
+                            $statusMap = [
+                                'prospect' => ['label' => 'Prospect', 'class' => 'tx-badge-prospect'],
+                                'negociation' => ['label' => 'Négociation', 'class' => 'tx-badge-negociation'],
+                                'reservation' => ['label' => 'Réservation', 'class' => 'tx-badge-reservation'],
+                                'contrat_signe' => ['label' => 'Contrat signé', 'class' => 'tx-badge-contrat_signe'],
+                                'paiement' => ['label' => 'Paiement', 'class' => 'tx-badge-paiement'],
+                                'vendu' => ['label' => 'Vendu', 'class' => 'tx-badge-vendu'],
+                                'annule' => ['label' => 'Annulé', 'class' => 'tx-badge-annule'],
+                            ];
+                            $st = $statusMap[$transaction->status] ?? ['label' => ucfirst($transaction->status), 'class' => 'tx-badge-prospect'];
+                        @endphp
+                        <tr>
+                            {{-- Référence --}}
+                            <td class="ps-3">
+                                @can('transactions.view', $transaction)
+                                    <a href="{{ route('transactions.show', $transaction) }}" class="fw-bold font-monospace text-decoration-none" style="color:var(--emerald);">
+                                        {{ $transaction->reference }}
+                                    </a>
+                                @else
+                                    <span class="font-monospace fw-semibold">{{ $transaction->reference }}</span>
+                                @endcan
+                            </td>
 
-            @endcan
+                            {{-- Client --}}
+                            <td>
+                                @if($client)
+                                    @can('view', $client)
+                                        <a href="{{ route('clients.show', $client) }}" class="fw-semibold text-decoration-none" style="color:var(--emerald);">
+                                            {{ $client->full_name }}
+                                        </a>
+                                    @else
+                                        <span class="fw-semibold">{{ $client->full_name }}</span>
+                                    @endcan
+                                    <div class="small text-muted">
+                                        {{ $client->status === 'prospect' ? 'Prospect' : 'Client' }}
+                                    </div>
+                                @else
+                                    <span class="text-muted fst-italic">Client indisponible</span>
+                                @endif
+                            </td>
 
+                            {{-- Bien immobilier --}}
+                            <td>
+                                @if($prop)
+                                    @can('view', $prop)
+                                        <a href="{{ route('properties.show', $prop) }}" class="fw-semibold text-decoration-none" style="color:var(--emerald);">
+                                            {{ $prop->reference }}
+                                        </a>
+                                    @else
+                                        <span class="fw-semibold">{{ $prop->reference }}</span>
+                                    @endcan
+                                    @if($prop->title && $prop->title !== $prop->reference)
+                                        <div class="small text-muted text-truncate" style="max-width:180px;">{{ $prop->title }}</div>
+                                    @endif
+                                @else
+                                    <span class="text-muted fst-italic">Bien indisponible</span>
+                                @endif
+                            </td>
+
+                            {{-- Projet / Phase --}}
+                            <td>
+                                @if($prop && $prop->phase)
+                                    <div class="fw-semibold">{{ $prop->phase->project?->label ?? '—' }}</div>
+                                    <div class="small text-muted">{{ $prop->phase->name }}</div>
+                                @else
+                                    <span class="text-muted">—</span>
+                                @endif
+                            </td>
+
+                            {{-- Commercial responsable --}}
+                            <td>
+                                <span class="small">{{ $transaction->user->name ?? '—' }}</span>
+                            </td>
+
+                            {{-- Prix de vente --}}
+                            <td>
+                                <strong class="text-dark">{{ number_format($transaction->sale_price, 2, ',', ' ') }} DH</strong>
+                            </td>
+
+                            {{-- Montant réservation --}}
+                            <td>
+                                @if($transaction->reservation_amount > 0 && in_array($transaction->status, ['reservation', 'contrat_signe', 'paiement', 'vendu'], true))
+                                    <span class="text-warning fw-semibold">{{ number_format($transaction->reservation_amount, 2, ',', ' ') }} DH</span>
+                                @else
+                                    <span class="text-muted">—</span>
+                                @endif
+                            </td>
+
+                            {{-- Statut --}}
+                            <td>
+                                <span class="tx-badge {{ $st['class'] }}">
+                                    {{ $st['label'] }}
+                                </span>
+                            </td>
+
+                            {{-- Date création --}}
+                            <td class="text-muted small">
+                                {{ $transaction->created_at->format('d/m/Y') }}
+                            </td>
+
+                            {{-- Actions --}}
+                            <td class="text-end pe-3">
+                                <div class="d-inline-flex gap-1">
+                                    @can('transactions.view', $transaction)
+                                        <a href="{{ route('transactions.show', $transaction) }}" class="action-btn" title="Voir les détails">
+                                            <i class="bi bi-eye"></i>
+                                        </a>
+                                    @endcan
+
+                                    @can('transactions.edit', $transaction)
+                                        <a href="{{ route('transactions.edit', $transaction) }}" class="action-btn" title="Modifier la transaction">
+                                            <i class="bi bi-pencil"></i>
+                                        </a>
+                                    @endcan
+
+                                    @can('transactions.delete', $transaction)
+                                        <form action="{{ route('transactions.destroy', $transaction) }}" method="POST" class="d-inline" onsubmit="return confirm('Confirmer la suppression de cette transaction ?')">
+                                            @csrf
+                                            @method('DELETE')
+                                            <button type="submit" class="action-btn delete" title="Supprimer">
+                                                <i class="bi bi-trash"></i>
+                                            </button>
+                                        </form>
+                                    @endcan
+                                </div>
+                            </td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="10" class="text-center py-5 text-muted">
+                                <i class="bi bi-receipt fs-2 d-block mb-2 text-muted"></i>
+                                Aucune transaction trouvée correspondant aux critères.
+                            </td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
         </div>
 
-    </td>
-
-</tr>
-
-@empty
-
-<tr>
-
-    <td colspan="7" class="text-center py-5">
-
-        <i class="bi bi-receipt fs-2 d-block mb-2"></i>
-
-        Aucune transaction trouvée.
-
-    </td>
-
-</tr>
-@endforelse
-
-</tbody>
-
-</table>
-
-</div>
-
-</div>
-
-@if($transactions->hasPages())
-
-<div class="d-flex justify-content-between align-items-center mt-3 flex-wrap gap-2">
-
-    <div class="text-muted small">
-
-        Affichage de
-
-        <strong>{{ $transactions->firstItem() }}</strong>
-
-        à
-
-        <strong>{{ $transactions->lastItem() }}</strong>
-
-        sur
-
-        <strong>{{ $transactions->total() }}</strong>
-
-        transactions
-
+        @if($transactions->hasPages())
+            <div class="px-3 py-3 border-top">
+                {{ $transactions->links() }}
+            </div>
+        @endif
     </div>
-
-    <div>
-
-        {{ $transactions->links() }}
-
-    </div>
-
-</div>
-
-@endif
 
 </div>
 

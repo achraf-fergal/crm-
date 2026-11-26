@@ -4,7 +4,9 @@ namespace Tests\Feature;
 
 use App\Models\Client;
 use App\Models\ClientField;
+use App\Models\Property;
 use App\Models\PropertyType;
+use App\Models\Transaction;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -373,5 +375,70 @@ class ClientControllerTest extends TestCase
 
         $response->assertOk()
             ->assertHeader('content-type', 'text/csv; charset=UTF-8');
+    }
+
+    public function test_show_displays_client_with_dashboard_metrics_and_transactions(): void
+    {
+        $this->actingAsSuperAdmin();
+        $propertyType = PropertyType::factory()->create();
+        $client = Client::factory()->create([
+            'property_type_id' => $propertyType->id,
+            'budget' => 950000,
+        ]);
+
+        $propReserved = Property::factory()->create(['reference' => 'APP-RES-101']);
+        $propSold = Property::factory()->create(['reference' => 'APP-SOLD-202']);
+
+        $reservation = Transaction::factory()->create([
+            'client_id' => $client->id,
+            'property_id' => $propReserved->id,
+            'status' => Transaction::STATUS_RESERVATION,
+            'reservation_amount' => 50000,
+            'sale_price' => 850000,
+        ]);
+
+        $sale = Transaction::factory()->create([
+            'client_id' => $client->id,
+            'property_id' => $propSold->id,
+            'status' => Transaction::STATUS_VENDU,
+            'sale_price' => 900000,
+        ]);
+
+        $response = $this->get(route('clients.show', $client));
+
+        $response->assertOk()
+            ->assertSee($client->full_name)
+            ->assertSee($client->reference)
+            ->assertSee('APP-RES-101')
+            ->assertSee('APP-SOLD-202')
+            ->assertSee('Biens actuellement réservés')
+            ->assertSee('Biens achetés')
+            ->assertViewHas('reservations', fn ($res) => $res->contains($reservation))
+            ->assertViewHas('purchases', fn ($pur) => $pur->contains($sale))
+            ->assertViewHas('metrics', fn ($metrics) => $metrics['purchases_count'] === 1 && $metrics['reservations_count'] === 1);
+    }
+
+    public function test_index_displays_synthetic_counters_for_transactions(): void
+    {
+        $this->actingAsSuperAdmin();
+        PropertyType::factory()->create();
+        $client = Client::factory()->create();
+
+        Transaction::factory()->create([
+            'client_id' => $client->id,
+            'status' => Transaction::STATUS_RESERVATION,
+        ]);
+        Transaction::factory()->create([
+            'client_id' => $client->id,
+            'status' => Transaction::STATUS_VENDU,
+        ]);
+
+        $response = $this->get(route('clients.index'));
+
+        $response->assertOk()
+            ->assertViewHas('clients', function ($clients) use ($client) {
+                $c = $clients->firstWhere('id', $client->id);
+                return $c && (int) $c->reservations_count === 1 && (int) $c->purchases_count === 1;
+            });
     }
 }

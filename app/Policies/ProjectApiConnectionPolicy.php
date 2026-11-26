@@ -34,19 +34,11 @@ class ProjectApiConnectionPolicy
 
     public function view(User $user, ProjectApiConnection $connection): bool
     {
-        if ($this->manageAll($user) || (int) $connection->created_by === (int) $user->id) {
-            return true;
-        }
-
         return $this->allowsForProject($user, $connection->project, 'project-api-connections.view');
     }
 
     public function update(User $user, ProjectApiConnection $connection): bool
     {
-        if ($this->manageAll($user) || (int) $connection->created_by === (int) $user->id) {
-            return true;
-        }
-
         return $this->allowsForProject($user, $connection->project, 'project-api-connections.edit');
     }
 
@@ -57,38 +49,27 @@ class ProjectApiConnectionPolicy
 
     public function test(User $user, ProjectApiConnection $connection): bool
     {
-        if ($this->manageAll($user) || (int) $connection->created_by === (int) $user->id) {
-            return true;
-        }
-
         return $this->allowsForProject($user, $connection->project, 'project-api-connections.test');
     }
 
     public function publish(User $user, ProjectApiConnection $connection): bool
     {
-        if ($this->manageAll($user) || (int) $connection->created_by === (int) $user->id) {
-            return true;
-        }
-
         return $this->allowsForProject($user, $connection->project, 'project-api-connections.publish');
     }
 
     public function pause(User $user, ProjectApiConnection $connection): bool
     {
-        if ($this->manageAll($user) || (int) $connection->created_by === (int) $user->id) {
-            return true;
-        }
-
         return $this->allowsForProject($user, $connection->project, 'project-api-connections.pause');
     }
 
     public function archive(User $user, ProjectApiConnection $connection): bool
     {
-        if ($this->manageAll($user) || (int) $connection->created_by === (int) $user->id) {
-            return true;
-        }
-
         return $this->allowsForProject($user, $connection->project, 'project-api-connections.archive');
+    }
+
+    public function delete(User $user, ProjectApiConnection $connection): bool
+    {
+        return $this->archive($user, $connection);
     }
 
     private function allowsForProject(User $user, ?Project $project, string $permission): bool
@@ -101,8 +82,7 @@ class ProjectApiConnectionPolicy
             return false;
         }
 
-        return $user->hasRole('Commercial')
-            && $user->hasPermissionTo($permission)
+        return $user->hasPermissionTo($permission)
             && $project->agents()->where('users.id', $user->id)->exists();
     }
 }

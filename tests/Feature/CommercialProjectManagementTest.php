@@ -31,6 +31,24 @@ class CommercialProjectManagementTest extends TestCase
             'email_verified_at' => now(),
         ]);
         $this->commercial->assignRole(Role::findOrCreate('Commercial', 'web'));
+
+        // Pour les tests de gestion de projet par le commercial, on lui attribue les permissions explicites
+        $permissions = [
+            'projects.view',
+            'projects.create',
+            'projects.edit',
+            'project-api-connections.view',
+            'project-api-connections.create',
+            'project-api-connections.edit',
+            'project-api-connections.test',
+            'project-api-connections.publish',
+            'project-api-connections.pause',
+            'project-api-connections.archive',
+        ];
+        foreach ($permissions as $name) {
+            \Spatie\Permission\Models\Permission::findOrCreate($name, 'web');
+        }
+        $this->commercial->givePermissionTo($permissions);
     }
 
     private function projectPayload(array $overrides = []): array
@@ -344,5 +362,77 @@ class CommercialProjectManagementTest extends TestCase
         $this->actingAs($this->commercial)->get(route('commercial.projects.maquette-connections.index', $project))
             ->assertOk()->assertDontSee('a-secret-token')->assertDontSee('b-secret-token');
         $this->actingAs($this->commercial)->get(route('commercial.projects.maquette-connections.index', $otherProject))->assertForbidden();
+    }
+
+    public function test_default_commercial_without_permissions_is_forbidden(): void
+    {
+        $defaultCommercial = User::factory()->create([
+            'status' => true,
+            'mfa_enabled' => false,
+            'email_verified_at' => now(),
+        ]);
+        $defaultCommercial->assignRole(Role::findOrCreate('Commercial', 'web'));
+
+        // Ne peut pas créer de projet
+        $this->actingAs($defaultCommercial)->get(route('projects.create'))->assertForbidden();
+        $this->actingAs($defaultCommercial)->get(route('commercial.projects.create'))->assertForbidden();
+        $this->actingAs($defaultCommercial)->post(route('projects.store'), $this->projectPayload())->assertForbidden();
+        $this->actingAs($defaultCommercial)->post(route('commercial.projects.store'), $this->projectPayload())->assertForbidden();
+
+        // Même assigné à un projet, ne peut pas éditer ou gérer les connexions sans permission
+        $project = Project::factory()->create();
+        $project->agents()->attach($defaultCommercial);
+
+        $this->actingAs($defaultCommercial)->get(route('projects.edit', $project))->assertForbidden();
+        $this->actingAs($defaultCommercial)->put(route('projects.update', $project), $this->projectPayload())->assertForbidden();
+        $this->actingAs($defaultCommercial)->get(route('commercial.projects.maquette-connections.index', $project))->assertForbidden();
+        $this->actingAs($defaultCommercial)->post(route('commercial.projects.maquette-connections.store', $project), [
+            'name' => 'Maquette Test',
+            'base_url' => 'https://example.test',
+        ])->assertForbidden();
+    }
+
+    public function test_revoking_permission_blocks_commercial_even_if_created_by(): void
+    {
+        $project = Project::factory()->create();
+        $project->agents()->attach($this->commercial);
+
+        $connection = ProjectApiConnection::create([
+            'project_id' => $project->id,
+            'name' => 'Maquette Creator Test',
+            'base_url' => 'https://example.test',
+            'created_by' => $this->commercial->id,
+        ]);
+
+        // Commercial a la permission -> autorisé
+        $this->assertTrue(Gate::forUser($this->commercial)->allows('update', $connection));
+
+        // Révocation de la permission project-api-connections.edit
+        $this->commercial->revokePermissionTo('project-api-connections.edit');
+        \Illuminate\Support\Facades\Gate::forUser($this->commercial); // reset
+
+        // Désormais refusé malgré created_by === commercial->id !
+        $this->assertFalse(Gate::forUser($this->commercial)->allows('update', $connection));
+    }
+
+    public function test_manage_all_permission_cannot_be_assigned_to_commercial_role(): void
+    {
+        $superAdmin = User::factory()->create(['status' => true, 'mfa_enabled' => false]);
+        $superAdmin->assignRole(Role::findOrCreate('Super Administrateur', 'web'));
+
+        $commercialRole = Role::findOrCreate('Commercial', 'web');
+
+        // Tentative d'attribuer manage-all au rôle Commercial via RoleController
+        $this->actingAs($superAdmin)->put(route('roles.update', $commercialRole->id), [
+            'name' => 'Commercial',
+            'permissions' => [
+                'projects.view',
+                'project-api-connections.manage-all', // Devrait être filtré
+            ],
+        ])->assertRedirect(route('roles.index'));
+
+        $commercialRole->refresh();
+        $this->assertFalse($commercialRole->hasPermissionTo('project-api-connections.manage-all'));
+        $this->assertTrue($commercialRole->hasPermissionTo('projects.view'));
     }
 }

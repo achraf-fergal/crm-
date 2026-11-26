@@ -72,15 +72,12 @@ class ProjectController extends Controller implements HasMiddleware
     {
         $this->authorize('create', Project::class);
 
-        abort_unless(auth()->user()->hasRole('Commercial'), 403);
-
         return view('commercial.projects.create');
     }
 
     public function commercialStore(ProjectRequest $request)
     {
         $this->authorize('create', Project::class);
-        abort_unless($request->user()->hasRole('Commercial'), 403);
 
         $data = $request->validated();
         unset($data['agent_ids'], $data['created_by'], $data['reference']);
@@ -104,9 +101,10 @@ class ProjectController extends Controller implements HasMiddleware
     {
         $this->authorize('create', Project::class);
         $user = $request->user();
+        $isAdmin = $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
         $data = $request->validated();
 
-        if ($user->hasRole('Commercial')) {
+        if (! $isAdmin) {
             unset($data['agent_ids']);
             do {
                 $data['reference'] = 'PRJ-'.Str::upper(Str::random(12));
@@ -115,7 +113,7 @@ class ProjectController extends Controller implements HasMiddleware
 
         $project = Project::create($data);
 
-        $project->agents()->sync($user->hasRole('Commercial') ? [$user->id] : $request->input('agent_ids', []));
+        $project->agents()->sync(! $isAdmin ? [$user->id] : $request->input('agent_ids', []));
 
         $this->handleImagesUpload($request, $project);
 
@@ -138,7 +136,7 @@ class ProjectController extends Controller implements HasMiddleware
         ]);
 
         return redirect()
-            ->route($user->hasRole('Commercial') ? 'projects.show' : 'projects.index', $user->hasRole('Commercial') ? $project : [])
+            ->route(! $isAdmin ? 'projects.show' : 'projects.index', ! $isAdmin ? $project : [])
             ->with('success', 'Projet créé avec succès.');
     }
 
@@ -172,13 +170,14 @@ class ProjectController extends Controller implements HasMiddleware
         $original = $project->getOriginal();
 
         $user = $request->user();
+        $isAdmin = $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
         $data = $request->validated();
-        if ($user->hasRole('Commercial')) {
+        if (! $isAdmin) {
             unset($data['reference'], $data['agent_ids']);
         }
         $project->update($data);
 
-        if (! $user->hasRole('Commercial')) {
+        if ($isAdmin) {
             $project->agents()->sync($request->input('agent_ids', []));
         }
 
@@ -236,7 +235,7 @@ class ProjectController extends Controller implements HasMiddleware
         ]);
 
         return redirect()
-            ->route($user->hasRole('Commercial') ? 'projects.show' : 'projects.index', $user->hasRole('Commercial') ? $project : [])
+            ->route(! $isAdmin ? 'projects.show' : 'projects.index', ! $isAdmin ? $project : [])
             ->with('success', 'Projet modifié avec succès.');
     }
 

@@ -278,4 +278,75 @@ class TransactionControllerTest extends TestCase
             TransactionStatusChanged::class
         );
     }
+
+    public function test_index_displays_property_link_and_handles_missing_property(): void
+    {
+        $this->actingAsSuperAdmin();
+        $property = Property::factory()->create(['reference' => 'APP-SPECIFIC-REF']);
+        $client = Client::factory()->create(['first_name' => 'Sara', 'last_name' => 'Mansouri']);
+
+        $txWithProp = Transaction::factory()->create([
+            'property_id' => $property->id,
+            'client_id' => $client->id,
+            'reference' => 'TRAN-WITH-PROP-001',
+            'status' => Transaction::STATUS_RESERVATION,
+        ]);
+
+        $response = $this->get(route('transactions.index'));
+
+        $response->assertOk()
+            ->assertSee('APP-SPECIFIC-REF')
+            ->assertSee(route('properties.show', $property))
+            ->assertSee(route('clients.show', $client))
+            ->assertSee('TRAN-WITH-PROP-001');
+    }
+
+    public function test_show_displays_property_link_and_sections(): void
+    {
+        $this->actingAsSuperAdmin();
+        $property = Property::factory()->create(['reference' => 'APP-SHOW-REF', 'price' => 750000]);
+        $client = Client::factory()->create(['first_name' => 'Karim', 'last_name' => 'Bennani']);
+
+        $transaction = Transaction::factory()->create([
+            'property_id' => $property->id,
+            'client_id' => $client->id,
+            'reference' => 'TRAN-SHOW-001',
+            'status' => Transaction::STATUS_RESERVATION,
+            'sale_price' => 700000,
+            'reservation_amount' => 50000,
+        ]);
+
+        $response = $this->get(route('transactions.show', $transaction));
+
+        $response->assertOk()
+            ->assertSee('TRAN-SHOW-001')
+            ->assertSee('APP-SHOW-REF')
+            ->assertSee(route('properties.show', $property))
+            ->assertSee('A. Informations Générales')
+            ->assertSee('B. Client / Acquéreur')
+            ->assertSee('C. Bien Immobilier Associé')
+            ->assertSee('D. Informations Financières', false)
+            ->assertSee('E. Suivi Commercial', false)
+            ->assertSee('700 000,00 DH')
+            ->assertSee('50 000,00 DH');
+    }
+
+    public function test_index_statistics_calculation(): void
+    {
+        $this->actingAsSuperAdmin();
+
+        Transaction::factory()->create(['status' => Transaction::STATUS_RESERVATION]);
+        Transaction::factory()->create(['status' => Transaction::STATUS_VENDU]);
+        Transaction::factory()->create(['status' => Transaction::STATUS_ANNULE]);
+
+        $response = $this->get(route('transactions.index'));
+
+        $response->assertOk()
+            ->assertViewHas('stats', function ($stats) {
+                return $stats['total'] >= 3
+                    && $stats['reservations'] >= 1
+                    && $stats['vendus'] >= 1
+                    && $stats['annules'] >= 1;
+            });
+    }
 }

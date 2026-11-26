@@ -36,55 +36,110 @@ class TransactionController extends Controller implements HasMiddleware
      */
     public function index(Request $request)
     {
-        $search = $request->search;
-        $status = $request->status;
-        $clientId = $request->client_id;
-        $propertyId = $request->property_id;
-        $commercialId = $request->commercial_id;
-        $dateFrom = $request->date_from;
-        $dateTo = $request->date_to;
+        $allowedStatuses = [
+            Transaction::STATUS_PROSPECT,
+            Transaction::STATUS_NEGOCIATION,
+            Transaction::STATUS_RESERVATION,
+            Transaction::STATUS_CONTRAT_SIGNE,
+            Transaction::STATUS_PAIEMENT,
+            Transaction::STATUS_VENDU,
+            Transaction::STATUS_ANNULE,
+        ];
+
+        $search = $request->input('search');
+        $status = in_array($request->input('status'), $allowedStatuses, true) ? $request->input('status') : null;
+        $clientId = $request->input('client_id');
+        $propertyId = $request->input('property_id');
+        $projectId = $request->input('project_id');
+        $commercialId = $request->input('commercial_id');
+        $dateFrom = $request->input('date_from');
+        $dateTo = $request->input('date_to');
 
         $user = auth()->user();
+        $isAdmin = $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
 
-        $commercials = $user->hasAnyRole(['Super Administrateur', 'Administrateur'])
+        // Seuls les administrateurs peuvent filtrer par commercial
+        $filterCommercialId = $isAdmin ? $commercialId : null;
+
+        $commercials = $isAdmin
             ? User::role('Commercial')->orderBy('name')->get(['id', 'name'])
             : collect();
 
-        $transactions = Transaction::with([
-            'client',
-            'property',
-            'user',
-        ])
-            ->when(! $user->hasAnyRole(['Super Administrateur', 'Administrateur']), function ($query) use ($user) {
+        $projects = Project::forUser($user)
+            ->orderBy('label')
+            ->get(['id', 'reference', 'label']);
+
+        // Base query avec scoping de sécurité
+        $scopedBase = Transaction::query()
+            ->when(! $isAdmin, function ($query) use ($user) {
                 $query->where(function ($q) use ($user) {
                     $q->where('user_id', $user->id)
                         ->orWhere('created_by', $user->id);
                 });
-            })
+            });
+
+        // Statistiques légères basées sur le périmètre autorisé
+        $statsCounts = (clone $scopedBase)
+            ->selectRaw("
+                COUNT(*) as total,
+                COUNT(CASE WHEN status IN ('reservation', 'contrat_signe', 'paiement') THEN 1 END) as reservations,
+                COUNT(CASE WHEN status = 'vendu' THEN 1 END) as vendus,
+                COUNT(CASE WHEN status = 'annule' THEN 1 END) as annules
+            ")
+            ->first();
+
+        $stats = [
+            'total' => $statsCounts->total ?? 0,
+            'reservations' => $statsCounts->reservations ?? 0,
+            'vendus' => $statsCounts->vendus ?? 0,
+            'annules' => $statsCounts->annules ?? 0,
+        ];
+
+        $transactions = (clone $scopedBase)
+            ->with([
+                'client',
+                'property.phase.project',
+                'property.propertyType',
+                'property.propertyStatus',
+                'user',
+                'paymentMethod',
+            ])
             ->when($search, function ($query) use ($search) {
                 $query->where(function ($q) use ($search) {
                     $q->where('reference', 'like', "%{$search}%")
                         ->orWhereHas('client', function ($sub) use ($search) {
                             $sub->where('first_name', 'like', "%{$search}%")
-                                ->orWhere('last_name', 'like', "%{$search}%");
+                                ->orWhere('last_name', 'like', "%{$search}%")
+                                ->orWhere('phone', 'like', "%{$search}%")
+                                ->orWhere('email', 'like', "%{$search}%");
                         })
                         ->orWhereHas('property', function ($sub) use ($search) {
                             $sub->where('reference', 'like', "%{$search}%")
-                                ->orWhere('title', 'like', "%{$search}%");
+                                ->orWhere('title', 'like', "%{$search}%")
+                                ->orWhere('maquette_reference', 'like', "%{$search}%");
+                        })
+                        ->orWhereHas('property.phase.project', function ($sub) use ($search) {
+                            $sub->where('reference', 'like', "%{$search}%")
+                                ->orWhere('label', 'like', "%{$search}%");
                         });
                 });
             })
             ->when($status, function ($query) use ($status) {
                 $query->where('status', $status);
             })
-            ->when($commercialId, function ($query) use ($commercialId) {
-                $query->where('user_id', $commercialId);
+            ->when($filterCommercialId, function ($query) use ($filterCommercialId) {
+                $query->where('user_id', $filterCommercialId);
             })
             ->when($clientId, function ($query) use ($clientId) {
                 $query->where('client_id', $clientId);
             })
             ->when($propertyId, function ($query) use ($propertyId) {
                 $query->where('property_id', $propertyId);
+            })
+            ->when($projectId, function ($query) use ($projectId) {
+                $query->whereHas('property.phase', function ($q) use ($projectId) {
+                    $q->where('project_id', $projectId);
+                });
             })
             ->when($dateFrom, function ($query) use ($dateFrom) {
                 $query->whereDate('created_at', '>=', $dateFrom);
@@ -102,10 +157,13 @@ class TransactionController extends Controller implements HasMiddleware
             'status',
             'clientId',
             'propertyId',
+            'projectId',
+            'projects',
             'commercialId',
             'commercials',
             'dateFrom',
-            'dateTo'
+            'dateTo',
+            'stats'
         ));
     }
 
@@ -412,7 +470,7 @@ class TransactionController extends Controller implements HasMiddleware
     }
 
     /**
-     * Détails
+     * Détails de la transaction
      */
     public function show(Transaction $transaction)
     {
@@ -420,11 +478,16 @@ class TransactionController extends Controller implements HasMiddleware
 
         $transaction->load([
             'client',
-            'property',
+            'property.phase.project',
+            'property.propertyType',
+            'property.propertyStatus',
+            'property.maquetteApiConnection',
             'user',
             'paymentMethod',
-            'appointment',
+            'appointment.property',
             'creator',
+            'documents',
+            'internalNotes.user',
         ]);
 
         return view('transactions.show', compact('transaction'));

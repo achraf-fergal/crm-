@@ -428,6 +428,7 @@
                     <th>Type recherché</th>
                     <th>Campagne</th>
                     <th>Statut</th>
+                    <th>Biens & Transactions</th>
                     <th>Activité</th>
                     <th width="140" class="text-center">Actions</th>
                 </tr>
@@ -441,15 +442,17 @@
                     <tr>
 
                         <td>
-                            <span class="badge bg-secondary">
-                                {{ $client->reference }}
-                            </span>
+                            <a href="{{ route('clients.show', $client) }}" class="text-decoration-none">
+                                <span class="badge bg-secondary font-monospace">
+                                    {{ $client->reference }}
+                                </span>
+                            </a>
                         </td>
 
                         <td>
-                            <span class="fw-semibold">
+                            <a href="{{ route('clients.show', $client) }}" class="fw-semibold text-decoration-none" style="color:var(--emerald);">
                                 {{ $client->full_name }}
-                            </span>
+                            </a>
                         </td>
 
                         <td>{{ $client->phone }}</td>
@@ -474,6 +477,29 @@
                                 <span class="badge bg-success">Client</span>
                             @endif
 
+                        </td>
+
+                        <td>
+                            <div class="d-flex flex-wrap gap-1">
+                                @if(($client->purchases_count ?? 0) > 0)
+                                    <span class="badge bg-success" title="{{ $client->purchases_count }} bien(s) acheté(s)">
+                                        <i class="bi bi-bag-check me-1"></i>{{ $client->purchases_count }}
+                                    </span>
+                                @endif
+                                @if(($client->reservations_count ?? 0) > 0)
+                                    <span class="badge bg-warning text-dark" title="{{ $client->reservations_count }} bien(s) réservé(s)">
+                                        <i class="bi bi-bookmark-star me-1"></i>{{ $client->reservations_count }}
+                                    </span>
+                                @endif
+                                @if(($client->opportunities_count ?? 0) > 0)
+                                    <span class="badge bg-primary" title="{{ $client->opportunities_count }} opportunité(s) en cours">
+                                        <i class="bi bi-graph-up me-1"></i>{{ $client->opportunities_count }}
+                                    </span>
+                                @endif
+                                @if(($client->purchases_count ?? 0) == 0 && ($client->reservations_count ?? 0) == 0 && ($client->opportunities_count ?? 0) == 0)
+                                    <span class="text-muted small">—</span>
+                                @endif
+                            </div>
                         </td>
 
                         <td>

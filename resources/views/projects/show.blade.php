@@ -142,7 +142,7 @@
 <div class="container-fluid project-show-page">
 
     <div class="d-flex flex-wrap justify-content-end gap-2 mb-3">
-        @can('project-api-connections.view')
+        @can('viewAny', [App\Models\ProjectApiConnection::class, $project])
             <a class="btn btn-outline-success" href="{{ route('commercial.projects.maquette-connections.index', $project) }}">
                 <i class="bi bi-diagram-3 me-1"></i> Gérer Maquette API
             </a>

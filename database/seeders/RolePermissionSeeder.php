@@ -37,7 +37,6 @@ class RolePermissionSeeder extends Seeder
             $perm = Permission::findOrCreate($name, 'web');
             $superAdmin->givePermissionTo($perm);
             $admin->givePermissionTo($perm);
-            $commercial->givePermissionTo($perm);
         }
 
         $manageAllPerm = Permission::findOrCreate('project-api-connections.manage-all', 'web');

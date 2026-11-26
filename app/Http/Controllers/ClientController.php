@@ -3,12 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\ClientRequest;
+use App\Models\Appointment;
 use App\Models\AuditLog;
 use App\Models\Campaign;
 use App\Models\Client;
 use App\Models\ClientField;
 use App\Models\ClientSource;
 use App\Models\PropertyType;
+use App\Models\Transaction;
 use App\Models\User;
 use App\Models\VisitReport;
 use App\Services\ExportService;
@@ -45,13 +47,50 @@ class ClientController extends Controller implements HasMiddleware
         $city = $request->city;
         $sort = $request->sort;
 
-        $clients = Client::with(['propertyType', 'campaign'])
+        $user = auth()->user();
+        $isAdmin = $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
 
-            ->when(! auth()->user()->hasAnyRole(['Super Administrateur', 'Administrateur']), function ($query) {
-                $userId = auth()->id();
-                $query->where(function ($q) use ($userId) {
-                    $q->where('assigned_to', $userId)
-                        ->orWhere('created_by', $userId);
+        $clients = Client::with(['propertyType', 'campaign'])
+            ->withCount([
+                'transactions as reservations_count' => function ($query) use ($user, $isAdmin) {
+                    $query->whereIn('status', [
+                        Transaction::STATUS_RESERVATION,
+                        Transaction::STATUS_CONTRAT_SIGNE,
+                        Transaction::STATUS_PAIEMENT,
+                    ])
+                    ->when(! $isAdmin, function ($q) use ($user) {
+                        $q->where(function ($sub) use ($user) {
+                            $sub->where('user_id', $user->id)
+                                ->orWhere('created_by', $user->id);
+                        });
+                    });
+                },
+                'transactions as purchases_count' => function ($query) use ($user, $isAdmin) {
+                    $query->where('status', Transaction::STATUS_VENDU)
+                    ->when(! $isAdmin, function ($q) use ($user) {
+                        $q->where(function ($sub) use ($user) {
+                            $sub->where('user_id', $user->id)
+                                ->orWhere('created_by', $user->id);
+                        });
+                    });
+                },
+                'transactions as opportunities_count' => function ($query) use ($user, $isAdmin) {
+                    $query->whereIn('status', [
+                        Transaction::STATUS_PROSPECT,
+                        Transaction::STATUS_NEGOCIATION,
+                    ])
+                    ->when(! $isAdmin, function ($q) use ($user) {
+                        $q->where(function ($sub) use ($user) {
+                            $sub->where('user_id', $user->id)
+                                ->orWhere('created_by', $user->id);
+                        });
+                    });
+                },
+            ])
+            ->when(! $isAdmin, function ($query) use ($user) {
+                $query->where(function ($q) use ($user) {
+                    $q->where('assigned_to', $user->id)
+                        ->orWhere('created_by', $user->id);
                 });
             })
 
@@ -245,7 +284,7 @@ class ClientController extends Controller implements HasMiddleware
     }
 
     /**
-     * Détails
+     * Détails du client / prospect
      */
     public function show(Client $client)
     {
@@ -258,14 +297,101 @@ class ClientController extends Controller implements HasMiddleware
             'creator',
             'assignedTo',
             'fieldValues.clientField',
+            'internalNotes.user',
         ]);
 
-        $visitReports = VisitReport::with('appointment.property', 'appointment.user')
-            ->whereHas('appointment', fn ($q) => $q->where('client_id', $client->id))
+        $user = auth()->user();
+        $isAdmin = $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
+
+        // Transactions pour ce client (scopées selon permissions)
+        $allTransactions = $client->transactions()
+            ->with([
+                'property.phase.project',
+                'property.propertyType',
+                'property.propertyStatus',
+                'user',
+                'paymentMethod',
+            ])
+            ->when(! $isAdmin, function ($q) use ($user) {
+                $q->where(function ($sub) use ($user) {
+                    $sub->where('user_id', $user->id)
+                        ->orWhere('created_by', $user->id);
+                });
+            })
             ->latest()
             ->get();
 
-        return view('clients.show', compact('client', 'visitReports'));
+        // Catégorisation des transactions
+        $opportunities = $allTransactions->whereIn('status', [
+            Transaction::STATUS_PROSPECT,
+            Transaction::STATUS_NEGOCIATION,
+        ])->values();
+
+        $reservations = $allTransactions->whereIn('status', [
+            Transaction::STATUS_RESERVATION,
+            Transaction::STATUS_CONTRAT_SIGNE,
+            Transaction::STATUS_PAIEMENT,
+        ])->values();
+
+        $purchases = $allTransactions->where('status', Transaction::STATUS_VENDU)->values();
+
+        // Rendez-vous du client (scopés selon permissions)
+        $appointments = $client->appointments()
+            ->with([
+                'property.phase.project',
+                'property.propertyType',
+                'user',
+                'report',
+            ])
+            ->when(! $isAdmin, function ($q) use ($user) {
+                $q->where('user_id', $user->id);
+            })
+            ->orderByDesc('appointment_date')
+            ->orderByDesc('start_time')
+            ->get();
+
+        $upcomingAppointments = $appointments->filter(function ($apt) {
+            return in_array($apt->status, ['planifie', 'confirme'], true)
+                && (! $apt->appointment_date || $apt->appointment_date >= now()->startOfDay());
+        })->values();
+
+        // Comptes rendus de visites (scopés selon permissions)
+        $visitReports = VisitReport::with([
+                'appointment.property.phase.project',
+                'appointment.property.propertyType',
+                'appointment.user',
+            ])
+            ->whereHas('appointment', function ($q) use ($client, $isAdmin, $user) {
+                $q->where('client_id', $client->id)
+                    ->when(! $isAdmin, function ($sub) use ($user) {
+                        $sub->where('user_id', $user->id);
+                    });
+            })
+            ->latest()
+            ->get();
+
+        // Synthèse métriques
+        $metrics = [
+            'total_purchases_amount' => $purchases->sum('sale_price'),
+            'total_reservations_amount' => $reservations->sum('reservation_amount'),
+            'purchases_count' => $purchases->count(),
+            'reservations_count' => $reservations->count(),
+            'opportunities_count' => $opportunities->count(),
+            'visits_count' => $visitReports->count(),
+            'upcoming_appointments_count' => $upcomingAppointments->count(),
+        ];
+
+        return view('clients.show', compact(
+            'client',
+            'visitReports',
+            'allTransactions',
+            'opportunities',
+            'reservations',
+            'purchases',
+            'appointments',
+            'upcomingAppointments',
+            'metrics'
+        ));
     }
 
     /**

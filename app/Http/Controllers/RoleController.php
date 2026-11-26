@@ -57,7 +57,11 @@ class RoleController extends Controller implements HasMiddleware
         ]);
 
         if ($request->permissions) {
-            $role->syncPermissions($request->permissions);
+            $permissions = $request->permissions;
+            if (! in_array($role->name, ['Super Administrateur', 'Administrateur'])) {
+                $permissions = array_values(array_filter($permissions, fn ($p) => $p !== 'project-api-connections.manage-all'));
+            }
+            $role->syncPermissions($permissions);
         }
 
         $risk = AuditLog::riskLevel('role_created');
@@ -118,7 +122,11 @@ class RoleController extends Controller implements HasMiddleware
             'name' => $request->name,
         ]);
 
-        $role->syncPermissions($request->permissions);
+        $permissions = $request->permissions ?? [];
+        if (! in_array($role->name, ['Super Administrateur', 'Administrateur'])) {
+            $permissions = array_values(array_filter($permissions, fn ($p) => $p !== 'project-api-connections.manage-all'));
+        }
+        $role->syncPermissions($permissions);
 
         $risk = AuditLog::riskLevel('role_updated');
 
