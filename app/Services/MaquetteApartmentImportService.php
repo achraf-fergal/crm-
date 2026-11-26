@@ -12,7 +12,6 @@ use App\Models\PropertyType;
 use App\Services\MaquetteUrlValidator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Str;
 use RuntimeException;
 
 class MaquetteApartmentImportService
@@ -68,17 +67,12 @@ class MaquetteApartmentImportService
 
         // Determine target phase
         $project = $connection->project;
-        $phase = $phaseId ? Phase::where('project_id', $project->id)->find($phaseId) : null;
-        if (! $phase) {
-            $phase = $project->phases()->first();
+        if (! $phaseId) {
+            throw new RuntimeException('Veuillez sélectionner explicitement la phase cible avant l’import.');
         }
+        $phase = Phase::where('project_id', $project->id)->find($phaseId);
         if (! $phase) {
-            // Create a default phase if none exists
-            $phase = $project->phases()->create([
-                'reference' => 'PHS-'.Str::upper(Str::random(12)),
-                'name' => 'Phase 1',
-                'description' => 'Phase principale générée automatiquement',
-            ]);
+            throw new RuntimeException('La phase sélectionnée n’appartient pas au projet de cette connexion.');
         }
 
         // Cache statuses and types
@@ -86,10 +80,9 @@ class MaquetteApartmentImportService
         $statusReserved = PropertyStatus::where('code', 'reserved')->first();
         $statusSold = PropertyStatus::where('code', 'sold')->first();
 
-        $typeAppartement = PropertyType::where('name', 'Appartement')->first() ?? PropertyType::first();
+        $typeAppartement = PropertyType::where('name', 'Appartement')->first();
         $typeMagasin = PropertyType::where('name', 'Magasin')->first()
-            ?? PropertyType::where('name', 'Local commercial')->first()
-            ?? $typeAppartement;
+            ?? PropertyType::where('name', 'Local commercial')->first();
 
         $created = 0;
         $updated = 0;
@@ -139,13 +132,19 @@ class MaquetteApartmentImportService
                     $propType = ($rawType === 'MAG' || str_contains($rawType, 'COMMERCIAL'))
                         ? $typeMagasin
                         : $typeAppartement;
+                    if (! $propType) {
+                        throw new RuntimeException('Aucun type de bien correspondant n’est configuré dans le CRM.');
+                    }
 
                     // Determine property status
                     $propStatus = match ($rawEtat) {
-                        'R' => $statusReserved ?? $statusAvailable,
-                        'V' => $statusSold ?? $statusAvailable,
+                        'R' => $statusReserved,
+                        'V' => $statusSold,
                         default => $statusAvailable,
                     };
+                    if (! $propStatus) {
+                        throw new RuntimeException("Le statut CRM requis pour l’état Maquette '{$rawEtat}' n’est pas configuré.");
+                    }
 
                     // Label / Title
                     $titlePrefix = ($rawType === 'MAG') ? 'Magasin' : 'Appartement';
@@ -153,16 +152,10 @@ class MaquetteApartmentImportService
                     $floorDetails = $floor === 0 ? ' - RDC)' : ($typeDetails ? " - Étage {$floor})" : " (Étage {$floor})");
                     $title = "{$titlePrefix} {$ref}" . ($typeDetails ? $floorDetails : ($floor === 0 ? ' (RDC)' : " (Étage {$floor})"));
 
-                    // Find existing property in the project or by connection
-                    $existing = Property::whereHas('phase', function ($q) use ($phase) {
-                        $q->where('project_id', $phase->project_id);
-                    })->where(function ($q) use ($ref, $connection) {
-                        $q->where('reference', $ref)
-                          ->orWhere(function ($sub) use ($ref, $connection) {
-                              $sub->where('maquette_reference', $ref)
-                                  ->where('maquette_api_connection_id', $connection->id);
-                          });
-                    })->first();
+                    // A Maquette reference is only authoritative within its own API connection.
+                    $existing = Property::where('maquette_api_connection_id', $connection->id)
+                        ->where('maquette_reference', $ref)
+                        ->first();
 
                     if ($existing) {
                         $updateData = [
@@ -183,7 +176,15 @@ class MaquetteApartmentImportService
                         ];
 
                         // Update status if currently in an initial state
-                        if ($propStatus && in_array($existing->propertyStatus?->code, ['available', 'reserved'], true)) {
+                        $hasActiveTransaction = $existing->transactions()
+                            ->whereIn('status', [
+                                \App\Models\Transaction::STATUS_RESERVATION,
+                                \App\Models\Transaction::STATUS_CONTRAT_SIGNE,
+                                \App\Models\Transaction::STATUS_PAIEMENT,
+                                \App\Models\Transaction::STATUS_VENDU,
+                            ])->exists();
+                        if (! $hasActiveTransaction
+                            && ! in_array($existing->propertyStatus?->code, ['reserved', 'sold'], true)) {
                             $updateData['property_status_id'] = $propStatus->id;
                         }
 
@@ -193,7 +194,7 @@ class MaquetteApartmentImportService
                         Property::create([
                             'phase_id' => $phase->id,
                             'property_type_id' => $propType->id,
-                            'property_status_id' => $propStatus?->id ?? 1,
+                            'property_status_id' => $propStatus->id,
                             'reference' => $ref,
                             'maquette_reference' => $ref,
                             'maquette_api_connection_id' => $connection->id,
@@ -211,7 +212,7 @@ class MaquetteApartmentImportService
                             'has_2d' => $has2d,
                             'has_3d' => $has3d,
                             'price' => 0.0, // Commercial sets the price later or imports from pricing table
-                            'is_published' => true,
+                            'is_published' => false,
                         ]);
                         $created++;
                     }

@@ -9,7 +9,6 @@ return new class extends Migration
 {
     private const REVOKE_FROM_COMMERCIAL = [
         'projects.create',
-        'projects.edit',
         'project-api-connections.view',
         'project-api-connections.create',
         'project-api-connections.edit',
@@ -23,7 +22,6 @@ return new class extends Migration
     private const ADMIN_PERMISSIONS = [
         'projects.view',
         'projects.create',
-        'projects.edit',
         'projects.delete',
         'project-api-connections.view',
         'project-api-connections.create',
@@ -78,7 +76,6 @@ return new class extends Migration
             $permissions = Permission::where('guard_name', 'web')
                 ->whereIn('name', [
                     'projects.create',
-                    'projects.edit',
                     'project-api-connections.view',
                     'project-api-connections.create',
                     'project-api-connections.edit',

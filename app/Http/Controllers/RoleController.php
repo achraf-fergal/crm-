@@ -9,6 +9,7 @@ use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Routing\Controllers\Middleware;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
+use Illuminate\Validation\Rule;
 
 class RoleController extends Controller implements HasMiddleware
 {
@@ -40,29 +41,33 @@ class RoleController extends Controller implements HasMiddleware
 
     public function create()
     {
-        $permissions = Permission::orderBy('name')->get();
+        $permissions = Permission::when(! request()->user()->hasRole('Super Administrateur'), fn ($q) => $q->where('name', '!=', 'project-api-connections.manage-all'))
+            ->orderBy('name')->get();
 
         return view('roles.create', compact('permissions'));
     }
 
     public function store(Request $request)
     {
-        $request->validate([
-            'name' => 'required|unique:roles,name',
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:255', 'unique:roles,name'],
+            'permissions' => ['sometimes', 'array'],
+            'permissions.*' => ['string', Rule::exists('permissions', 'name')->where('guard_name', 'web')],
         ]);
+
+        if (in_array('project-api-connections.manage-all', $validated['permissions'] ?? [], true)
+            && (! $request->user()->hasRole('Super Administrateur') || $request->input('name') === 'Commercial')) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'permissions' => ['Seul un Super Administrateur peut attribuer cette permission.'],
+            ]);
+        }
 
         /** @var Role $role */
         $role = Role::create([
             'name' => $request->name,
         ]);
 
-        if ($request->permissions) {
-            $permissions = $request->permissions;
-            if (! in_array($role->name, ['Super Administrateur', 'Administrateur'])) {
-                $permissions = array_values(array_filter($permissions, fn ($p) => $p !== 'project-api-connections.manage-all'));
-            }
-            $role->syncPermissions($permissions);
-        }
+        $role->syncPermissions($validated['permissions'] ?? []);
 
         $risk = AuditLog::riskLevel('role_created');
 
@@ -100,7 +105,8 @@ class RoleController extends Controller implements HasMiddleware
         /** @var Role $role */
         $role = Role::findOrFail($id);
 
-        $permissions = Permission::orderBy('name')->get();
+        $permissions = Permission::when(! request()->user()->hasRole('Super Administrateur'), fn ($q) => $q->where('name', '!=', 'project-api-connections.manage-all'))
+            ->orderBy('name')->get();
 
         return view('roles.edit', compact('role', 'permissions'));
     }
@@ -111,9 +117,18 @@ class RoleController extends Controller implements HasMiddleware
 
         $this->authorize('update', $role);
 
-        $request->validate([
-            'name' => 'required|unique:roles,name,'.$role->id,
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:255', 'unique:roles,name,'.$role->id],
+            'permissions' => ['sometimes', 'array'],
+            'permissions.*' => ['string', Rule::exists('permissions', 'name')->where('guard_name', 'web')],
         ]);
+
+        if (in_array('project-api-connections.manage-all', $validated['permissions'] ?? [], true)
+            && (! $request->user()->hasRole('Super Administrateur') || $role->name === 'Commercial' || $validated['name'] === 'Commercial')) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'permissions' => ['Seul un Super Administrateur peut attribuer cette permission.'],
+            ]);
+        }
 
         $oldName = $role->name;
         $oldPermissions = $role->permissions->pluck('name')->toArray();
@@ -122,10 +137,7 @@ class RoleController extends Controller implements HasMiddleware
             'name' => $request->name,
         ]);
 
-        $permissions = $request->permissions ?? [];
-        if (! in_array($role->name, ['Super Administrateur', 'Administrateur'])) {
-            $permissions = array_values(array_filter($permissions, fn ($p) => $p !== 'project-api-connections.manage-all'));
-        }
+        $permissions = $validated['permissions'] ?? [];
         $role->syncPermissions($permissions);
 
         $risk = AuditLog::riskLevel('role_updated');

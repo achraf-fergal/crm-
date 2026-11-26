@@ -7,6 +7,7 @@ use App\Models\Client;
 use App\Models\Inquiry;
 use App\Models\Property;
 use App\Models\PropertyStatus;
+use App\Models\Project;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\PropertyStatusSyncManager;
@@ -238,6 +239,16 @@ class CommercialAcquisitionController extends Controller
 
             if (! $property) {
                 return back()->with('error', 'Le bien associé à cette demande est introuvable.');
+            }
+
+            $property->loadMissing('phase');
+            $projectId = (int) ($property->phase?->project_id ?? 0);
+            if (! $projectId || (int) $lockedInquiry->project_id !== $projectId) {
+                return back()->with('error', 'Le projet de la demande ne correspond pas au projet du bien.');
+            }
+            if (! $user->hasAnyRole(['Administrateur', 'Super Administrateur'])
+                && ! Project::forUser($user)->whereKey($projectId)->exists()) {
+                abort(403, 'Vous ne pouvez valider une demande que pour un projet qui vous est affecté.');
             }
 
             // Step B — Verify the selected Inquiry

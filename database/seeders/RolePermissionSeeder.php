@@ -42,5 +42,12 @@ class RolePermissionSeeder extends Seeder
         $manageAllPerm = Permission::findOrCreate('project-api-connections.manage-all', 'web');
         $superAdmin->givePermissionTo($manageAllPerm);
         $admin->givePermissionTo($manageAllPerm);
+        $commercial->revokePermissionTo(array_merge($apiPermissions, [
+            'project-api-connections.manage-all',
+            'projects.create',
+        ]));
+
+        // These permissions are administrative, even if they were assigned manually before.
+        $commercial->revokePermissionTo($manageAllPerm);
     }
 }

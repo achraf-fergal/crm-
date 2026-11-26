@@ -172,19 +172,15 @@ class TransactionController extends Controller implements HasMiddleware
      */
     private function getTransactionProjectsData($user, ?int $includePropertyId = null): array
     {
-        $soldStatusId = PropertyStatus::where('code', 'sold')->value('id');
-
         $projects = Project::forUser($user)
             ->with([
+                'agents',
                 'phases' => function ($q) {
                     $q->orderBy('name');
                 },
-                'phases.properties' => function ($q) use ($soldStatusId, $includePropertyId) {
-                    $q->where(function ($sub) use ($soldStatusId, $includePropertyId) {
-                        if ($soldStatusId) {
-                            $sub->where('property_status_id', '!=', $soldStatusId)
-                                ->orWhereNull('property_status_id');
-                        }
+                'phases.properties' => function ($q) use ($includePropertyId) {
+                    $q->where(function ($sub) use ($includePropertyId) {
+                        $sub->whereHas('propertyStatus', fn ($status) => $status->where('code', 'available'));
                         if ($includePropertyId) {
                             $sub->orWhere('id', $includePropertyId);
                         }
@@ -214,7 +210,7 @@ class TransactionController extends Controller implements HasMiddleware
 
         // Si un bien spécifique est inclus (ex: en modification ou lien direct) mais son projet n'est pas dans la liste
         if ($includePropertyId) {
-            $prop = Property::with(['phase.project.phases', 'propertyType', 'propertyStatus', 'maquetteApiConnection'])->find($includePropertyId);
+            $prop = Property::forUser($user)->with(['phase.project.phases', 'propertyType', 'propertyStatus', 'maquetteApiConnection'])->find($includePropertyId);
             if ($prop && $prop->phase && $prop->phase->project) {
                 $proj = $prop->phase->project;
                 if (! $projects->contains('id', $proj->id)) {
@@ -283,12 +279,14 @@ class TransactionController extends Controller implements HasMiddleware
     {
         $user = auth()->user();
 
-        $clients = Client::orderBy('first_name')
+        $clients = Client::when($user->hasRole('Commercial') && ! $user->hasAnyRole(['Super Administrateur', 'Administrateur']), function ($q) use ($user) {
+                $q->where(fn ($sub) => $sub->where('assigned_to', $user->id)->orWhere('created_by', $user->id));
+            })->orderBy('first_name')
             ->orderBy('last_name')
             ->get();
 
         $appointment = $request->filled('appointment_id')
-            ? Appointment::with('client', 'property.phase.project')->find($request->appointment_id)
+            ? Appointment::with('client', 'property.phase.project')->when($user->hasRole('Commercial') && ! $user->hasAnyRole(['Super Administrateur', 'Administrateur']), fn ($q) => $q->where('user_id', $user->id))->find($request->appointment_id)
             : null;
 
         $targetPropertyId = $request->property_id ?? $appointment?->property_id;
@@ -297,16 +295,19 @@ class TransactionController extends Controller implements HasMiddleware
 
         $properties = $projects->flatMap(fn ($prj) => $prj->phases->flatMap(fn ($phs) => $phs->properties));
 
-        $users = User::orderBy('name')->get();
+        $users = $user->hasRole('Commercial') && ! $user->hasAnyRole(['Super Administrateur', 'Administrateur'])
+            ? collect([$user])
+            : User::role('Commercial')->orderBy('name')->get();
 
         $appointments = Appointment::with('client', 'property')
+            ->when($user->hasRole('Commercial') && ! $user->hasAnyRole(['Super Administrateur', 'Administrateur']), fn ($q) => $q->where('user_id', $user->id))
             ->when($request->appointment_id, function ($query) use ($request) {
                 $query->where('id', $request->appointment_id);
             })
             ->orderBy('appointment_date', 'desc')
             ->get();
 
-        $initialProperty = $targetPropertyId ? Property::with('phase.project')->find($targetPropertyId) : null;
+        $initialProperty = $targetPropertyId ? Property::forUser($user)->with('phase.project')->find($targetPropertyId) : null;
 
         $transaction = new Transaction([
             'client_id' => $request->client_id ?? $appointment?->client_id,
@@ -361,6 +362,9 @@ class TransactionController extends Controller implements HasMiddleware
 
                 if ($property->propertyStatus && $property->propertyStatus->code === 'sold') {
                     throw new \InvalidArgumentException('Ce bien est déjà vendu.');
+                }
+                if ($property->propertyStatus?->code !== 'available') {
+                    throw new \InvalidArgumentException('Ce bien n’est plus disponible.');
                 }
 
                 $hasActiveConflict = Transaction::where('property_id', $property->id)
@@ -501,19 +505,24 @@ class TransactionController extends Controller implements HasMiddleware
         $this->authorize('update', $transaction);
         $user = auth()->user();
 
-        $clients = Client::orderBy('first_name')
+        $clients = Client::when($user->hasRole('Commercial') && ! $user->hasAnyRole(['Super Administrateur', 'Administrateur']), function ($q) use ($user) {
+                $q->where(fn ($sub) => $sub->where('assigned_to', $user->id)->orWhere('created_by', $user->id));
+            })->orderBy('first_name')
             ->orderBy('last_name')
             ->get();
 
-        $currentProperty = Property::with('phase.project')->find($transaction->property_id);
+        $currentProperty = Property::forUser($user)->with('phase.project')->find($transaction->property_id);
 
         [$projects, $projectsData] = $this->getTransactionProjectsData($user, (int) $transaction->property_id);
 
         $properties = $projects->flatMap(fn ($prj) => $prj->phases->flatMap(fn ($phs) => $phs->properties));
 
-        $users = User::orderBy('name')->get();
+        $users = $user->hasRole('Commercial') && ! $user->hasAnyRole(['Super Administrateur', 'Administrateur'])
+            ? collect([$user])
+            : $projects->flatMap(fn ($project) => $project->agents)->unique('id')->sortBy('name')->values();
 
         $appointments = Appointment::with('client', 'property')
+            ->when($user->hasRole('Commercial') && ! $user->hasAnyRole(['Super Administrateur', 'Administrateur']), fn ($q) => $q->where('user_id', $user->id))
             ->where('client_id', $transaction->client_id)
             ->orWhere('id', $transaction->appointment_id)
             ->orderBy('appointment_date', 'desc')
@@ -565,8 +574,8 @@ class TransactionController extends Controller implements HasMiddleware
                 if ((int) $transaction->property_id !== (int) $data['property_id']) {
                     $newProperty = Property::lockForUpdate()->with('propertyStatus')->findOrFail($data['property_id']);
 
-                    if ($newProperty->propertyStatus && $newProperty->propertyStatus->code === 'sold') {
-                        throw new \InvalidArgumentException('Ce bien est déjà vendu.');
+                    if ($newProperty->propertyStatus?->code !== 'available') {
+                        throw new \InvalidArgumentException('Ce bien n’est plus disponible.');
                     }
 
                     $hasConflict = Transaction::where('property_id', $newProperty->id)

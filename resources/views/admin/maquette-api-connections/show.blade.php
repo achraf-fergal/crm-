@@ -22,6 +22,10 @@
             @else
                 <form method="POST" action="{{ route('admin.maquette-api-connections.import-apartments', $connection) }}" class="d-inline">
                     @csrf
+                    <select name="phase_id" class="form-select form-select-sm d-inline-block w-auto" required aria-label="Phase cible">
+                        <option value="">Choisir une phase</option>
+                        @foreach($phases as $phase)<option value="{{ $phase->id }}">{{ $phase->name }}</option>@endforeach
+                    </select>
                     <button class="btn btn-success" type="submit">
                         <i class="ri-download-cloud-2-line me-1"></i> Importer les biens depuis la Maquette
                     </button>
@@ -289,6 +293,10 @@
                 <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Annuler</button>
                 <form method="POST" action="{{ route('admin.maquette-api-connections.import-apartments', $connection) }}">
                     @csrf
+                    <select name="phase_id" class="form-select mb-2" required aria-label="Phase cible">
+                        <option value="">Choisir une phase</option>
+                        @foreach($phases as $phase)<option value="{{ $phase->id }}">{{ $phase->name }}</option>@endforeach
+                    </select>
                     <button type="submit" class="btn btn-warning text-dark fw-bold">
                         <i class="ri-refresh-line me-1"></i> Confirmer la réimportation
                     </button>

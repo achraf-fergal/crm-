@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Models\Property;
 use App\Models\PropertyStatus;
 use App\Models\Transaction;
-use Illuminate\Support\Facades\Log;
 
 /** Synchronizes property availability and its Maquette status after transaction changes. */
 class TransactionPropertyStatusSynchronizer
@@ -60,23 +59,11 @@ class TransactionPropertyStatusSynchronizer
                 continue;
             }
 
-            $newStatus = PropertyStatus::query()->where('code', $targetCode)->first()
-                ?? PropertyStatus::create([
-                    'code' => $targetCode,
-                    'name' => match ($targetCode) {
-                        'reserved' => 'Réservé',
-                        'sold' => 'Vendu',
-                        'available' => 'Disponible',
-                        default => ucfirst($targetCode),
-                    },
-                    'color' => match ($targetCode) {
-                        'reserved' => '#D97706',
-                        'sold' => '#DC2626',
-                        'available' => '#059669',
-                        default => '#6B7280',
-                    },
-                    'active' => true,
-                ]);
+            $newStatus = PropertyStatus::query()->where('code', $targetCode)->first();
+            if (! $newStatus) {
+                report(new \RuntimeException("Property status '{$targetCode}' is not configured; transaction status sync was skipped."));
+                continue;
+            }
 
             if ((int) $property->property_status_id === (int) $newStatus->id) {
                 continue;

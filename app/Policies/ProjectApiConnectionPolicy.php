@@ -74,7 +74,8 @@ class ProjectApiConnectionPolicy
 
     private function allowsForProject(User $user, ?Project $project, string $permission): bool
     {
-        if ($this->manageAll($user)) {
+        if ($user->hasAnyRole(['Super Administrateur', 'Administrateur'])
+            || $user->hasPermissionTo('project-api-connections.manage-all')) {
             return true;
         }
 

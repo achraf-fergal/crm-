@@ -34,13 +34,18 @@ class RolePolicy
 
     public function update(User $user, Role $role): bool
     {
-        // Keep the highest-privilege role editable only by Super Administrators.
-        if ($role->name === 'Super Administrateur') {
+        // Administrative roles cannot be edited by ordinary role managers.
+        if (in_array($role->name, ['Super Administrateur', 'Administrateur'], true)) {
             return $user->hasRole('Super Administrateur')
                 && $user->hasPermissionTo('roles.edit');
         }
 
         return $user->hasPermissionTo('roles.edit');
+    }
+
+    public function grantAdministrativePermissions(User $user): bool
+    {
+        return $user->hasRole('Super Administrateur');
     }
 
     public function delete(User $user, Role $role): bool

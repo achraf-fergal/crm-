@@ -525,6 +525,7 @@ class ProjectApiConnectionController extends Controller
             'properties.propertyStatus',
         ]);
         $connection->loadCount(['properties', 'statusSyncs']);
+        $phases = $connection->project->phases()->orderBy('name')->get();
 
         $recentSyncs = $connection->statusSyncs()
             ->with('property')
@@ -532,7 +533,7 @@ class ProjectApiConnectionController extends Controller
             ->limit(20)
             ->get();
 
-        return view('admin.maquette-api-connections.show', compact('connection', 'recentSyncs'));
+        return view('admin.maquette-api-connections.show', compact('connection', 'recentSyncs', 'phases'));
     }
 
     public function adminEdit(ProjectApiConnection $connection)
@@ -607,8 +608,13 @@ class ProjectApiConnectionController extends Controller
             $credentials['token'] = trim($request->input('token'));
         }
 
+        $externalProjectReference = ! empty($validated['external_project_reference']) ? trim($validated['external_project_reference']) : null;
+        $sampleApartmentReference = ! empty($validated['sample_apartment_reference']) ? trim($validated['sample_apartment_reference']) : null;
         $urlChanged = $connection->base_url !== $baseUrl || $connection->status_url !== $statusUrl;
         $tokenChanged = $request->filled('token');
+        $healthConfigurationChanged = $urlChanged || $tokenChanged
+            || $connection->external_project_reference !== $externalProjectReference
+            || $connection->sample_apartment_reference !== $sampleApartmentReference;
 
         $connection->update([
             'project_id' => $newProjectId,
@@ -616,13 +622,15 @@ class ProjectApiConnectionController extends Controller
             'provider' => $validated['provider'] ?? $connection->provider,
             'base_url' => $baseUrl,
             'status_url' => $statusUrl,
-            'external_project_reference' => ! empty($validated['external_project_reference']) ? trim($validated['external_project_reference']) : null,
-            'sample_apartment_reference' => ! empty($validated['sample_apartment_reference']) ? trim($validated['sample_apartment_reference']) : null,
+            'external_project_reference' => $externalProjectReference,
+            'sample_apartment_reference' => $sampleApartmentReference,
             'endpoint_mode' => $validated['endpoint_mode'] ?? $connection->endpoint_mode,
             'credentials' => $credentials,
-            'health_status' => ($urlChanged || $tokenChanged) ? 'unknown' : $connection->health_status,
-            'last_error_code' => ($urlChanged || $tokenChanged) ? null : $connection->last_error_code,
-            'last_error_message' => ($urlChanged || $tokenChanged) ? null : $connection->last_error_message,
+            'health_status' => $healthConfigurationChanged ? 'unknown' : $connection->health_status,
+            'last_tested_at' => $healthConfigurationChanged ? null : $connection->last_tested_at,
+            'last_success_at' => $healthConfigurationChanged ? null : $connection->last_success_at,
+            'last_error_code' => $healthConfigurationChanged ? null : $connection->last_error_code,
+            'last_error_message' => $healthConfigurationChanged ? null : $connection->last_error_message,
         ]);
 
         $this->audit('admin_project_api_connection_updated', "Mise à jour centralisée de la connexion : {$connection->name}", [

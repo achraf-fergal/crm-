@@ -91,62 +91,6 @@ class Transaction extends Model
         });
 
         static::saved(function (Transaction $transaction) {
-            // Mise à jour automatique du statut du bien et synchronisation avec la Maquette
-            $property = $transaction->property;
-            if ($property) {
-                $targetStatusCode = match ($transaction->status) {
-                    self::STATUS_VENDU => 'sold',
-                    self::STATUS_RESERVATION,
-                    self::STATUS_CONTRAT_SIGNE,
-                    self::STATUS_PAIEMENT => 'reserved',
-                    self::STATUS_ANNULE => (
-                        self::where('property_id', $property->id)
-                            ->where('id', '!=', $transaction->id)
-                            ->whereIn('status', [self::STATUS_RESERVATION, self::STATUS_CONTRAT_SIGNE, self::STATUS_PAIEMENT, self::STATUS_VENDU])
-                            ->exists() ? null : 'available'
-                    ),
-                    default => null,
-                };
-
-                if ($targetStatusCode) {
-                    $targetStatus = PropertyStatus::where('code', $targetStatusCode)->first()
-                        ?? PropertyStatus::create([
-                            'code' => $targetStatusCode,
-                            'name' => match ($targetStatusCode) {
-                                'reserved' => 'Réservé',
-                                'sold' => 'Vendu',
-                                'available' => 'Disponible',
-                                default => ucfirst($targetStatusCode),
-                            },
-                            'color' => match ($targetStatusCode) {
-                                'reserved' => '#D97706',
-                                'sold' => '#DC2626',
-                                'available' => '#059669',
-                                default => '#6B7280',
-                            },
-                            'active' => true,
-                        ]);
-
-                    if ((int) $property->property_status_id !== (int) $targetStatus->id) {
-                        $oldStatus = $property->propertyStatus;
-                        $property->update(['property_status_id' => $targetStatus->id]);
-
-                        try {
-                            $sync = app(\App\Services\PropertyStatusSyncManager::class)->record(
-                                $property,
-                                $oldStatus,
-                                $targetStatus,
-                                auth()->id() ?? $transaction->user_id,
-                                request()?->ip() ?? '127.0.0.1'
-                            );
-                            app(\App\Services\PropertyStatusSyncManager::class)->dispatch($sync);
-                        } catch (\Throwable $e) {
-                            report($e);
-                        }
-                    }
-                }
-            }
-
             // Promotion du prospect en client
             if (
                 in_array($transaction->status, [self::STATUS_RESERVATION, self::STATUS_CONTRAT_SIGNE, self::STATUS_PAIEMENT, self::STATUS_VENDU], true)

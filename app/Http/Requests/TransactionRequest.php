@@ -6,6 +6,8 @@ use App\Models\Phase;
 use App\Models\Project;
 use App\Models\Property;
 use App\Models\Transaction;
+use App\Models\Client;
+use App\Models\Appointment;
 use Illuminate\Foundation\Http\FormRequest;
 
 class TransactionRequest extends FormRequest
@@ -97,6 +99,42 @@ class TransactionRequest extends FormRequest
                 }
             }
 
+            if ($user && $user->hasRole('Commercial') && ! $user->hasAnyRole(['Super Administrateur', 'Administrateur'])) {
+                if ($this->input('user_id') && (int) $this->input('user_id') !== (int) $user->id) {
+                    $validator->errors()->add('user_id', 'Un commercial ne peut attribuer la transaction qu’à lui-même.');
+                }
+                if ($this->input('client_id') && ! Client::whereKey($this->input('client_id'))
+                    ->where(function ($q) use ($user) {
+                        $q->where('assigned_to', $user->id)->orWhere('created_by', $user->id);
+                    })->exists()) {
+                    $validator->errors()->add('client_id', 'Ce client ne vous est pas attribué.');
+                }
+                if ($this->input('appointment_id') && ! Appointment::whereKey($this->input('appointment_id'))
+                    ->where('user_id', $user->id)->exists()) {
+                    $validator->errors()->add('appointment_id', 'Ce rendez-vous ne vous est pas attribué.');
+                }
+            }
+
+            if ($projectId && $this->input('user_id') && $user && $user->hasAnyRole(['Super Administrateur', 'Administrateur'])) {
+                $assignedCommercial = Project::whereKey($projectId)->whereHas('agents', function ($q) {
+                    $q->where('users.id', $this->input('user_id'))->role('Commercial');
+                })->exists();
+                if (! $assignedCommercial) {
+                    $validator->errors()->add('user_id', 'Le commercial choisi n’est pas affecté au projet sélectionné.');
+                }
+            }
+
+            if ($this->input('appointment_id')) {
+                $appointment = Appointment::with('property.phase')->find($this->input('appointment_id'));
+                if ($appointment && (
+                    ((int) $appointment->client_id !== (int) $this->input('client_id'))
+                    || ((int) $appointment->user_id !== (int) $this->input('user_id'))
+                    || ($projectId && (int) ($appointment->property?->phase?->project_id ?? 0) !== (int) $projectId)
+                )) {
+                    $validator->errors()->add('appointment_id', 'Le rendez-vous ne correspond pas au client, au commercial et au projet sélectionnés.');
+                }
+            }
+
             // 2. Vérification que la phase appartient au projet
             if ($projectId && $phaseId) {
                 $phaseBelongs = Phase::where('id', $phaseId)->where('project_id', $projectId)->exists();
@@ -121,8 +159,8 @@ class TransactionRequest extends FormRequest
                     $isCurrentProperty = $currentTransaction && (int) $currentTransaction->property_id === (int) $property->id;
 
                     if (! $isCurrentProperty) {
-                        if ($property->propertyStatus && $property->propertyStatus->code === 'sold') {
-                            $validator->errors()->add('property_id', 'Ce bien est déjà vendu.');
+                        if ($property->propertyStatus?->code !== 'available') {
+                            $validator->errors()->add('property_id', 'Ce bien n’est pas disponible.');
                         } else {
                             $hasActiveConflict = Transaction::where('property_id', $property->id)
                                 ->whereIn('status', [

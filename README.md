@@ -229,3 +229,54 @@ php artisan queue:work database --tries=4 --backoff=10
 ```
 
 Le worker applique les délais progressifs configurés dans le job (10, 60 puis 300 secondes). Les états de synchronisation sont visibles dans la liste des biens. Le changement CRM reste enregistré même si Maquette est indisponible.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+branch : feature/commercial-multi-maquette-import
+
+
+
+
+
+
+
+
+
+
+
+
+
+## LIEN TRANSFER TO MAQUTTE :
+http://127.0.0.1:8080/maquette/35e2def5-edc8-479e-8881-cf755a4e10b7/apartments/I1A02
+
+
+
+
+
+
+
+
+
+
+## NEW MAQUTTE TEST 
+http://127.0.0.1:8080/maquette/10959adc-d6a7-46d5-866c-038aaf173ab1/apartments/APT-101
+
+
+
+
+
+

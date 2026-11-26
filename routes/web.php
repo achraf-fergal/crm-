@@ -97,7 +97,7 @@ Route::get('/maquette/{apartmentId}/reserver', function (
     return redirect()->route('public.properties.show', $params);
 })
     ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
-    ->middleware(['throttle:30,1', 'auth'])
+    ->middleware(['throttle:30,1'])
     ->name('public.maquette.reserver');
 
 Route::get('/maquette/{apartmentId}/acquisition-request', function (
@@ -133,7 +133,7 @@ Route::get('/maquette/{connectionPublicId}/apartments/{apartmentId}', [
 ])
     ->where('connectionPublicId', '[A-Za-z0-9_-]{1,64}')
     ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
-    ->middleware(['throttle:30,1', 'auth'])
+    ->middleware(['throttle:30,1'])
     ->name('public.maquette.connection.apartments.show');
 
 Route::get('/maquette/{connectionPublicId}/apartments/{apartmentId}/reserver', function (
@@ -156,7 +156,7 @@ Route::get('/maquette/{connectionPublicId}/apartments/{apartmentId}/reserver', f
 })
     ->where('connectionPublicId', '[A-Za-z0-9_-]{1,64}')
     ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
-    ->middleware(['throttle:30,1', 'auth'])
+    ->middleware(['throttle:30,1'])
     ->name('public.maquette.connection.reserver');
 
 Route::get('/maquette/{connectionPublicId}/apartments/{apartmentId}/acquisition-request', [
@@ -182,7 +182,7 @@ Route::get('/maquette/{apartmentId}', [
     'show'
 ])
     ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
-    ->middleware(['throttle:30,1', 'auth'])
+    ->middleware(['throttle:30,1'])
     ->name('public.maquette.apartments.show');
 
 Route::get('/a-propos', [PublicAboutController::class, 'index'])
@@ -626,6 +626,7 @@ Route::put('/maquette-api', [
     | Reporting
     |--------------------------------------------------------------------------
     */
+    
     Route::prefix('reports')
         ->middleware('permission:reporting.view')
         ->group(function () {

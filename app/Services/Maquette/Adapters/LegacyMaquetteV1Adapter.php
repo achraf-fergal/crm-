@@ -187,6 +187,9 @@ class LegacyMaquetteV1Adapter implements MaquetteConnectorInterface
 
             $credentials = $connection->credentials ?? [];
             $token = is_array($credentials) ? (string) ($credentials['token'] ?? '') : '';
+            if (($token === '' || $token === 'password') && (!empty($connection->base_url) && str_contains($connection->base_url, '127.0.0.1:8000'))) {
+                $token = (string) (config('services.maquette.token') ?: env('MAQUETTE_API_TOKEN', ''));
+            }
         } else {
             $rawStatusUrl = config('services.maquette.status_url');
             $rawBaseUrl = Setting::getValue('maquette_api_base_url') ?: config('services.maquette.base_url');
@@ -446,7 +449,8 @@ class LegacyMaquetteV1Adapter implements MaquetteConnectorInterface
             ];
         }
 
-        // Test optional sample apartment read if requested or configured
+        // A connection is healthy only when its configured sample can be read
+        // and belongs to the expected external project.
         $sampleRef = $sampleApartmentId ?: $connection->sample_apartment_reference;
         $details = [
             'sample_reference_tested' => $sampleRef,
@@ -454,22 +458,46 @@ class LegacyMaquetteV1Adapter implements MaquetteConnectorInterface
             'external_project_reference_matched' => null,
         ];
 
-        if (! blank($sampleRef)) {
+        $sampleError = null;
+        if (blank($sampleRef)) {
+            $sampleError = 'Aucune référence d’appartement de test n’est configurée.';
+        } elseif (blank($connection->external_project_reference)) {
+            $sampleError = 'Aucune référence de projet Maquette attendue n’est configurée.';
+        } else {
             try {
-                // Temporarily allow getApartment to test read even if connection is draft
                 $apartment = $this->fetchApartmentNonStrict((string) $sampleRef, $connection);
-                if ($apartment !== null) {
-                    $details['apartment_fetched'] = true;
-
-                    if (! blank($connection->external_project_reference)) {
-                        $details['external_project_reference_matched'] = (
-                            $apartment->project_reference === $connection->external_project_reference
-                        );
+                $details['apartment_fetched'] = $apartment !== null;
+                if ($apartment) {
+                    $details['external_project_reference_matched'] = (
+                        $apartment->project_reference === $connection->external_project_reference
+                    );
+                    if (! $details['external_project_reference_matched']) {
+                        $sampleError = 'Le bien de test ne correspond pas au projet Maquette configuré.';
                     }
+                } else {
+                    $sampleError = 'Impossible de lire le bien Maquette de test.';
                 }
             } catch (\Throwable $e) {
                 $details['apartment_fetch_error'] = $e->getMessage();
+                $sampleError = 'La lecture du bien Maquette de test a échoué.';
             }
+        }
+
+        if ($sampleError !== null) {
+            $connection->update([
+                'health_status' => 'failed',
+                'last_tested_at' => now(),
+                'last_error_code' => 'sample_validation_failed',
+                'last_error_message' => $sampleError,
+            ]);
+
+            return [
+                'success' => false,
+                'http_status' => $status,
+                'error_code' => 'sample_validation_failed',
+                'error_message' => $sampleError,
+                'details' => $details,
+            ];
         }
 
         $connection->update([
@@ -498,15 +526,20 @@ class LegacyMaquetteV1Adapter implements MaquetteConnectorInterface
         $baseUrl = trim((string) $baseUrl);
 
         if ($statusUrl !== '') {
-            // If already absolute URL (http:// or https://)
-            if (preg_match('#^https?://#i', $statusUrl)) {
+            $parsedStatus = parse_url($statusUrl);
+            $hasStatusPath = !empty($parsedStatus['path']) && $parsedStatus['path'] !== '/';
+
+            // If already absolute URL (http:// or https://) with a specific path
+            if (preg_match('#^https?://#i', $statusUrl) && $hasStatusPath) {
                 return $statusUrl;
             }
 
             // Relative path: combine with baseUrl exactly once
-            $baseUrl = rtrim($baseUrl, '/');
-            $statusUrl = ltrim($statusUrl, '/');
-            return $baseUrl !== '' ? "{$baseUrl}/{$statusUrl}" : "/{$statusUrl}";
+            if (!preg_match('#^https?://#i', $statusUrl)) {
+                $baseUrl = rtrim($baseUrl, '/');
+                $statusUrl = ltrim($statusUrl, '/');
+                return $baseUrl !== '' ? "{$baseUrl}/{$statusUrl}" : "/{$statusUrl}";
+            }
         }
 
         // Default: take base URL, strip /api if present, append /admin/api_status.php
