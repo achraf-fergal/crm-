@@ -10,6 +10,7 @@ use App\Models\PropertyStatus;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\PropertyStatusSyncManager;
+use App\Services\TransactionPropertyStatusSynchronizer;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -366,23 +367,13 @@ class CommercialAcquisitionController extends Controller
 
             $tx = Transaction::create($txData);
 
-            // S'assurer que le bien est mis à jour et synchronisé avec la maquette (Vendu ou Réservé)
-            $expectedStatusCode = ($targetStatus === Transaction::STATUS_VENDU) ? 'sold' : 'reserved';
-            $nextPropertyStatus = PropertyStatus::where('code', $expectedStatusCode)->first();
-
-            if ($nextPropertyStatus && (int) $property->property_status_id !== (int) $nextPropertyStatus->id) {
-                $oldStatus = $property->propertyStatus;
-                $property->update(['property_status_id' => $nextPropertyStatus->id]);
-
-                $sync = app(PropertyStatusSyncManager::class)->record(
-                    $property,
-                    $oldStatus,
-                    $nextPropertyStatus,
-                    $user->id,
-                    $request->ip()
-                );
-                app(PropertyStatusSyncManager::class)->dispatch($sync);
-            }
+            app(TransactionPropertyStatusSynchronizer::class)->synchronize(
+                $tx,
+                null,
+                null,
+                $user->id,
+                $request->ip()
+            );
 
             // Step E — Update only the selected Inquiry
             $details = $lockedInquiry->details ?? [];

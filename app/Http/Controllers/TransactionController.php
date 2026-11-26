@@ -7,13 +7,17 @@ use App\Models\Appointment;
 use App\Models\AuditLog;
 use App\Models\Client;
 use App\Models\PaymentMethod;
+use App\Models\Phase;
+use App\Models\Project;
 use App\Models\Property;
 use App\Models\PropertyStatus;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Services\TransactionPropertyStatusSynchronizer;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Routing\Controllers\Middleware;
+use Illuminate\Support\Facades\DB;
 
 class TransactionController extends Controller implements HasMiddleware
 {
@@ -106,23 +110,134 @@ class TransactionController extends Controller implements HasMiddleware
     }
 
     /**
+     * Charge les projets autorisés, leurs tranches et biens disponibles pour la transaction.
+     */
+    private function getTransactionProjectsData($user, ?int $includePropertyId = null): array
+    {
+        $soldStatusId = PropertyStatus::where('code', 'sold')->value('id');
+
+        $projects = Project::forUser($user)
+            ->with([
+                'phases' => function ($q) {
+                    $q->orderBy('name');
+                },
+                'phases.properties' => function ($q) use ($soldStatusId, $includePropertyId) {
+                    $q->where(function ($sub) use ($soldStatusId, $includePropertyId) {
+                        if ($soldStatusId) {
+                            $sub->where('property_status_id', '!=', $soldStatusId)
+                                ->orWhereNull('property_status_id');
+                        }
+                        if ($includePropertyId) {
+                            $sub->orWhere('id', $includePropertyId);
+                        }
+                    })
+                    ->where(function ($sub) use ($includePropertyId) {
+                        $sub->whereDoesntHave('transactions', function ($txQuery) use ($includePropertyId) {
+                            $txQuery->whereIn('status', [
+                                Transaction::STATUS_RESERVATION,
+                                Transaction::STATUS_CONTRAT_SIGNE,
+                                Transaction::STATUS_PAIEMENT,
+                                Transaction::STATUS_VENDU,
+                            ]);
+                            if ($includePropertyId) {
+                                $txQuery->where('property_id', '!=', $includePropertyId);
+                            }
+                        });
+                        if ($includePropertyId) {
+                            $sub->orWhere('id', $includePropertyId);
+                        }
+                    })
+                    ->with(['propertyType', 'propertyStatus', 'maquetteApiConnection', 'phase.project'])
+                    ->orderBy('reference');
+                },
+            ])
+            ->orderBy('label')
+            ->get();
+
+        // Si un bien spécifique est inclus (ex: en modification ou lien direct) mais son projet n'est pas dans la liste
+        if ($includePropertyId) {
+            $prop = Property::with(['phase.project.phases', 'propertyType', 'propertyStatus', 'maquetteApiConnection'])->find($includePropertyId);
+            if ($prop && $prop->phase && $prop->phase->project) {
+                $proj = $prop->phase->project;
+                if (! $projects->contains('id', $proj->id)) {
+                    $projects->push($proj);
+                }
+            }
+        }
+
+        $projectsData = $projects->map(function ($project) {
+            return [
+                'id' => $project->id,
+                'reference' => $project->reference,
+                'label' => $project->label,
+                'city' => $project->city,
+                'phases' => $project->phases->map(function ($phase) {
+                    return [
+                        'id' => $phase->id,
+                        'reference' => $phase->reference,
+                        'name' => $phase->name,
+                        'properties' => $phase->properties->map(function ($prop) {
+                            $dynamic = is_array($prop->dynamic_fields) ? $prop->dynamic_fields : [];
+
+                            return [
+                                'id' => $prop->id,
+                                'reference' => $prop->reference,
+                                'maquette_reference' => $prop->maquette_reference ?? '',
+                                'title' => $prop->title ?? '',
+                                'price' => (float) $prop->price,
+                                'formatted_price' => format_money($prop->price),
+                                'surface' => $prop->surface ? (float) $prop->surface : null,
+                                'surface_habitable' => $prop->surface_habitable ? (float) $prop->surface_habitable : null,
+                                'surface_terrasse' => $prop->surface_terrasse ? (float) $prop->surface_terrasse : null,
+                                'surface_cadastrale' => $prop->surface_cadastrale ? (float) $prop->surface_cadastrale : null,
+                                'building' => $prop->building ?? '',
+                                'apartment_number' => $prop->apartment_number ?? '',
+                                'floor' => $prop->floor !== null ? (int) $prop->floor : null,
+                                'architectural_type' => $prop->architectural_type ?? ($prop->propertyType?->name ?? ''),
+                                'type_name' => $prop->propertyType?->name ?? '',
+                                'status_code' => $prop->propertyStatus?->code ?? 'available',
+                                'status_name' => $prop->propertyStatus?->name ?? 'Disponible',
+                                'status_color' => $prop->propertyStatus?->color ?? '#28a745',
+                                't360' => $prop->t360 ?? '',
+                                'id_gesimo' => $prop->id_gesimo ?? '',
+                                'has_2d' => (bool) $prop->has_2d,
+                                'has_3d' => (bool) $prop->has_3d,
+                                'maquette_connection_name' => $prop->maquetteApiConnection?->name ?? '',
+                                'rooms' => $dynamic['rooms'] ?? $dynamic['pieces'] ?? null,
+                                'bedrooms' => $dynamic['bedrooms'] ?? $dynamic['chambres'] ?? null,
+                                'bathrooms' => $dynamic['bathrooms'] ?? $dynamic['salles_de_bain'] ?? null,
+                                'orientation' => $dynamic['orientation'] ?? null,
+                                'view' => $dynamic['view'] ?? $dynamic['vue'] ?? null,
+                            ];
+                        })->values(),
+                    ];
+                })->values(),
+            ];
+        })->values();
+
+        return [$projects, $projectsData];
+    }
+
+    /**
      * Formulaire création
      */
     public function create(Request $request)
     {
+        $user = auth()->user();
+
         $clients = Client::orderBy('first_name')
             ->orderBy('last_name')
             ->get();
 
-        $soldStatusId = PropertyStatus::where('code', 'sold')->value('id');
+        $appointment = $request->filled('appointment_id')
+            ? Appointment::with('client', 'property.phase.project')->find($request->appointment_id)
+            : null;
 
-        $properties = Property::where(function ($query) use ($soldStatusId) {
-            $query->where('property_status_id', '!=', $soldStatusId)
-                ->orWhereNull('property_status_id');
-        })
-            ->orWhere('id', $request->property_id)
-            ->orderBy('reference')
-            ->get();
+        $targetPropertyId = $request->property_id ?? $appointment?->property_id;
+
+        [$projects, $projectsData] = $this->getTransactionProjectsData($user, $targetPropertyId ? (int) $targetPropertyId : null);
+
+        $properties = $projects->flatMap(fn ($prj) => $prj->phases->flatMap(fn ($phs) => $phs->properties));
 
         $users = User::orderBy('name')->get();
 
@@ -133,17 +248,15 @@ class TransactionController extends Controller implements HasMiddleware
             ->orderBy('appointment_date', 'desc')
             ->get();
 
-        $appointment = $request->filled('appointment_id')
-            ? Appointment::with('client', 'property')->find($request->appointment_id)
-            : null;
+        $initialProperty = $targetPropertyId ? Property::with('phase.project')->find($targetPropertyId) : null;
 
         $transaction = new Transaction([
             'client_id' => $request->client_id ?? $appointment?->client_id,
-            'property_id' => $request->property_id ?? $appointment?->property_id,
+            'property_id' => $targetPropertyId,
             'user_id' => $request->user_id ?? $appointment?->user_id ?? auth()->id(),
             'appointment_id' => $request->appointment_id,
             'status' => Transaction::STATUS_NEGOCIATION,
-            'sale_price' => $appointment?->property?->price ?? null,
+            'sale_price' => $initialProperty?->price ?? $appointment?->property?->price ?? null,
         ]);
 
         $paymentMethods = PaymentMethod::where('status', true)
@@ -151,13 +264,22 @@ class TransactionController extends Controller implements HasMiddleware
             ->orderBy('name')
             ->get();
 
+        $selectedProjectId = $initialProperty?->phase?->project_id;
+        $selectedPhaseId = $initialProperty?->phase_id;
+        $selectedPropertyId = $targetPropertyId;
+
         return view('transactions.create', compact(
             'clients',
+            'projects',
+            'projectsData',
             'properties',
             'users',
             'appointments',
             'paymentMethods',
-            'transaction'
+            'transaction',
+            'selectedProjectId',
+            'selectedPhaseId',
+            'selectedPropertyId'
         ));
     }
 
@@ -168,9 +290,94 @@ class TransactionController extends Controller implements HasMiddleware
     {
         $data = $request->validated();
         $data['created_by'] = auth()->id();
+        $userId = auth()->id();
+        $ipAddress = $request->ip();
+
+        // Project et phase sont des aides de sélection validées, on les retire du payload transaction
+        unset($data['project_id'], $data['phase_id']);
 
         try {
-            $transaction = Transaction::create($data);
+            $transaction = DB::transaction(function () use ($data, $userId, $ipAddress) {
+                // Verrouille le bien pour éviter les collisions concurrentes
+                $property = Property::lockForUpdate()->with('propertyStatus')->findOrFail($data['property_id']);
+
+                if ($property->propertyStatus && $property->propertyStatus->code === 'sold') {
+                    throw new \InvalidArgumentException('Ce bien est déjà vendu.');
+                }
+
+                $hasActiveConflict = Transaction::where('property_id', $property->id)
+                    ->whereIn('status', [
+                        Transaction::STATUS_RESERVATION,
+                        Transaction::STATUS_CONTRAT_SIGNE,
+                        Transaction::STATUS_PAIEMENT,
+                        Transaction::STATUS_VENDU,
+                    ])
+                    ->lockForUpdate()
+                    ->exists();
+
+                if ($hasActiveConflict) {
+                    throw new \InvalidArgumentException('Ce bien fait déjà l\'objet d\'une réservation ou transaction active.');
+                }
+
+                $transaction = Transaction::create($data);
+                app(TransactionPropertyStatusSynchronizer::class)->synchronize(
+                    $transaction,
+                    null,
+                    null,
+                    $userId,
+                    $ipAddress
+                );
+
+                // Si aucune demande d'acquisition n'est liée, en créer une pour visibilité dans /commercial/validations
+                if (empty($transaction->inquiry_id)) {
+                    $inquiryType = ($transaction->status === Transaction::STATUS_RESERVATION) ? 'reservation' : 'purchase';
+                    $isValidated = in_array($transaction->status, [
+                        Transaction::STATUS_RESERVATION,
+                        Transaction::STATUS_CONTRAT_SIGNE,
+                        Transaction::STATUS_PAIEMENT,
+                        Transaction::STATUS_VENDU,
+                    ], true);
+
+                    $inquiry = \App\Models\Inquiry::create([
+                        'client_id' => $transaction->client_id,
+                        'project_id' => $property->phase?->project_id,
+                        'property_id' => $property->id,
+                        'assigned_to' => $transaction->user_id,
+                        'inquiry_type' => $inquiryType,
+                        'status' => $isValidated ? 'converted' : 'in_progress',
+                        'processed_at' => $isValidated ? now() : null,
+                        'notes' => $transaction->notes,
+                        'details' => [
+                            'source' => 'crm_direct_transaction',
+                            'commercial_validation' => [
+                                'status' => $isValidated ? 'approved' : 'pending',
+                                'decision' => $isValidated ? 'approved' : null,
+                                'decision_label' => $isValidated ? 'Validée / Créée directement par le commercial' : 'En attente',
+                                'validated_by' => $userId,
+                                'validated_by_name' => auth()->user()?->name ?? 'Commercial',
+                                'validated_at' => $isValidated ? now()->toIso8601String() : null,
+                                'notes' => $transaction->notes,
+                                'sale_price' => (float) $transaction->sale_price,
+                                'reservation_amount' => (float) ($transaction->reservation_amount ?? 0),
+                                'transaction_id' => $transaction->id,
+                                'transaction_reference' => $transaction->reference,
+                            ],
+                        ],
+                    ]);
+
+                    if ($isValidated && method_exists($inquiry, 'recordActivity')) {
+                        $inquiry->recordActivity(
+                            'commercial_approved',
+                            "Dossier créé directement depuis le CRM par " . (auth()->user()?->name ?? 'Commercial') . ". Transaction : {$transaction->reference}",
+                            $userId
+                        );
+                    }
+
+                    $transaction->updateQuietly(['inquiry_id' => $inquiry->id]);
+                }
+
+                return $transaction;
+            });
         } catch (\InvalidArgumentException $e) {
             return back()
                 ->withInput()
@@ -229,20 +436,17 @@ class TransactionController extends Controller implements HasMiddleware
     public function edit(Transaction $transaction)
     {
         $this->authorize('update', $transaction);
+        $user = auth()->user();
 
         $clients = Client::orderBy('first_name')
             ->orderBy('last_name')
             ->get();
 
-        $soldStatusId = PropertyStatus::where('code', 'sold')->value('id');
+        $currentProperty = Property::with('phase.project')->find($transaction->property_id);
 
-        $properties = Property::where(function ($query) use ($soldStatusId) {
-            $query->where('property_status_id', '!=', $soldStatusId)
-                ->orWhereNull('property_status_id');
-        })
-            ->orWhere('id', $transaction->property_id)
-            ->orderBy('reference')
-            ->get();
+        [$projects, $projectsData] = $this->getTransactionProjectsData($user, (int) $transaction->property_id);
+
+        $properties = $projects->flatMap(fn ($prj) => $prj->phases->flatMap(fn ($phs) => $phs->properties));
 
         $users = User::orderBy('name')->get();
 
@@ -257,13 +461,22 @@ class TransactionController extends Controller implements HasMiddleware
             ->orderBy('name')
             ->get();
 
+        $selectedProjectId = $currentProperty?->phase?->project_id;
+        $selectedPhaseId = $currentProperty?->phase_id;
+        $selectedPropertyId = $transaction->property_id;
+
         return view('transactions.edit', compact(
             'transaction',
             'clients',
+            'projects',
+            'projectsData',
             'properties',
             'users',
             'appointments',
-            'paymentMethods'
+            'paymentMethods',
+            'selectedProjectId',
+            'selectedPhaseId',
+            'selectedPropertyId'
         ));
     }
 
@@ -274,10 +487,82 @@ class TransactionController extends Controller implements HasMiddleware
     {
         $this->authorize('update', $transaction);
 
+        $data = $request->validated();
+        unset($data['project_id'], $data['phase_id']);
+
         $original = $transaction->getOriginal();
+        $previousPropertyId = (int) $transaction->property_id;
+        $previousStatus = (string) $transaction->status;
+        $userId = auth()->id();
+        $ipAddress = $request->ip();
 
         try {
-            $transaction->update($request->validated());
+            DB::transaction(function () use ($transaction, $data, $previousPropertyId, $previousStatus, $userId, $ipAddress) {
+                // Si le bien est modifié, vérification atomique avec verrou
+                if ((int) $transaction->property_id !== (int) $data['property_id']) {
+                    $newProperty = Property::lockForUpdate()->with('propertyStatus')->findOrFail($data['property_id']);
+
+                    if ($newProperty->propertyStatus && $newProperty->propertyStatus->code === 'sold') {
+                        throw new \InvalidArgumentException('Ce bien est déjà vendu.');
+                    }
+
+                    $hasConflict = Transaction::where('property_id', $newProperty->id)
+                        ->where('id', '!=', $transaction->id)
+                        ->whereIn('status', [
+                            Transaction::STATUS_RESERVATION,
+                            Transaction::STATUS_CONTRAT_SIGNE,
+                            Transaction::STATUS_PAIEMENT,
+                            Transaction::STATUS_VENDU,
+                        ])
+                        ->lockForUpdate()
+                        ->exists();
+
+                    if ($hasConflict) {
+                        throw new \InvalidArgumentException('Ce bien fait déjà l\'objet d\'une réservation ou transaction active.');
+                    }
+                }
+
+                $transaction->update($data);
+                app(TransactionPropertyStatusSynchronizer::class)->synchronize(
+                    $transaction,
+                    $previousPropertyId,
+                    $previousStatus,
+                    $userId,
+                    $ipAddress
+                );
+
+                // Synchroniser l'inquiry liée si elle existe
+                if ($transaction->inquiry_id) {
+                    $inq = \App\Models\Inquiry::find($transaction->inquiry_id);
+                    if ($inq) {
+                        $isValidated = in_array($transaction->status, [
+                            Transaction::STATUS_RESERVATION,
+                            Transaction::STATUS_CONTRAT_SIGNE,
+                            Transaction::STATUS_PAIEMENT,
+                            Transaction::STATUS_VENDU,
+                        ], true);
+
+                        $details = $inq->details ?? [];
+                        $details['commercial_validation'] = array_merge($details['commercial_validation'] ?? [], [
+                            'status' => $isValidated ? 'approved' : ($transaction->status === Transaction::STATUS_ANNULE ? 'rejected' : 'pending'),
+                            'decision' => $isValidated ? 'approved' : ($transaction->status === Transaction::STATUS_ANNULE ? 'rejected' : null),
+                            'decision_label' => $isValidated ? 'Validée' : ($transaction->status === Transaction::STATUS_ANNULE ? 'Annulée' : 'En attente'),
+                            'validated_by' => $userId,
+                            'validated_by_name' => auth()->user()?->name ?? 'Commercial',
+                            'validated_at' => now()->toIso8601String(),
+                            'notes' => $transaction->notes,
+                            'sale_price' => (float) $transaction->sale_price,
+                            'reservation_amount' => (float) ($transaction->reservation_amount ?? 0),
+                            'transaction_id' => $transaction->id,
+                            'transaction_reference' => $transaction->reference,
+                        ]);
+
+                        $inq->status = $isValidated ? 'converted' : ($transaction->status === Transaction::STATUS_ANNULE ? 'cancelled' : 'in_progress');
+                        $inq->details = $details;
+                        $inq->saveQuietly();
+                    }
+                }
+            });
         } catch (\InvalidArgumentException $e) {
             return back()
                 ->withInput()
@@ -330,8 +615,21 @@ class TransactionController extends Controller implements HasMiddleware
 
         $transactionId = $transaction->id;
         $reference = $transaction->reference;
+        $previousPropertyId = (int) $transaction->property_id;
+        $previousStatus = (string) $transaction->status;
+        $userId = auth()->id();
+        $ipAddress = request()->ip();
 
-        $transaction->delete();
+        DB::transaction(function () use ($transaction, $previousPropertyId, $previousStatus, $userId, $ipAddress) {
+            $transaction->delete();
+            app(TransactionPropertyStatusSynchronizer::class)->synchronize(
+                $transaction,
+                $previousPropertyId,
+                $previousStatus,
+                $userId,
+                $ipAddress
+            );
+        });
 
         $risk = AuditLog::riskLevel(AuditLog::TRANSACTION_DELETED);
 

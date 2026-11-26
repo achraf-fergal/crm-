@@ -25,15 +25,21 @@ class PropertyStatusSyncManager
         $code = strtolower(trim($newStatus->code));
         $etat = $mapping[$code] ?? null;
 
-        // Auto-link active published connection if property is missing one
+        // Auto-link only when the project's single active connection is unambiguous.
+        $ambiguousConnection = false;
         $connectionId = $property->maquette_api_connection_id;
         if (! $connectionId && $property->phase?->project_id) {
-            $activeConn = \App\Models\ProjectApiConnection::where('project_id', $property->phase->project_id)
-                ->published()
-                ->first();
-            if ($activeConn) {
+            $activeConnections = \App\Models\ProjectApiConnection::where('project_id', $property->phase->project_id)
+                ->active()
+                ->limit(2)
+                ->get(['id']);
+
+            if ($activeConnections->count() === 1) {
+                $activeConn = $activeConnections->first();
                 $connectionId = $activeConn->id;
                 $property->updateQuietly(['maquette_api_connection_id' => $activeConn->id]);
+            } elseif ($activeConnections->count() > 1) {
+                $ambiguousConnection = true;
             }
         }
 
@@ -43,7 +49,9 @@ class PropertyStatusSyncManager
                 ? trim((string) $property->reference)
                 : (!blank($property->reference) ? trim((string) $property->reference) : null));
 
-        $state = $etat === null ? 'unsupported_status' : (blank($maquetteRef) ? 'unmapped' : 'pending');
+        $state = $etat === null
+            ? 'unsupported_status'
+            : ((blank($maquetteRef) || $ambiguousConnection) ? 'unmapped' : 'pending');
 
         return $property->maquetteStatusSyncs()->create([
             'api_connection_id' => $connectionId,
@@ -59,10 +67,11 @@ class PropertyStatusSyncManager
             'etat' => $etat,
             'status' => $state,
             'http_outcome' => $state === 'pending' ? null : $state,
-            'failure_code' => $state === 'pending' ? null : $state,
-            'failure_message' => match ($state) {
-                'unmapped' => 'No Maquette reference is configured for this property.',
-                'unsupported_status' => 'This CRM status has no Maquette equivalent.',
+            'failure_code' => $state === 'pending' ? null : ($ambiguousConnection ? 'connection_required' : $state),
+            'failure_message' => match (true) {
+                $ambiguousConnection => 'Choose the Maquette connection for this property before synchronizing.',
+                $state === 'unmapped' => 'No Maquette reference is configured for this property.',
+                $state === 'unsupported_status' => 'This CRM status has no Maquette equivalent.',
                 default => null,
             },
             'ip_address' => $ipAddress,

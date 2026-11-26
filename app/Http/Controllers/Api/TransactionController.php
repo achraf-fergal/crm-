@@ -7,6 +7,7 @@ use App\Http\Requests\TransactionRequest;
 use App\Http\Resources\TransactionResource;
 use App\Models\AuditLog;
 use App\Models\Transaction;
+use App\Services\TransactionPropertyStatusSynchronizer;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controllers\HasMiddleware;
@@ -90,6 +91,13 @@ class TransactionController extends Controller implements HasMiddleware
                 $data['created_by'] = $user->id;
 
                 $transaction = Transaction::create($data);
+                app(TransactionPropertyStatusSynchronizer::class)->synchronize(
+                    $transaction,
+                    null,
+                    null,
+                    $user->id,
+                    $request->ip()
+                );
 
                 $risk = AuditLog::riskLevel(AuditLog::TRANSACTION_CREATED);
 
@@ -167,8 +175,17 @@ class TransactionController extends Controller implements HasMiddleware
             $transaction = DB::transaction(function () use ($request, $transaction) {
                 $user = $request->user();
                 $original = $transaction->getOriginal();
+                $previousPropertyId = (int) $transaction->property_id;
+                $previousStatus = (string) $transaction->status;
 
                 $transaction->update($request->validated());
+                app(TransactionPropertyStatusSynchronizer::class)->synchronize(
+                    $transaction,
+                    $previousPropertyId,
+                    $previousStatus,
+                    $user->id,
+                    $request->ip()
+                );
 
                 $risk = AuditLog::riskLevel(AuditLog::TRANSACTION_UPDATED);
 
@@ -238,8 +255,17 @@ class TransactionController extends Controller implements HasMiddleware
                 $user = $request->user();
                 $transactionId = $transaction->id;
                 $reference = $transaction->reference;
+                $previousPropertyId = (int) $transaction->property_id;
+                $previousStatus = (string) $transaction->status;
 
                 $transaction->delete();
+                app(TransactionPropertyStatusSynchronizer::class)->synchronize(
+                    $transaction,
+                    $previousPropertyId,
+                    $previousStatus,
+                    $user->id,
+                    $request->ip()
+                );
 
                 $risk = AuditLog::riskLevel(AuditLog::TRANSACTION_DELETED);
 

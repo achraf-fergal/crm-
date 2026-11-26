@@ -2,6 +2,8 @@
 
 namespace App\Http\Requests;
 
+use App\Models\Phase;
+use App\Models\Project;
 use App\Models\Property;
 use App\Models\Transaction;
 use Illuminate\Foundation\Http\FormRequest;
@@ -13,36 +15,40 @@ class TransactionRequest extends FormRequest
         return true;
     }
 
+    /**
+     * Prepare inputs for validation.
+     * Auto-detect phase_id and project_id if only property_id was supplied (legacy / programmatic tests).
+     */
+    protected function prepareForValidation(): void
+    {
+        if ($this->filled('property_id') && (! $this->has('project_id') || ! $this->has('phase_id'))) {
+            $property = Property::with('phase.project')->find($this->input('property_id'));
+            if ($property && $property->phase) {
+                $merge = [];
+                if (! $this->has('phase_id')) {
+                    $merge['phase_id'] = $property->phase_id;
+                }
+                if (! $this->has('project_id')) {
+                    $merge['project_id'] = $property->phase->project_id;
+                }
+                if (! empty($merge)) {
+                    $this->merge($merge);
+                }
+            }
+        }
+    }
+
     public function rules(): array
     {
         return [
             'client_id' => 'required|exists:clients,id',
 
+            'project_id' => 'required|exists:projects,id',
+            'phase_id' => 'required|exists:phases,id',
+
             'property_id' => [
                 'required',
                 'exists:properties,id',
-                function ($attribute, $value, $fail) {
-                    $property = Property::find($value);
-
-                    if (! $property) {
-                        return;
-                    }
-
-                    // Si c'est la transaction courante qui a vendu ce bien, on autorise
-                    $currentTransaction = $this->route('transaction');
-
-                    if (
-                        $currentTransaction
-                        && $currentTransaction->property_id == $property->id
-                        && $currentTransaction->status === Transaction::STATUS_VENDU
-                    ) {
-                        return;
-                    }
-
-                    if ($property->propertyStatus && $property->propertyStatus->code === 'sold') {
-                        $fail('Ce bien est déjà vendu.');
-                    }
-                },
             ],
 
             'user_id' => 'required|exists:users,id',
@@ -72,11 +78,83 @@ class TransactionRequest extends FormRequest
         ];
     }
 
+    /**
+     * Custom server-side validation for project, phase, property hierarchy & access.
+     */
+    public function withValidator($validator): void
+    {
+        $validator->after(function ($validator) {
+            $projectId = $this->input('project_id');
+            $phaseId = $this->input('phase_id');
+            $propertyId = $this->input('property_id');
+            $user = $this->user();
+
+            // 1. Scoping commercial sur le projet
+            if ($projectId && $user && $user->hasRole('Commercial') && ! $user->hasAnyRole(['Super Administrateur', 'Administrateur'])) {
+                $hasProjectAccess = Project::forUser($user)->where('id', $projectId)->exists();
+                if (! $hasProjectAccess) {
+                    $validator->errors()->add('project_id', "Vous n'avez pas accès à ce projet.");
+                }
+            }
+
+            // 2. Vérification que la phase appartient au projet
+            if ($projectId && $phaseId) {
+                $phaseBelongs = Phase::where('id', $phaseId)->where('project_id', $projectId)->exists();
+                if (! $phaseBelongs) {
+                    $validator->errors()->add('phase_id', 'La tranche sélectionnée n\'appartient pas au projet choisi.');
+                }
+            }
+
+            // 3. Vérification que le bien appartient à la phase
+            if ($phaseId && $propertyId) {
+                $propertyBelongs = Property::where('id', $propertyId)->where('phase_id', $phaseId)->exists();
+                if (! $propertyBelongs) {
+                    $validator->errors()->add('property_id', 'Le bien sélectionné n\'appartient pas à la tranche choisie.');
+                }
+            }
+
+            // 4. Vérification de disponibilité et conflits de réservation
+            if ($propertyId) {
+                $property = Property::with('propertyStatus')->find($propertyId);
+                if ($property) {
+                    $currentTransaction = $this->route('transaction');
+                    $isCurrentProperty = $currentTransaction && (int) $currentTransaction->property_id === (int) $property->id;
+
+                    if (! $isCurrentProperty) {
+                        if ($property->propertyStatus && $property->propertyStatus->code === 'sold') {
+                            $validator->errors()->add('property_id', 'Ce bien est déjà vendu.');
+                        } else {
+                            $hasActiveConflict = Transaction::where('property_id', $property->id)
+                                ->whereIn('status', [
+                                    Transaction::STATUS_RESERVATION,
+                                    Transaction::STATUS_CONTRAT_SIGNE,
+                                    Transaction::STATUS_PAIEMENT,
+                                    Transaction::STATUS_VENDU,
+                                ])
+                                ->when($currentTransaction, fn($q) => $q->where('id', '!=', $currentTransaction->id))
+                                ->exists();
+
+                            if ($hasActiveConflict) {
+                                $validator->errors()->add('property_id', 'Ce bien fait déjà l\'objet d\'une réservation ou transaction active.');
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+
     public function messages(): array
     {
         return [
             'client_id.required' => 'Veuillez sélectionner un client.',
             'client_id.exists' => 'Le client sélectionné est invalide.',
+
+            'project_id.required' => 'Veuillez sélectionner un projet.',
+            'project_id.exists' => 'Le projet sélectionné est invalide.',
+
+            'phase_id.required' => 'Veuillez sélectionner une phase.',
+            'phase_id.exists' => 'La tranche sélectionnée est invalide.',
 
             'property_id.required' => 'Veuillez sélectionner un bien.',
             'property_id.exists' => 'Le bien sélectionné est invalide.',

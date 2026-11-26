@@ -1,409 +1,6 @@
-@csrf
-
-<div class="row">
-
-    {{-- Référence --}}
-    @if(isset($transaction) && $transaction->exists)
-    <div class="col-md-6 mb-3">
-
-        <label class="form-label fw-semibold">
-            Référence
-        </label>
-
-        <input
-            type="text"
-            class="form-control"
-            value="{{ $transaction->reference }}"
-            readonly>
-
-    </div>
-    @endif
-
-    {{-- Client --}}
-    <div class="col-md-6 mb-3">
-
-        <label class="form-label fw-semibold">
-            Client <span class="text-danger">*</span>
-        </label>
-
-        <select
-            name="client_id"
-            id="client_id"
-            class="form-select @error('client_id') is-invalid @enderror">
-
-            <option value="">-- Sélectionner --</option>
-
-            @foreach($clients as $client)
-
-                <option
-                    value="{{ $client->id }}"
-                    {{ old('client_id', $transaction->client_id ?? '') == $client->id ? 'selected' : '' }}>
-
-                    {{ $client->full_name }}
-                    @if($client->status == 'prospect') (Prospect) @else (Client) @endif
-
-                </option>
-
-            @endforeach
-
-        </select>
-
-        @error('client_id')
-            <div class="invalid-feedback">
-                {{ $message }}
-            </div>
-        @enderror
-
-    </div>
-
-
-    {{-- Bien --}}
-    <div class="col-md-6 mb-3">
-
-        <label class="form-label fw-semibold">
-            Bien immobilier <span class="text-danger">*</span>
-        </label>
-
-        <select
-            name="property_id"
-            id="property_id"
-            class="form-select @error('property_id') is-invalid @enderror">
-
-            <option value="">-- Sélectionner --</option>
-
-            @foreach($properties as $property)
-
-                <option
-                    value="{{ $property->id }}"
-                    data-status="{{ $property->propertyStatus?->code }}"
-                    {{ old('property_id', $transaction->property_id ?? '') == $property->id ? 'selected' : '' }}>
-
-                    {{ $property->reference }}
-                    @if($property->propertyStatus?->code === 'reserved') — Réservé @endif
-                    @if($property->propertyStatus?->code === 'sold') — Vendu @endif
-
-                </option>
-
-            @endforeach
-
-        </select>
-
-        @error('property_id')
-            <div class="invalid-feedback">
-                {{ $message }}
-            </div>
-        @enderror
-
-    </div>
-
-
-    {{-- Agent --}}
-    <div class="col-md-6 mb-3">
-
-        <label class="form-label fw-semibold">
-            Agent commercial <span class="text-danger">*</span>
-        </label>
-
-        <select
-            name="user_id"
-            class="form-select @error('user_id') is-invalid @enderror">
-
-            <option value="">-- Sélectionner --</option>
-
-            @foreach($users as $user)
-
-                <option
-                    value="{{ $user->id }}"
-                    {{ old('user_id', $transaction->user_id ?? '') == $user->id ? 'selected' : '' }}>
-
-                    {{ $user->name }}
-
-                </option>
-
-            @endforeach
-
-        </select>
-
-        @error('user_id')
-            <div class="invalid-feedback">
-                {{ $message }}
-            </div>
-        @enderror
-
-    </div>
-
-
-    {{-- Rendez-vous d'origine --}}
-    <div class="col-md-6 mb-3">
-
-        <label class="form-label fw-semibold">
-            Rendez-vous d'origine
-        </label>
-
-        <select
-            name="appointment_id"
-            id="appointment_id"
-            class="form-select @error('appointment_id') is-invalid @enderror">
-
-            <option value="">-- Aucun --</option>
-
-            @foreach($appointments as $appointment)
-
-                <option
-                    value="{{ $appointment->id }}"
-                    data-client-id="{{ $appointment->client_id }}"
-                    data-property-id="{{ $appointment->property_id }}"
-                    {{ old('appointment_id', $transaction->appointment_id ?? '') == $appointment->id ? 'selected' : '' }}>
-
-                    {{ $appointment->reference }}
-                    — {{ $appointment->client->full_name ?? '-' }}
-                    — {{ $appointment->property->reference ?? '-' }}
-
-                </option>
-
-            @endforeach
-
-        </select>
-
-        @error('appointment_id')
-            <div class="invalid-feedback">
-                {{ $message }}
-            </div>
-        @enderror
-
-    </div>
-
-
-    {{-- Prix de vente --}}
-    <div class="col-md-6 mb-3">
-
-        <label class="form-label fw-semibold">
-            Prix de vente <span class="text-danger">*</span>
-        </label>
-
-        <input
-            type="number"
-            step="0.01"
-            name="sale_price"
-            class="form-control @error('sale_price') is-invalid @enderror"
-            value="{{ old('sale_price', $transaction->sale_price ?? '') }}">
-
-        @error('sale_price')
-            <div class="invalid-feedback">
-                {{ $message }}
-            </div>
-        @enderror
-
-    </div>
-
-
-    {{-- Montant réservation --}}
-    <div class="col-md-6 mb-3">
-
-        <label class="form-label fw-semibold">
-            Montant de réservation
-        </label>
-
-        <input
-            type="number"
-            step="0.01"
-            name="reservation_amount"
-            class="form-control @error('reservation_amount') is-invalid @enderror"
-            value="{{ old('reservation_amount', $transaction->reservation_amount ?? '') }}">
-
-        @error('reservation_amount')
-            <div class="invalid-feedback">
-                {{ $message }}
-            </div>
-        @enderror
-
-    </div>
-
-
-    {{-- Statut --}}
-    <div class="col-md-6 mb-3">
-
-        <label class="form-label fw-semibold">
-            Statut <span class="text-danger">*</span>
-        </label>
-
-        <select
-            name="status"
-            class="form-select @error('status') is-invalid @enderror">
-
-            @foreach([
-                'prospect' => 'Prospect',
-                'negociation' => 'Négociation',
-                'reservation' => 'Réservation',
-                'contrat_signe' => 'Contrat signé',
-                'paiement' => 'Paiement',
-                'vendu' => 'Vendu',
-                'annule' => 'Annulé',
-            ] as $value => $label)
-
-                <option
-                    value="{{ $value }}"
-                    {{ old('status', $transaction->status ?? 'prospect') == $value ? 'selected' : '' }}>
-
-                    {{ $label }}
-
-                </option>
-
-            @endforeach
-
-        </select>
-
-        @error('status')
-            <div class="invalid-feedback">
-                {{ $message }}
-            </div>
-        @enderror
-
-    </div>
-
-
-    {{-- Mode de paiement --}}
-    <div class="col-md-6 mb-3">
-
-        <label class="form-label fw-semibold">
-            Mode de paiement
-        </label>
-
-        <select
-            name="payment_method_id"
-            class="form-select @error('payment_method_id') is-invalid @enderror">
-
-            <option value="">-- Sélectionner --</option>
-
-            @foreach($paymentMethods as $method)
-
-                <option
-                    value="{{ $method->id }}"
-                    {{ old('payment_method_id', $transaction->payment_method_id ?? '') == $method->id ? 'selected' : '' }}>
-
-                    {{ $method->name }}
-
-                </option>
-
-            @endforeach
-
-        </select>
-
-        @error('payment_method_id')
-            <div class="invalid-feedback">
-                {{ $message }}
-            </div>
-        @enderror
-
-    </div>
-
-
-    {{-- Date contrat signé --}}
-    <div class="col-md-6 mb-3">
-
-        <label class="form-label fw-semibold">
-            Date de signature du contrat
-        </label>
-
-        <input
-            type="date"
-            name="contract_signed_at"
-            class="form-control @error('contract_signed_at') is-invalid @enderror"
-            value="{{ old('contract_signed_at', isset($transaction) && $transaction->contract_signed_at ? $transaction->contract_signed_at->format('Y-m-d') : '') }}">
-
-        @error('contract_signed_at')
-            <div class="invalid-feedback">
-                {{ $message }}
-            </div>
-        @enderror
-
-    </div>
-
-
-    {{-- Date paiement complété --}}
-    <div class="col-md-6 mb-3">
-
-        <label class="form-label fw-semibold">
-            Date de paiement complet
-        </label>
-
-        <input
-            type="date"
-            name="payment_completed_at"
-            class="form-control @error('payment_completed_at') is-invalid @enderror"
-            value="{{ old('payment_completed_at', isset($transaction) && $transaction->payment_completed_at ? $transaction->payment_completed_at->format('Y-m-d') : '') }}">
-
-        @error('payment_completed_at')
-            <div class="invalid-feedback">
-                {{ $message }}
-            </div>
-        @enderror
-
-    </div>
-
-
-    {{-- Notes --}}
-    <div class="col-md-12 mb-4">
-
-        <label class="form-label fw-semibold">
-            Notes
-        </label>
-
-        <textarea
-            name="notes"
-            rows="4"
-            class="form-control">{{ old('notes', $transaction->notes ?? '') }}</textarea>
-
-    </div>
-
-</div>
-
-<hr>
-
-<div class="d-flex justify-content-end gap-2">
-
-    <button
-        type="submit"
-        class="btn btn-add">
-
-        <i class="bi bi-check-circle"></i>
-
-        {{ isset($transaction) ? 'Mettre à jour' : 'Enregistrer' }}
-
-    </button>
-
-</div>
-
-<script>
-document.addEventListener('DOMContentLoaded', function () {
-
-    const appointmentSelect = document.getElementById('appointment_id');
-    const clientSelect = document.getElementById('client_id');
-    const propertySelect = document.getElementById('property_id');
-
-    appointmentSelect.addEventListener('change', function () {
-        const selected = this.options[this.selectedIndex];
-        const clientId = selected.dataset.clientId;
-        const propertyId = selected.dataset.propertyId;
-
-        if (clientId) {
-            clientSelect.value = clientId;
-        }
-
-        if (propertyId) {
-            propertySelect.value = propertyId;
-        }
-    });
-
-});
-</script>
-<!-- @php
+@php
     $isEditing = isset($transaction) && $transaction->exists;
-
-    $currentStatus = old(
-        'status',
-        $transaction->status ?? 'negociation'
-    );
+    $currentStatus = old('status', $transaction->status ?? 'negociation');
 
     $reservationStatuses = [
         'reservation',
@@ -412,1191 +9,1214 @@ document.addEventListener('DOMContentLoaded', function () {
         'vendu',
     ];
 
-    $isReservation = in_array(
-        $currentStatus,
-        $reservationStatuses,
-        true
-    );
+    $isReservation = in_array($currentStatus, $reservationStatuses, true);
 
-    $selectedClient = old(
-        'client_id',
-        $transaction->client_id ?? ''
-    );
-
-    $selectedProperty = old(
-        'property_id',
-        $transaction->property_id ?? ''
-    );
+    $oldProjectId = old('project_id', $selectedProjectId ?? '');
+    $oldPhaseId = old('phase_id', $selectedPhaseId ?? '');
+    $oldPropertyId = old('property_id', $selectedPropertyId ?? $transaction->property_id ?? '');
+    $selectedClient = old('client_id', $transaction->client_id ?? '');
+    $currency = setting('currency', 'MAD');
 @endphp
 
-<div class="transaction-form-fields">
+<div class="transaction-workflow-container">
 
-    {{-- CSRF est géré par la vue parent --}}
-
-    {{-- 01 : Type d'opération --}}
-    @if(!$isEditing)
-
-        <section class="transaction-section">
-
-            <div class="section-heading">
-                <span class="section-number">01</span>
-
+    {{-- En-tête Dossier Existant (Modification) --}}
+    @if($isEditing)
+        <div class="transaction-edit-banner mb-4">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
                 <div>
-                    <h5>Type d'opération</h5>
-                    <p>Choisissez l'opération à enregistrer</p>
+                    <span class="badge-sub-title">Dossier Transaction</span>
+                    <h4 class="mb-0 text-emerald fw-bold">{{ $transaction->reference }}</h4>
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                    <span class="status-pill status-{{ $transaction->status }}">
+                        {{ ucfirst(str_replace('_', ' ', $transaction->status)) }}
+                    </span>
+                    <span class="text-muted small">Créé le {{ $transaction->created_at->format('d/m/Y') }}</span>
                 </div>
             </div>
-
-            <div class="operation-options">
-
-                <button
-                    type="button"
-                    class="operation-card {{ $currentStatus === 'negociation' ? 'active' : '' }}"
-                    data-operation="negociation">
-
-                    <i class="bi bi-house-check"></i>
-
-                    <strong>Ouvrir un dossier d'achat</strong>
-
-                    <span>
-                        Enregistrer une acquisition en cours
-                    </span>
-
-                </button>
-
-                <button
-                    type="button"
-                    class="operation-card {{ $currentStatus === 'reservation' ? 'active' : '' }}"
-                    data-operation="reservation">
-
-                    <i class="bi bi-calendar-check"></i>
-
-                    <strong>Réserver ce bien</strong>
-
-                    <span>
-                        Enregistrer une réservation
-                    </span>
-
-                </button>
-
-            </div>
-
-            <input
-                type="hidden"
-                name="status"
-                id="transaction_status"
-                value="{{ $currentStatus }}">
-
-        </section>
-
-    @else
-
-        {{-- Statut modifiable dans le formulaire d'édition --}}
-        <section class="transaction-section">
-
-            <div class="section-heading">
-                <span class="section-number">01</span>
-                <div>
-                    <h5>Statut de la transaction</h5>
-                    <p>Suivi de l'opération existante</p>
-                </div>
-            </div>
-
-            <select
-                name="status"
-                id="transaction_status"
-                class="form-select @error('status') is-invalid @enderror">
-
-                @foreach([
-                    'prospect' => 'Prospect',
-                    'negociation' => 'Négociation',
-                    'reservation' => 'Réservation',
-                    'contrat_signe' => 'Contrat signé',
-                    'paiement' => 'Paiement',
-                    'vendu' => 'Vendu',
-                    'annule' => 'Annulé',
-                ] as $value => $label)
-
-                    <option
-                        value="{{ $value }}"
-                        {{ $currentStatus === $value ? 'selected' : '' }}>
-
-                        {{ $label }}
-
-                    </option>
-
-                @endforeach
-
-            </select>
-
-            @error('status')
-                <div class="invalid-feedback">{{ $message }}</div>
-            @enderror
-
-        </section>
-
+        </div>
     @endif
 
-
-    {{-- 02 : Acheteur --}}
-    <section class="transaction-section">
-
-        <div class="section-heading">
-
-            <span class="section-number">02</span>
-
+    {{-- SECTION 01 : TYPE D'OPÉRATION / STATUT --}}
+    <section class="tx-card-section mb-4">
+        <div class="tx-section-header">
+            <div class="tx-step-circle">01</div>
             <div>
-                <h5>Informations de l'acheteur</h5>
-                <p>Sélectionnez un client déjà enregistré dans le CRM</p>
+                <h5 class="tx-section-title">Type d'opération & Statut</h5>
+                <p class="tx-section-subtitle">Définissez la nature de l'opération ou ajustez l'étape du dossier</p>
             </div>
+        </div>
 
+        @if(!$isEditing)
+            <div class="row g-3 mb-3">
+                <div class="col-md-6">
+                    <div class="operation-mode-card {{ in_array($currentStatus, ['negociation', 'prospect'], true) ? 'active' : '' }}"
+                         data-target-status="negociation">
+                        <div class="op-icon"><i class="bi bi-chat-left-dots"></i></div>
+                        <div class="op-body">
+                            <h6>Dossier d'achat / Négociation</h6>
+                            <p class="text-muted small mb-0">Enregistrer une démarche commerciale ou une offre d'achat en cours.</p>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-6">
+                    <div class="operation-mode-card {{ $currentStatus === 'reservation' ? 'active' : '' }}"
+                         data-target-status="reservation">
+                        <div class="op-icon"><i class="bi bi-bookmark-check"></i></div>
+                        <div class="op-body">
+                            <h6>Réservation formelle</h6>
+                            <p class="text-muted small mb-0">Bloquer le bien avec versement d'un acompte ou accord de réservation.</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        @endif
+
+        <div class="row g-3 align-items-center">
+            <div class="col-md-6">
+                <label class="form-label fw-semibold">
+                    Statut de la transaction <span class="text-danger">*</span>
+                </label>
+                <select name="status" id="transaction_status" class="form-select @error('status') is-invalid @enderror" required>
+                    @foreach([
+                        'prospect' => 'Prospect',
+                        'negociation' => 'Négociation',
+                        'reservation' => 'Réservation',
+                        'contrat_signe' => 'Contrat signé',
+                        'paiement' => 'Paiement',
+                        'vendu' => 'Vendu',
+                        'annule' => 'Annulé',
+                    ] as $val => $lbl)
+                        <option value="{{ $val }}" {{ $currentStatus === $val ? 'selected' : '' }}>
+                            {{ $lbl }}
+                        </option>
+                    @endforeach
+                </select>
+                @error('status')
+                    <div class="invalid-feedback">{{ $message }}</div>
+                @enderror
+            </div>
+            <div class="col-md-6">
+                <div class="small text-muted p-2 rounded bg-light border">
+                    <i class="bi bi-info-circle text-emerald me-1"></i>
+                    Les statuts <strong>Réservation</strong>, <strong>Contrat signé</strong>, <strong>Paiement</strong> et <strong>Vendu</strong> bloquent le bien contre toute autre vente simultanée.
+                </div>
+            </div>
+        </div>
+    </section>
+
+    {{-- SECTION 02 : CLIENT (ACHETEUR) --}}
+    <section class="tx-card-section mb-4">
+        <div class="tx-section-header">
+            <div class="tx-step-circle">02</div>
+            <div>
+                <h5 class="tx-section-title">Informations de l'acheteur</h5>
+                <p class="tx-section-subtitle">Sélectionnez le client ou prospect concerné par cette transaction</p>
+            </div>
         </div>
 
         <div class="row g-3">
-
             <div class="col-lg-8">
-
-                <label class="form-label">
+                <label class="form-label fw-semibold">
                     Client <span class="text-danger">*</span>
                 </label>
-
-                <select
-                    name="client_id"
-                    id="client_id"
-                    required
-                    class="form-select @error('client_id') is-invalid @enderror">
-
-                    <option value="">Rechercher un client...</option>
-
-                    @foreach($clients as $client)
-
-                        <option
-                            value="{{ $client->id }}"
-                            data-name="{{ $client->full_name }}"
-                            data-phone="{{ $client->phone }}"
-                            data-email="{{ $client->email }}"
-                            data-city="{{ $client->city }}"
-                            data-address="{{ $client->address }}"
-                            {{ (string)$selectedClient === (string)$client->id ? 'selected' : '' }}>
-
-                            {{ $client->full_name }}
-                            — {{ $client->reference }}
-
+                <select name="client_id" id="client_id" class="form-select @error('client_id') is-invalid @enderror" required>
+                    <option value="">-- Rechercher un client ou prospect --</option>
+                    @foreach($clients as $c)
+                        <option value="{{ $c->id }}"
+                                data-name="{{ $c->full_name }}"
+                                data-phone="{{ $c->phone ?? '' }}"
+                                data-email="{{ $c->email ?? '' }}"
+                                data-city="{{ $c->city ?? '' }}"
+                                data-address="{{ $c->address ?? '' }}"
+                                data-status="{{ $c->status }}"
+                                {{ (string)$selectedClient === (string)$c->id ? 'selected' : '' }}>
+                            {{ $c->full_name }} ({{ $c->reference ?? 'REF-'.$c->id }}) - {{ $c->status === 'prospect' ? 'Prospect' : 'Client' }}
                         </option>
-
                     @endforeach
-
                 </select>
-
                 @error('client_id')
                     <div class="invalid-feedback">{{ $message }}</div>
                 @enderror
-
             </div>
-
             <div class="col-lg-4 d-flex align-items-end">
-
-                <a
-                    href="{{ route('clients.create') }}"
-                    target="_blank"
-                    class="btn btn-outline-success w-100">
-
-                    <i class="bi bi-person-plus"></i>
-                    Nouveau client
-
+                <a href="{{ route('clients.create') }}" target="_blank" class="btn btn-outline-success w-100">
+                    <i class="bi bi-person-plus me-1"></i> Nouveau client
                 </a>
-
             </div>
-
         </div>
 
-        <div
-            id="buyer-preview"
-            class="selection-preview mt-3 d-none">
-
-            <div class="preview-icon">
-                <i class="bi bi-person"></i>
-            </div>
-
-            <div class="preview-content">
-
-                <strong id="buyer-name">—</strong>
-
-                <div class="preview-details">
-
-                    <span id="buyer-phone">—</span>
-                    <span id="buyer-email">—</span>
-                    <span id="buyer-city">—</span>
-
+        {{-- Aperçu de l'acheteur --}}
+        <div id="buyer-preview-card" class="buyer-preview-box mt-3 d-none">
+            <div class="d-flex align-items-center gap-3">
+                <div class="buyer-avatar">
+                    <i class="bi bi-person-fill"></i>
                 </div>
-
-                <div id="buyer-address" class="small text-muted"></div>
-
+                <div class="flex-grow-1">
+                    <div class="d-flex align-items-center gap-2">
+                        <h6 class="mb-0 fw-bold" id="buyer-card-name">—</h6>
+                        <span class="badge" id="buyer-card-status">Client</span>
+                    </div>
+                    <div class="buyer-meta-row mt-1">
+                        <span id="buyer-card-phone"><i class="bi bi-telephone me-1"></i>—</span>
+                        <span id="buyer-card-email"><i class="bi bi-envelope me-1"></i>—</span>
+                        <span id="buyer-card-city"><i class="bi bi-geo-alt me-1"></i>—</span>
+                    </div>
+                </div>
             </div>
-
-            <span class="preview-tag">
-                Client CRM
-            </span>
-
         </div>
-
     </section>
 
-
-    {{-- 03 : Bien immobilier --}}
-    <section class="transaction-section">
-
-        <div class="section-heading">
-
-            <span class="section-number">03</span>
-
+    {{-- SECTION 03 : SÉLECTION HIÉRARCHIQUE DU BIEN (PROJET → PHASE → APPARTEMENT) --}}
+    <section class="tx-card-section mb-4">
+        <div class="tx-section-header">
+            <div class="tx-step-circle">03</div>
             <div>
-                <h5>Bien immobilier</h5>
-                <p>Sélectionnez l'unité concernée par l'opération</p>
+                <h5 class="tx-section-title">Sélection du Bien Immobilier (Projet → Phase → Appartement)</h5>
+                <p class="tx-section-subtitle">Filtrez successivement par projet assigné, puis par tranche, puis par appartement disponible</p>
             </div>
-
-        </div>
-
-        <div class="form-group">
-
-            <label class="form-label">
-                Bien <span class="text-danger">*</span>
-            </label>
-
-            <select
-                name="property_id"
-                id="property_id"
-                required
-                class="form-select @error('property_id') is-invalid @enderror">
-
-                <option value="">Sélectionner un bien immobilier...</option>
-
-                @foreach($properties as $property)
-
-                    @php
-                        $statusCode = $property->propertyStatus?->code;
-
-                        $isCurrentProperty = $isEditing
-                            && $transaction->property_id == $property->id;
-
-                        $disabledSold = $statusCode === 'sold'
-                            && !$isCurrentProperty;
-                    @endphp
-
-                    <option
-                        value="{{ $property->id }}"
-
-                        data-reference="{{ $property->reference }}"
-                        data-title="{{ $property->title }}"
-                        data-price="{{ $property->price }}"
-                        data-surface="{{ $property->surface }}"
-                        data-type="{{ $property->propertyType?->name }}"
-                        data-phase="{{ $property->phase?->name }}"
-                        data-project="{{ $property->phase?->project?->label }}"
-                        data-status="{{ $statusCode }}"
-
-                        {{ (string)$selectedProperty === (string)$property->id ? 'selected' : '' }}
-
-                        {{ $disabledSold ? 'disabled' : '' }}>
-
-                        {{ $property->reference }}
-                        — {{ $property->title }}
-
-                        @if($statusCode === 'reserved')
-                            — Réservé
-                        @elseif($statusCode === 'sold')
-                            — Vendu
-                        @endif
-
-                    </option>
-
-                @endforeach
-
-            </select>
-
-            @error('property_id')
-                <div class="invalid-feedback">{{ $message }}</div>
-            @enderror
-
-        </div>
-
-        <div
-            id="property-preview"
-            class="property-preview mt-3 d-none">
-
-            <div class="d-flex justify-content-between align-items-start">
-
-                <div>
-                    <span class="preview-label">
-                        BIEN SÉLECTIONNÉ
-                    </span>
-
-                    <h5 id="property-title" class="mt-2 mb-1">—</h5>
-
-                    <span id="property-reference" class="text-muted small">—</span>
-                </div>
-
-                <span id="property-status" class="badge bg-success">
-                    —
-                </span>
-
-            </div>
-
-            <div class="property-preview-grid mt-3">
-
-                <div>
-                    <span>Projet</span>
-                    <strong id="property-project">—</strong>
-                </div>
-
-                <div>
-                    <span>Tranche</span>
-                    <strong id="property-phase">—</strong>
-                </div>
-
-                <div>
-                    <span>Type de bien</span>
-                    <strong id="property-type">—</strong>
-                </div>
-
-                <div>
-                    <span>Surface</span>
-                    <strong id="property-surface">—</strong>
-                </div>
-
-                <div>
-                    <span>Prix initial</span>
-                    <strong id="property-initial-price">—</strong>
-                </div>
-
-            </div>
-
-        </div>
-
-    </section>
-
-
-    {{-- 04 : Conditions commerciales --}}
-    <section class="transaction-section">
-
-        <div class="section-heading">
-
-            <span class="section-number">04</span>
-
-            <div>
-                <h5>Conditions commerciales</h5>
-                <p>Définissez le prix négocié avec l'acheteur</p>
-            </div>
-
         </div>
 
         <div class="row g-3">
-
-            <div class="col-md-6">
-
-                <label class="form-label">
-                    Prix initial du bien
+            {{-- Étape 1 : Projet --}}
+            <div class="col-md-4">
+                <label class="form-label fw-semibold">
+                    Projet <span class="text-danger">*</span>
                 </label>
-
-                <input
-                    type="text"
-                    id="initial-price-input"
-                    class="form-control"
-                    readonly
-                    placeholder="Sélectionnez un bien">
-
-            </div>
-
-            <div class="col-md-6">
-
-                <label class="form-label">
-                    Prix de vente convenu
-                    <span class="text-danger">*</span>
-                </label>
-
-                <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    name="sale_price"
-                    id="sale_price"
-                    required
-                    class="form-control @error('sale_price') is-invalid @enderror"
-                    value="{{ old('sale_price', $transaction->sale_price ?? '') }}"
-                    placeholder="Prix convenu avec le client">
-
-                @error('sale_price')
+                <select name="project_id" id="project_id" class="form-select @error('project_id') is-invalid @enderror" required>
+                    <option value="">-- Sélectionner un projet --</option>
+                    @foreach($projects as $project)
+                        <option value="{{ $project->id }}" {{ (string)$oldProjectId === (string)$project->id ? 'selected' : '' }}>
+                            {{ $project->label }} ({{ $project->reference }}) — {{ $project->city ?? 'N/A' }}
+                        </option>
+                    @endforeach
+                </select>
+                @error('project_id')
                     <div class="invalid-feedback">{{ $message }}</div>
                 @enderror
-
+                <div class="form-text small text-muted">Projets auxquels vous êtes affecté.</div>
             </div>
 
-            <div class="col-md-6">
-
-                <label class="form-label">
-                    Réduction calculée
+            {{-- Étape 2 : Phase --}}
+            <div class="col-md-4">
+                <label class="form-label fw-semibold">
+                    Phase / Tranche <span class="text-danger">*</span>
                 </label>
-
-                <input
-                    type="text"
-                    id="discount-preview"
-                    class="form-control"
-                    readonly
-                    value="—">
-
-                <small class="text-muted">
-                    Différence entre prix initial et prix négocié.
-                </small>
-
-            </div>
-
-            <div class="col-md-6">
-
-                <label class="form-label">
-                    Mode de règlement envisagé
-                </label>
-
-                <select
-                    name="payment_method_id"
-                    class="form-select @error('payment_method_id') is-invalid @enderror">
-
-                    <option value="">À déterminer</option>
-
-                    @foreach($paymentMethods as $method)
-
-                        <option
-                            value="{{ $method->id }}"
-                            {{ old('payment_method_id', $transaction->payment_method_id ?? '') == $method->id ? 'selected' : '' }}>
-
-                            {{ $method->name }}
-
-                        </option>
-
-                    @endforeach
-
+                <select name="phase_id" id="phase_id" class="form-select @error('phase_id') is-invalid @enderror" required disabled>
+                    <option value="">-- Sélectionner d'abord un projet --</option>
                 </select>
+                @error('phase_id')
+                    <div class="invalid-feedback">{{ $message }}</div>
+                @enderror
+                <div id="phase_help_text" class="form-text small text-muted">Active après choix du projet.</div>
+            </div>
 
+            {{-- Étape 3 : Appartement --}}
+            <div class="col-md-4">
+                <label class="form-label fw-semibold">
+                    Appartement / Bien <span class="text-danger">*</span>
+                </label>
+                <select name="property_id" id="property_id" class="form-select @error('property_id') is-invalid @enderror" required disabled>
+                    <option value="">-- Sélectionner d'abord une phase --</option>
+                </select>
+                @error('property_id')
+                    <div class="invalid-feedback">{{ $message }}</div>
+                @enderror
+                <div id="property_help_text" class="form-text small text-muted">Biens disponibles dans la tranche choisie.</div>
+            </div>
+        </div>
+
+        {{-- FICHE TECHNIQUE COMPLÈTE & PREVIEW DE L'APPARTEMENT --}}
+        <div id="apartment-preview-container" class="mt-4 d-none">
+            <div class="property-spec-card">
+                {{-- En-tête de la fiche bien --}}
+                <div class="prop-spec-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="spec-icon-badge"><i class="bi bi-building"></i></span>
+                        <div>
+                            <h5 class="mb-0 fw-bold text-emerald" id="prop-preview-title">—</h5>
+                            <div class="small text-muted">
+                                <span>Réf CRM : <strong id="prop-preview-ref">—</strong></span>
+                                <span class="mx-2">•</span>
+                                <span>Réf Maquette : <strong id="prop-preview-maq-ref">—</strong></span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <span id="prop-preview-type" class="badge bg-light text-dark border">Typologie</span>
+                        <span id="prop-preview-status" class="badge bg-success">Disponible</span>
+                        <span id="prop-preview-building" class="badge bg-secondary">Bâtiment —</span>
+                    </div>
+                </div>
+
+                {{-- Grille de caractéristiques --}}
+                <div class="prop-spec-body">
+                    <div class="row g-3">
+                        {{-- Colonne 1 : Projet & Localisation --}}
+                        <div class="col-lg-4 col-md-6">
+                            <div class="spec-group-box">
+                                <h6 class="spec-group-title"><i class="bi bi-geo-alt me-1"></i> Projet & Emplacement</h6>
+                                <div class="spec-item">
+                                    <span class="label">Projet :</span>
+                                    <strong class="value" id="spec-project-name">—</strong>
+                                </div>
+                                <div class="spec-item">
+                                    <span class="label">Ville :</span>
+                                    <strong class="value" id="spec-project-city">—</strong>
+                                </div>
+                                <div class="spec-item">
+                                    <span class="label">Tranche :</span>
+                                    <strong class="value" id="spec-phase-name">—</strong>
+                                </div>
+                                <div class="spec-item">
+                                    <span class="label">Bâtiment / Immeuble :</span>
+                                    <strong class="value" id="spec-building">—</strong>
+                                </div>
+                                <div class="spec-item">
+                                    <span class="label">Étage & N° Appt :</span>
+                                    <strong class="value" id="spec-floor-number">—</strong>
+                                </div>
+                            </div>
+                        </div>
+
+                        {{-- Colonne 2 : Architecture & Surfaces --}}
+                        <div class="col-lg-4 col-md-6">
+                            <div class="spec-group-box">
+                                <h6 class="spec-group-title"><i class="bi bi-rulers me-1"></i> Surfaces & Architecture</h6>
+                                <div class="spec-item">
+                                    <span class="label">Surface Habitable :</span>
+                                    <strong class="value" id="spec-surface-habitable">—</strong>
+                                </div>
+                                <div class="spec-item">
+                                    <span class="label">Surface Terrasse :</span>
+                                    <strong class="value" id="spec-surface-terrasse">—</strong>
+                                </div>
+                                <div class="spec-item">
+                                    <span class="label">Surface Cadastrale :</span>
+                                    <strong class="value" id="spec-surface-cadastrale">—</strong>
+                                </div>
+                                <div class="spec-item">
+                                    <span class="label">Pièces / Salles de bain :</span>
+                                    <strong class="value" id="spec-rooms">—</strong>
+                                </div>
+                                <div class="spec-item">
+                                    <span class="label">Orientation & Vue :</span>
+                                    <strong class="value" id="spec-orientation-view">—</strong>
+                                </div>
+                            </div>
+                        </div>
+
+                        {{-- Colonne 3 : Données Commerciales & Maquette --}}
+                        <div class="col-lg-4 col-md-12">
+                            <div class="spec-group-box">
+                                <h6 class="spec-group-title"><i class="bi bi-tag me-1"></i> Commercial & Maquette</h6>
+                                <div class="spec-item highlight-price">
+                                    <span class="label">Prix Catalogue :</span>
+                                    <strong class="value text-emerald fs-6" id="spec-price">—</strong>
+                                </div>
+                                <div class="spec-item">
+                                    <span class="label">Connexion Maquette :</span>
+                                    <strong class="value" id="spec-maquette-connection">—</strong>
+                                </div>
+                                <div class="spec-item">
+                                    <span class="label">Identifiant Gesimo :</span>
+                                    <strong class="value" id="spec-gesimo-id">—</strong>
+                                </div>
+                                <div class="spec-item mt-2">
+                                    <span class="label">Médias 3D / Visite :</span>
+                                    <div class="d-flex flex-wrap gap-1 mt-1" id="spec-media-badges">
+                                        <span class="badge bg-light text-muted border">—</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    {{-- SECTION 04 : CONDITIONS COMMERCIALES --}}
+    <section class="tx-card-section mb-4">
+        <div class="tx-section-header">
+            <div class="tx-step-circle">04</div>
+            <div>
+                <h5 class="tx-section-title">Conditions Commerciales & Prix</h5>
+                <p class="tx-section-subtitle">Définissez le prix négocié avec le client et le mode de règlement</p>
+            </div>
+        </div>
+
+        <div class="row g-3">
+            <div class="col-md-3">
+                <label class="form-label fw-semibold">Prix catalogue du bien</label>
+                <div class="input-group">
+                    <input type="text" id="initial_price_display" class="form-control bg-light" readonly placeholder="—">
+                    <span class="input-group-text">{{ $currency }}</span>
+                </div>
+                <div class="form-text small text-muted">Prix initial défini sur le bien.</div>
+            </div>
+
+            <div class="col-md-3">
+                <label class="form-label fw-semibold">
+                    Prix de vente convenu <span class="text-danger">*</span>
+                </label>
+                <div class="input-group">
+                    <input type="number" step="0.01" min="0" name="sale_price" id="sale_price"
+                           class="form-control @error('sale_price') is-invalid @enderror"
+                           value="{{ old('sale_price', $transaction->sale_price ?? '') }}"
+                           required placeholder="Ex: 1250000">
+                    <span class="input-group-text">{{ $currency }}</span>
+                </div>
+                @error('sale_price')
+                    <div class="invalid-feedback d-block">{{ $message }}</div>
+                @enderror
+                <div class="form-text small text-muted">Montant convenu après négociation.</div>
+            </div>
+
+            <div class="col-md-3">
+                <label class="form-label fw-semibold">Différence / Négociation</label>
+                <input type="text" id="discount_preview" class="form-control bg-light" readonly value="Aucune différence">
+                <div class="form-text small text-muted">Écart calculé avec le prix catalogue.</div>
+            </div>
+
+            <div class="col-md-3">
+                <label class="form-label fw-semibold">Mode de règlement envisagé</label>
+                <select name="payment_method_id" id="payment_method_id" class="form-select @error('payment_method_id') is-invalid @enderror">
+                    <option value="">-- À déterminer --</option>
+                    @foreach($paymentMethods as $pm)
+                        <option value="{{ $pm->id }}" {{ old('payment_method_id', $transaction->payment_method_id ?? '') == $pm->id ? 'selected' : '' }}>
+                            {{ $pm->name }}
+                        </option>
+                    @endforeach
+                </select>
                 @error('payment_method_id')
                     <div class="invalid-feedback">{{ $message }}</div>
                 @enderror
-
-                <small class="text-muted">
-                    Ce choix n'est pas une confirmation d'encaissement.
-                </small>
-
             </div>
-
         </div>
-
     </section>
 
-
-    {{-- 05 : Réservation --}}
-    <section
-        id="reservation-section"
-        class="transaction-section {{ $isReservation ? '' : 'd-none' }}">
-
-        <div class="section-heading">
-
-            <span class="section-number">05</span>
-
+    {{-- SECTION 05 : RÉSERVATION & DATES CONTRACTUELLES (CONDITIONNELLE) --}}
+    <section id="reservation-section" class="tx-card-section mb-4 {{ $isReservation ? '' : 'd-none' }}">
+        <div class="tx-section-header">
+            <div class="tx-step-circle">05</div>
             <div>
-                <h5>Informations de réservation</h5>
-                <p>Données relatives à la réservation du bien</p>
+                <h5 class="tx-section-title">Informations de Réservation & Contrat</h5>
+                <p class="tx-section-subtitle">Détails d'acompte et jalons contractuels de la transaction</p>
             </div>
-
         </div>
 
         <div class="row g-3">
-
-            <div class="col-md-6">
-
-                <label class="form-label">
-                    Montant de réservation convenu
-                </label>
-
-                <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    name="reservation_amount"
-                    id="reservation_amount"
-                    class="form-control @error('reservation_amount') is-invalid @enderror"
-                    value="{{ old('reservation_amount', $transaction->reservation_amount ?? '') }}">
-
+            <div class="col-md-4">
+                <label class="form-label fw-semibold">Montant d'acompte / Réservation</label>
+                <div class="input-group">
+                    <input type="number" step="0.01" min="0" name="reservation_amount" id="reservation_amount"
+                           class="form-control @error('reservation_amount') is-invalid @enderror"
+                           value="{{ old('reservation_amount', $transaction->reservation_amount ?? '') }}"
+                           placeholder="Ex: 50000">
+                    <span class="input-group-text">{{ $currency }}</span>
+                </div>
                 @error('reservation_amount')
-                    <div class="invalid-feedback">{{ $message }}</div>
+                    <div class="invalid-feedback d-block">{{ $message }}</div>
                 @enderror
-
-                <small class="text-muted">
-                    Montant convenu, et non montant effectivement encaissé.
-                </small>
-
+                <div class="form-text small text-muted">Montant convenu pour formaliser la réservation.</div>
             </div>
 
-            <div class="col-md-6">
-
-                <label class="form-label">
-                    Date de signature du contrat
-                </label>
-
-                <input
-                    type="date"
-                    name="contract_signed_at"
-                    class="form-control @error('contract_signed_at') is-invalid @enderror"
-                    value="{{ old(
-                        'contract_signed_at',
-                        isset($transaction) && $transaction->contract_signed_at
-                            ? $transaction->contract_signed_at->format('Y-m-d')
-                            : ''
-                    ) }}">
-
+            <div class="col-md-4">
+                <label class="form-label fw-semibold">Date de signature du contrat</label>
+                <input type="date" name="contract_signed_at" id="contract_signed_at"
+                       class="form-control @error('contract_signed_at') is-invalid @enderror"
+                       value="{{ old('contract_signed_at', isset($transaction) && $transaction->contract_signed_at ? $transaction->contract_signed_at->format('Y-m-d') : '') }}">
                 @error('contract_signed_at')
                     <div class="invalid-feedback">{{ $message }}</div>
                 @enderror
+                <div class="form-text small text-muted">Date effective ou prévisionnelle de signature.</div>
+            </div>
 
+            <div class="col-md-4">
+                <label class="form-label fw-semibold">Date de paiement complet</label>
+                <input type="date" name="payment_completed_at" id="payment_completed_at"
+                       class="form-control @error('payment_completed_at') is-invalid @enderror"
+                       value="{{ old('payment_completed_at', isset($transaction) && $transaction->payment_completed_at ? $transaction->payment_completed_at->format('Y-m-d') : '') }}">
+                @error('payment_completed_at')
+                    <div class="invalid-feedback">{{ $message }}</div>
+                @enderror
+                <div class="form-text small text-muted">Règlement final du prix total.</div>
             </div>
 
             <div class="col-12">
-
-                <div class="alert alert-info mb-0">
-
-                    <i class="bi bi-info-circle"></i>
-
-                    Les dates légales de rétractation et de validité
-                    devront être calculées selon le type juridique
-                    de vente et la date réelle du contrat.
-
+                <div class="alert alert-warning d-flex align-items-center gap-2 mb-0 border-0 bg-warning-subtle text-dark py-2">
+                    <i class="bi bi-shield-lock-fill text-warning fs-5"></i>
+                    <small>L'enregistrement d'une réservation réserve automatiquement l'appartement dans le CRM et empêche toute autre négociation active sur cette unité.</small>
                 </div>
-
             </div>
-
         </div>
-
     </section>
 
-
-    {{-- 06 : Suivi commercial --}}
-    <section class="transaction-section">
-
-        <div class="section-heading">
-
-            <span class="section-number">06</span>
-
+    {{-- SECTION 06 : SUIVI COMMERCIAL & RENDEZ-VOUS --}}
+    <section class="tx-card-section mb-4">
+        <div class="tx-section-header">
+            <div class="tx-step-circle">06</div>
             <div>
-                <h5>Suivi commercial</h5>
-                <p>Responsable et origine de l'opération</p>
+                <h5 class="tx-section-title">Suivi Commercial & Origine</h5>
+                <p class="tx-section-subtitle">Commercial en charge et traçabilité du dossier</p>
             </div>
-
         </div>
 
         <div class="row g-3">
-
             <div class="col-md-6">
-
-                <label class="form-label">
-                    Agent commercial
-                    <span class="text-danger">*</span>
+                <label class="form-label fw-semibold">
+                    Agent Commercial Responsable <span class="text-danger">*</span>
                 </label>
-
-                <select
-                    name="user_id"
-                    class="form-select @error('user_id') is-invalid @enderror"
-                    required>
-
-                    @foreach($users as $user)
-
-                        <option
-                            value="{{ $user->id }}"
-                            {{ old('user_id', $transaction->user_id ?? auth()->id()) == $user->id ? 'selected' : '' }}>
-
-                            {{ $user->name }}
-
+                <select name="user_id" id="user_id" class="form-select @error('user_id') is-invalid @enderror" required>
+                    @foreach($users as $u)
+                        <option value="{{ $u->id }}" {{ (string)old('user_id', $transaction->user_id ?? auth()->id()) === (string)$u->id ? 'selected' : '' }}>
+                            {{ $u->name }} ({{ $u->email }})
                         </option>
-
                     @endforeach
-
                 </select>
-
                 @error('user_id')
                     <div class="invalid-feedback">{{ $message }}</div>
                 @enderror
-
             </div>
 
             <div class="col-md-6">
-
-                <label class="form-label">
-                    Rendez-vous d'origine
-                </label>
-
-                <select
-                    name="appointment_id"
-                    id="appointment_id"
-                    class="form-select @error('appointment_id') is-invalid @enderror">
-
-                    <option value="">Aucun rendez-vous</option>
-
-                    @foreach($appointments as $appointment)
-
-                        <option
-                            value="{{ $appointment->id }}"
-                            data-client-id="{{ $appointment->client_id }}"
-                            data-property-id="{{ $appointment->property_id }}"
-                            {{ old('appointment_id', $transaction->appointment_id ?? '') == $appointment->id ? 'selected' : '' }}>
-
-                            {{ $appointment->reference }}
-                            — {{ $appointment->client->full_name ?? '-' }}
-                            — {{ $appointment->property->reference ?? '-' }}
-
+                <label class="form-label fw-semibold">Rendez-vous d'origine (Optionnel)</label>
+                <select name="appointment_id" id="appointment_id" class="form-select @error('appointment_id') is-invalid @enderror">
+                    <option value="">-- Aucun rendez-vous associé --</option>
+                    @foreach($appointments as $appt)
+                        <option value="{{ $appt->id }}"
+                                data-client-id="{{ $appt->client_id }}"
+                                data-property-id="{{ $appt->property_id }}"
+                                {{ (string)old('appointment_id', $transaction->appointment_id ?? '') === (string)$appt->id ? 'selected' : '' }}>
+                            {{ $appt->reference }} — {{ $appt->client->full_name ?? '-' }} ({{ $appt->appointment_date?->format('d/m/Y H:i') ?? '-' }})
                         </option>
-
                     @endforeach
-
                 </select>
-
                 @error('appointment_id')
                     <div class="invalid-feedback">{{ $message }}</div>
                 @enderror
-
             </div>
 
             <div class="col-12">
-
-                <label class="form-label">
-                    Notes internes
-                </label>
-
-                <textarea
-                    name="notes"
-                    rows="4"
-                    maxlength="5000"
-                    class="form-control"
-                    placeholder="Informations commerciales complémentaires...">{{ old('notes', $transaction->notes ?? '') }}</textarea>
-
+                <label class="form-label fw-semibold">Notes internes & Observations</label>
+                <textarea name="notes" id="notes" rows="3" class="form-control" maxlength="5000"
+                          placeholder="Ajoutez ici les spécificités de la transaction, conditions suspensives, demandes du client...">{{ old('notes', $transaction->notes ?? '') }}</textarea>
             </div>
-
         </div>
-
     </section>
 
-
-    {{-- Paiement complet : uniquement en modification --}}
-    @if($isEditing)
-
-        <section class="transaction-section">
-
-            <div class="section-heading">
-
-                <span class="section-number">07</span>
-
-                <div>
-                    <h5>Suivi du paiement final</h5>
-                    <p>Informations historiques de la transaction</p>
-                </div>
-
+    {{-- SECTION 07 : RÉCAPITULATIF FINAL AVANT ENREGISTREMENT --}}
+    <section class="tx-summary-card mb-4">
+        <div class="d-flex align-items-center gap-2 mb-3">
+            <i class="bi bi-card-checklist text-gold fs-5"></i>
+            <h6 class="mb-0 fw-bold text-emerald">Récapitulatif de la Transaction</h6>
+        </div>
+        <div class="row g-3">
+            <div class="col-md-3">
+                <span class="summary-label">Acheteur :</span>
+                <div class="summary-val" id="summary-client-name">—</div>
             </div>
+            <div class="col-md-3">
+                <span class="summary-label">Bien & Projet :</span>
+                <div class="summary-val" id="summary-property-ref">—</div>
+            </div>
+            <div class="col-md-3">
+                <span class="summary-label">Prix Convenu :</span>
+                <div class="summary-val text-emerald fw-bold" id="summary-sale-price">—</div>
+            </div>
+            <div class="col-md-3">
+                <span class="summary-label">Opération :</span>
+                <div class="summary-val" id="summary-status-label">—</div>
+            </div>
+        </div>
+    </section>
 
-            <label class="form-label">
-                Date de paiement complet
-            </label>
-
-            <input
-                type="date"
-                name="payment_completed_at"
-                class="form-control @error('payment_completed_at') is-invalid @enderror"
-                value="{{ old(
-                    'payment_completed_at',
-                    $transaction->payment_completed_at
-                        ? $transaction->payment_completed_at->format('Y-m-d')
-                        : ''
-                ) }}">
-
-            @error('payment_completed_at')
-                <div class="invalid-feedback">{{ $message }}</div>
-            @enderror
-
-        </section>
-
-    @endif
-
-
-    {{-- Actions --}}
-    <div class="transaction-actions">
-
-        <a
-            href="{{ route('transactions.index') }}"
-            class="btn btn-outline-secondary">
-
-            Annuler
-
+    {{-- ACTIONS BUTTONS --}}
+    <div class="d-flex justify-content-between align-items-center gap-3 pt-2">
+        <a href="{{ route('transactions.index') }}" class="btn btn-outline-secondary px-4">
+            <i class="bi bi-x-circle me-1"></i> Annuler
         </a>
-
-        <button type="submit" class="btn btn-add">
-
-            <i class="bi bi-check-circle"></i>
-
-            {{ $isEditing ? 'Enregistrer les modifications' : 'Créer le dossier' }}
-
+        <button type="submit" class="btn btn-emerald px-5 py-2 fw-semibold">
+            <i class="bi bi-check-circle-fill me-1"></i>
+            {{ $isEditing ? 'Enregistrer les modifications' : 'Créer la transaction' }}
         </button>
-
     </div>
 
 </div>
 
-
+{{-- CSS STYLES --}}
 <style>
-
-.transaction-form-fields {
+.transaction-workflow-container {
     --emerald: #1F4739;
+    --emerald-light: #2A5C4A;
     --gold: #C9A227;
-    --line: #E4E4DE;
-    --muted: #6B756E;
+    --gold-subtle: #F6F1DF;
+    --line: #E2E5E2;
+    --card-bg: #FFFFFF;
     color: #1C2420;
 }
 
-.transaction-section {
-    padding: 25px 0;
-    border-bottom: 1px solid var(--line);
+.text-emerald { color: var(--emerald) !important; }
+.text-gold { color: var(--gold) !important; }
+
+.btn-emerald {
+    background-color: var(--emerald);
+    color: #FFFFFF;
+    border: none;
+    border-radius: 8px;
+    transition: background-color 0.2s ease;
+}
+.btn-emerald:hover {
+    background-color: var(--emerald-light);
+    color: #FFFFFF;
 }
 
-.section-heading {
+.tx-card-section {
+    background: var(--card-bg);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 24px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+}
+
+.tx-section-header {
     display: flex;
     align-items: center;
     gap: 14px;
-    margin-bottom: 22px;
+    margin-bottom: 20px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid #F0F2F0;
 }
 
-.section-number {
-    width: 36px;
-    height: 36px;
-    flex: 0 0 36px;
-    display: flex;
-    justify-content: center;
-    align-items: center;
+.tx-step-circle {
+    width: 38px;
+    height: 38px;
     border-radius: 10px;
-    background: #F3EEDC;
+    background-color: var(--gold-subtle);
     color: var(--emerald);
     font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.95rem;
+    flex-shrink: 0;
 }
 
-.section-heading h5 {
+.tx-section-title {
     margin: 0;
     color: var(--emerald);
     font-weight: 700;
+    font-size: 1.05rem;
 }
 
-.section-heading p {
-    margin: 4px 0 0;
-    color: var(--muted);
-    font-size: .82rem;
+.tx-section-subtitle {
+    margin: 2px 0 0;
+    font-size: 0.82rem;
+    color: #6C757D;
 }
 
-.operation-options {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px;
-}
-
-.operation-card {
+.operation-mode-card {
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
-    padding: 20px;
-    background: #fff;
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    text-align: left;
-    transition: .2s ease;
-}
-
-.operation-card i {
-    font-size: 1.5rem;
-    color: var(--emerald);
-}
-
-.operation-card strong {
-    color: var(--emerald);
-}
-
-.operation-card span {
-    font-size: .82rem;
-    color: var(--muted);
-}
-
-.operation-card.active {
-    border: 2px solid var(--emerald);
-    background: #F5F8F6;
-}
-
-.selection-preview,
-.property-preview {
-    padding: 18px;
-    background: #F7F8F6;
-    border: 1px solid var(--line);
-    border-radius: 12px;
-}
-
-.selection-preview {
-    display: flex;
-    align-items: flex-start;
-    gap: 14px;
-}
-
-.preview-icon {
-    width: 42px;
-    height: 42px;
-    display: grid;
-    place-items: center;
-    background: #E9F0EB;
-    color: var(--emerald);
+    align-items: center;
+    gap: 16px;
+    padding: 16px 20px;
+    border: 2px solid var(--line);
     border-radius: 10px;
-    font-size: 1.2rem;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    background: #FAFCFA;
+}
+.operation-mode-card:hover {
+    border-color: var(--emerald-light);
+}
+.operation-mode-card.active {
+    border-color: var(--emerald);
+    background: #F2F7F4;
+}
+.operation-mode-card .op-icon {
+    font-size: 1.6rem;
+    color: var(--emerald);
+}
+.operation-mode-card h6 {
+    margin: 0 0 2px;
+    font-weight: 700;
+    color: var(--emerald);
 }
 
-.preview-content {
-    flex: 1;
-    min-width: 0;
+.buyer-preview-box {
+    padding: 14px 18px;
+    border-radius: 10px;
+    background: #F8FAF9;
+    border: 1px solid var(--line);
 }
-
-.preview-details {
+.buyer-avatar {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: var(--gold-subtle);
+    color: var(--emerald);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.3rem;
+}
+.buyer-meta-row {
     display: flex;
     flex-wrap: wrap;
-    gap: 12px;
-    margin-top: 8px;
-    color: var(--muted);
-    font-size: .82rem;
+    gap: 16px;
+    font-size: 0.85rem;
+    color: #555;
 }
 
-.preview-tag {
+/* Property Spec Card */
+.property-spec-card {
+    border: 1px solid #D5DDD7;
+    border-radius: 12px;
+    overflow: hidden;
+    background: #FFFFFF;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.03);
+}
+.prop-spec-header {
+    background: #F4F7F5;
+    padding: 14px 20px;
+    border-bottom: 1px solid #D5DDD7;
+}
+.spec-icon-badge {
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    background: var(--emerald);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.1rem;
+}
+.prop-spec-body {
+    padding: 18px 20px;
+}
+.spec-group-box {
+    background: #FAFCFA;
+    border: 1px solid #E5EBE7;
+    border-radius: 8px;
+    padding: 14px 16px;
+    height: 100%;
+}
+.spec-group-title {
     color: var(--emerald);
-    font-size: .75rem;
+    font-size: 0.85rem;
     font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 10px;
+    padding-bottom: 6px;
+    border-bottom: 1px dashed #D5DDD7;
 }
-
-.preview-label,
-.property-preview-grid span {
-    color: var(--muted);
-    font-size: .75rem;
-}
-
-.property-preview-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 18px;
-}
-
-.property-preview-grid div {
+.spec-item {
     display: flex;
-    flex-direction: column;
-    gap: 5px;
+    justify-content: space-between;
+    align-items: baseline;
+    font-size: 0.85rem;
+    margin-bottom: 6px;
+}
+.spec-item .label {
+    color: #6C757D;
+}
+.spec-item .value {
+    color: #1C2420;
+    text-align: right;
+}
+.spec-item.highlight-price {
+    padding: 6px 8px;
+    background: #EAF4EE;
+    border-radius: 6px;
 }
 
-.property-preview-grid strong {
-    font-size: .88rem;
+/* Summary Card */
+.tx-summary-card {
+    background: #FDFBF4;
+    border: 1px solid #EBDFA9;
+    border-left: 4px solid var(--gold);
+    border-radius: 10px;
+    padding: 18px 22px;
+}
+.summary-label {
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    color: #7A7258;
+    font-weight: 600;
+    display: block;
+    margin-bottom: 2px;
+}
+.summary-val {
+    font-size: 0.95rem;
+    color: #1C2420;
+    font-weight: 500;
+}
+
+/* Edit banner */
+.transaction-edit-banner {
+    background: #F4F7F5;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 16px 20px;
+}
+.badge-sub-title {
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    font-weight: 700;
     color: var(--emerald);
 }
-
-.transaction-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 12px;
-    padding-top: 24px;
+.status-pill {
+    padding: 4px 12px;
+    border-radius: 20px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    background: #EAF4EE;
+    color: var(--emerald);
 }
-
-.transaction-actions .btn {
-    border-radius: 999px;
-    padding: 11px 24px;
-}
-
-@media(max-width:768px) {
-
-    .operation-options {
-        grid-template-columns: 1fr;
-    }
-
-    .property-preview-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .transaction-actions {
-        flex-direction: column-reverse;
-    }
-
-    .transaction-actions .btn {
-        width: 100%;
-    }
-
-}
-
 </style>
 
-
+{{-- JAVASCRIPT LOGIC --}}
 <script>
-
 document.addEventListener('DOMContentLoaded', function () {
+    const projectsData = @json($projectsData);
+    const currency = @json($currency);
+
+    // Initial selected values
+    let selectedProjectId = @json($oldProjectId);
+    let selectedPhaseId = @json($oldPhaseId);
+    let selectedPropertyId = @json($oldPropertyId);
+
+    // DOM Elements
+    const projectSelect = document.getElementById('project_id');
+    const phaseSelect = document.getElementById('phase_id');
+    const propertySelect = document.getElementById('property_id');
+    const phaseHelp = document.getElementById('phase_help_text');
+    const propertyHelp = document.getElementById('property_help_text');
 
     const clientSelect = document.getElementById('client_id');
-    const propertySelect = document.getElementById('property_id');
+    const buyerPreview = document.getElementById('buyer-preview-card');
+    const buyerName = document.getElementById('buyer-card-name');
+    const buyerPhone = document.getElementById('buyer-card-phone');
+    const buyerEmail = document.getElementById('buyer-card-email');
+    const buyerCity = document.getElementById('buyer-card-city');
+    const buyerStatus = document.getElementById('buyer-card-status');
+
+    const previewContainer = document.getElementById('apartment-preview-container');
+    const previewTitle = document.getElementById('prop-preview-title');
+    const previewRef = document.getElementById('prop-preview-ref');
+    const previewMaqRef = document.getElementById('prop-preview-maq-ref');
+    const previewType = document.getElementById('prop-preview-type');
+    const previewStatus = document.getElementById('prop-preview-status');
+    const previewBuilding = document.getElementById('prop-preview-building');
+
+    const specProjectName = document.getElementById('spec-project-name');
+    const specProjectCity = document.getElementById('spec-project-city');
+    const specPhaseName = document.getElementById('spec-phase-name');
+    const specBuilding = document.getElementById('spec-building');
+    const specFloorNumber = document.getElementById('spec-floor-number');
+
+    const specSurfaceHabitable = document.getElementById('spec-surface-habitable');
+    const specSurfaceTerrasse = document.getElementById('spec-surface-terrasse');
+    const specSurfaceCadastrale = document.getElementById('spec-surface-cadastrale');
+    const specRooms = document.getElementById('spec-rooms');
+    const specOrientationView = document.getElementById('spec-orientation-view');
+
+    const specPrice = document.getElementById('spec-price');
+    const specMaquetteConn = document.getElementById('spec-maquette-connection');
+    const specGesimoId = document.getElementById('spec-gesimo-id');
+    const specMediaBadges = document.getElementById('spec-media-badges');
+
+    const initialPriceDisplay = document.getElementById('initial_price_display');
+    const salePriceInput = document.getElementById('sale_price');
+    const discountPreview = document.getElementById('discount_preview');
+
+    const statusSelect = document.getElementById('transaction_status');
+    const reservationSection = document.getElementById('reservation-section');
     const appointmentSelect = document.getElementById('appointment_id');
 
-    const statusInput = document.getElementById('transaction_status');
+    const summaryClient = document.getElementById('summary-client-name');
+    const summaryProp = document.getElementById('summary-property-ref');
+    const summaryPrice = document.getElementById('summary-sale-price');
+    const summaryStatus = document.getElementById('summary-status-label');
 
-    const salePriceInput = document.getElementById('sale_price');
-
-    const clientPreview = document.getElementById('buyer-preview');
-    const propertyPreview = document.getElementById('property-preview');
-
-    const reservationSection = document.getElementById('reservation-section');
-
-    function money(value) {
-
-        const number = parseFloat(value);
-
-        if (!Number.isFinite(number)) {
-            return '—';
-        }
-
-        return new Intl.NumberFormat('fr-FR', {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2
-        }).format(number);
-
+    function formatNumber(num) {
+        if (num === null || num === undefined || isNaN(num)) return '0';
+        return new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(num);
     }
 
-    function updateClientPreview() {
+    function formatMoney(amount) {
+        return formatNumber(amount) + ' ' + currency;
+    }
 
-        const option = clientSelect?.selectedOptions[0];
+    // Populate Phases based on Project
+    function populatePhases(projectId, targetPhaseId) {
+        phaseSelect.innerHTML = '<option value="">-- Sélectionner une phase --</option>';
+        propertySelect.innerHTML = '<option value="">-- Sélectionner d\'abord une phase --</option>';
+        propertySelect.disabled = true;
 
-        if (!option || !option.value) {
-            clientPreview?.classList.add('d-none');
+        if (!projectId) {
+            phaseSelect.innerHTML = '<option value="">-- Sélectionner d\'abord un projet --</option>';
+            phaseSelect.disabled = true;
+            phaseHelp.textContent = 'Active après choix du projet.';
             return;
         }
 
-        const fields = {
-            'buyer-name': option.dataset.name,
-            'buyer-phone': option.dataset.phone,
-            'buyer-email': option.dataset.email,
-            'buyer-city': option.dataset.city,
-            'buyer-address': option.dataset.address
-        };
+        const project = projectsData.find(p => String(p.id) === String(projectId));
+        if (!project || !project.phases || project.phases.length === 0) {
+            phaseSelect.innerHTML = '<option value="">Aucune tranche disponible pour ce projet</option>';
+            phaseSelect.disabled = true;
+            phaseHelp.textContent = 'Ce projet ne comporte aucune tranche.';
+            return;
+        }
 
-        Object.entries(fields).forEach(([id, value]) => {
+        phaseSelect.disabled = false;
+        phaseHelp.textContent = project.phases.length + ' tranche(s) disponible(s).';
 
-            const element = document.getElementById(id);
-
-            if (element) {
-                element.textContent = value || '—';
+        project.phases.forEach(phase => {
+            const opt = document.createElement('option');
+            opt.value = phase.id;
+            opt.textContent = phase.name + ' (' + (phase.reference || 'PH-' + phase.id) + ')';
+            if (targetPhaseId && String(phase.id) === String(targetPhaseId)) {
+                opt.selected = true;
             }
-
+            phaseSelect.appendChild(opt);
         });
 
-        clientPreview?.classList.remove('d-none');
-
+        if (targetPhaseId) {
+            populateProperties(projectId, targetPhaseId, selectedPropertyId);
+        }
     }
 
+    // Populate Properties based on Phase
+    function populateProperties(projectId, phaseId, targetPropId) {
+        propertySelect.innerHTML = '<option value="">-- Sélectionner un appartement --</option>';
 
-    function updatePropertyPreview(updateSalePrice = false) {
-
-        const option = propertySelect?.selectedOptions[0];
-
-        if (!option || !option.value) {
-
-            propertyPreview?.classList.add('d-none');
-
-            document.getElementById('initial-price-input').value = '';
-
+        if (!projectId || !phaseId) {
+            propertySelect.innerHTML = '<option value="">-- Sélectionner d\'abord une phase --</option>';
+            propertySelect.disabled = true;
+            propertyHelp.textContent = 'Active après choix de la tranche.';
+            hideApartmentPreview();
             return;
-
         }
 
-        const fields = {
-            'property-title': option.dataset.title,
-            'property-reference': option.dataset.reference,
-            'property-project': option.dataset.project,
-            'property-phase': option.dataset.phase,
-            'property-type': option.dataset.type,
-            'property-surface': option.dataset.surface
-                ? option.dataset.surface + ' m²'
-                : '—'
-        };
+        const project = projectsData.find(p => String(p.id) === String(projectId));
+        const phase = project?.phases.find(ph => String(ph.id) === String(phaseId));
 
-        Object.entries(fields).forEach(([id, value]) => {
+        if (!phase || !phase.properties || phase.properties.length === 0) {
+            propertySelect.innerHTML = '<option value="">Aucun bien disponible dans cette tranche</option>';
+            propertySelect.disabled = true;
+            propertyHelp.textContent = 'Aucun appartement disponible ou non réservé.';
+            hideApartmentPreview();
+            return;
+        }
 
-            const element = document.getElementById(id);
+        propertySelect.disabled = false;
+        propertyHelp.textContent = phase.properties.length + ' appartement(s) disponible(s).';
 
-            if (element) {
-                element.textContent = value || '—';
+        phase.properties.forEach(prop => {
+            const opt = document.createElement('option');
+            opt.value = prop.id;
+
+            let label = prop.reference;
+            if (prop.maquette_reference && prop.maquette_reference !== prop.reference) {
+                label += ' (Maq: ' + prop.maquette_reference + ')';
+            }
+            if (prop.architectural_type) {
+                label += ' — ' + prop.architectural_type;
+            }
+            if (prop.floor !== null) {
+                label += ' — Ét.' + prop.floor;
+            }
+            if (prop.surface_habitable || prop.surface) {
+                label += ' — ' + (prop.surface_habitable || prop.surface) + 'm²';
+            }
+            if (prop.price) {
+                label += ' — ' + formatMoney(prop.price);
             }
 
+            opt.textContent = label;
+            if (targetPropId && String(prop.id) === String(targetPropId)) {
+                opt.selected = true;
+            }
+            propertySelect.appendChild(opt);
         });
 
-        const status = option.dataset.status || '';
-
-        const statusLabel = document.getElementById('property-status');
-
-        if (statusLabel) {
-
-            const labels = {
-                available: 'Disponible',
-                reserved: 'Réservé',
-                sold: 'Vendu'
-            };
-
-            statusLabel.textContent = labels[status] || status;
-
-        }
-
-        const price = option.dataset.price || '';
-
-        document.getElementById('initial-price-input').value =
-            price ? money(price) : '';
-
-        document.getElementById('property-initial-price').textContent =
-            price ? money(price) : '—';
-
-        if (
-            updateSalePrice
-            && salePriceInput
-            && !salePriceInput.dataset.userEdited
-        ) {
-
-            salePriceInput.value = price;
-
-        }
-
-        propertyPreview?.classList.remove('d-none');
-
-        updateDiscount();
-
-    }
-
-
-    function updateDiscount() {
-
-        const option = propertySelect?.selectedOptions[0];
-
-        const initial = parseFloat(option?.dataset.price || 0);
-
-        const negotiated = parseFloat(salePriceInput?.value || 0);
-
-        const output = document.getElementById('discount-preview');
-
-        if (!output || !initial || !salePriceInput.value) {
-
-            if (output) {
-                output.value = '—';
+        if (targetPropId) {
+            const prop = phase.properties.find(p => String(p.id) === String(targetPropId));
+            if (prop) {
+                showApartmentPreview(project, phase, prop, false);
+            } else {
+                hideApartmentPreview();
             }
-
-            return;
-
-        }
-
-        const difference = initial - negotiated;
-
-        if (difference > 0) {
-
-            output.value = money(difference) + ' (Réduction)';
-
-        } else if (difference < 0) {
-
-            output.value = money(Math.abs(difference)) + ' (Majoration)';
-
         } else {
+            hideApartmentPreview();
+        }
+    }
 
-            output.value = 'Aucune réduction';
-
+    // Show and fill Apartment Preview Card
+    function showApartmentPreview(project, phase, prop, shouldUpdatePrice) {
+        if (!prop) {
+            hideApartmentPreview();
+            return;
         }
 
-    }
+        previewTitle.textContent = prop.title || ('Appartement ' + prop.reference);
+        previewRef.textContent = prop.reference || '—';
+        previewMaqRef.textContent = prop.maquette_reference || '—';
+        previewType.textContent = prop.architectural_type || prop.type_name || 'Appartement';
+        previewStatus.textContent = prop.status_name || 'Disponible';
+        previewStatus.className = 'badge ' + (prop.status_code === 'available' ? 'bg-success' : 'bg-warning text-dark');
+        previewBuilding.textContent = prop.building ? ('Bât. ' + prop.building) : 'Bâtiment standard';
 
+        // Group 1
+        specProjectName.textContent = project.label + ' (' + project.reference + ')';
+        specProjectCity.textContent = project.city || '—';
+        specPhaseName.textContent = phase.name + ' (' + (phase.reference || 'PH-' + phase.id) + ')';
+        specBuilding.textContent = prop.building || '—';
+        specFloorNumber.textContent = (prop.floor !== null ? ('Étage ' + prop.floor) : '—') + (prop.apartment_number ? (' / N° ' + prop.apartment_number) : '');
 
-    function updateReservationSection() {
+        // Group 2
+        specSurfaceHabitable.textContent = prop.surface_habitable ? (formatNumber(prop.surface_habitable) + ' m²') : (prop.surface ? (formatNumber(prop.surface) + ' m²') : '—');
+        specSurfaceTerrasse.textContent = prop.surface_terrasse ? (formatNumber(prop.surface_terrasse) + ' m²') : '—';
+        specSurfaceCadastrale.textContent = prop.surface_cadastrale ? (formatNumber(prop.surface_cadastrale) + ' m²') : '—';
 
-        const status = statusInput?.value || '';
+        let roomDetails = [];
+        if (prop.rooms) roomDetails.push(prop.rooms + ' pièces');
+        if (prop.bedrooms) roomDetails.push(prop.bedrooms + ' ch.');
+        if (prop.bathrooms) roomDetails.push(prop.bathrooms + ' sdb');
+        specRooms.textContent = roomDetails.length > 0 ? roomDetails.join(' / ') : '—';
 
-        const visible = [
-            'reservation',
-            'contrat_signe',
-            'paiement',
-            'vendu'
-        ].includes(status);
+        let orientView = [];
+        if (prop.orientation) orientView.push('Orient. ' + prop.orientation);
+        if (prop.view) orientView.push('Vue ' + prop.view);
+        specOrientationView.textContent = orientView.length > 0 ? orientView.join(' — ') : '—';
 
-        reservationSection?.classList.toggle('d-none', !visible);
+        // Group 3
+        specPrice.textContent = prop.price ? formatMoney(prop.price) : '—';
+        specMaquetteConn.textContent = prop.maquette_connection_name || 'Aucune (Saisie directe)';
+        specGesimoId.textContent = prop.id_gesimo || prop.maquette_reference || '—';
 
-        document.querySelectorAll('[data-operation]').forEach(button => {
+        // Media badges
+        specMediaBadges.innerHTML = '';
+        let hasMedia = false;
+        if (prop.t360) {
+            hasMedia = true;
+            const b = document.createElement('span');
+            b.className = 'badge bg-primary';
+            b.innerHTML = '<i class="bi bi-badge-3d me-1"></i>Visite 360°';
+            specMediaBadges.appendChild(b);
+        }
+        if (prop.has_3d) {
+            hasMedia = true;
+            const b = document.createElement('span');
+            b.className = 'badge bg-info text-dark';
+            b.innerHTML = '<i class="bi bi-box me-1"></i>3D';
+            specMediaBadges.appendChild(b);
+        }
+        if (prop.has_2d) {
+            hasMedia = true;
+            const b = document.createElement('span');
+            b.className = 'badge bg-secondary';
+            b.innerHTML = '<i class="bi bi-map me-1"></i>Plan 2D';
+            specMediaBadges.appendChild(b);
+        }
+        if (!hasMedia) {
+            specMediaBadges.innerHTML = '<span class="badge bg-light text-muted border">Aucun média 3D</span>';
+        }
 
-            button.classList.toggle(
-                'active',
-                button.dataset.operation === status
-            );
-
-        });
-
-    }
-
-
-    clientSelect?.addEventListener('change', updateClientPreview);
-
-    propertySelect?.addEventListener('change', function () {
-
-        updatePropertyPreview(true);
-
-    });
-
-    salePriceInput?.addEventListener('input', function () {
-
-        this.dataset.userEdited = 'true';
-
+        // Commercial price prefill
+        initialPriceDisplay.value = prop.price ? formatNumber(prop.price) : '';
+        if (shouldUpdatePrice || !salePriceInput.value) {
+            salePriceInput.value = prop.price || '';
+        }
         updateDiscount();
 
+        previewContainer.classList.remove('d-none');
+        updateSummary();
+    }
+
+    function hideApartmentPreview() {
+        previewContainer.classList.add('d-none');
+        initialPriceDisplay.value = '';
+        updateDiscount();
+        updateSummary();
+    }
+
+    // Client card preview
+    function updateClientPreview() {
+        const selected = clientSelect.options[clientSelect.selectedIndex];
+        if (!selected || !selected.value) {
+            buyerPreview.classList.add('d-none');
+            updateSummary();
+            return;
+        }
+
+        buyerName.textContent = selected.dataset.name || '—';
+        buyerPhone.innerHTML = '<i class="bi bi-telephone me-1"></i>' + (selected.dataset.phone || 'Non renseigné');
+        buyerEmail.innerHTML = '<i class="bi bi-envelope me-1"></i>' + (selected.dataset.email || 'Non renseigné');
+        buyerCity.innerHTML = '<i class="bi bi-geo-alt me-1"></i>' + (selected.dataset.city || (selected.dataset.address || 'Non renseigné'));
+
+        const st = selected.dataset.status;
+        buyerStatus.textContent = st === 'prospect' ? 'Prospect' : 'Client';
+        buyerStatus.className = 'badge ' + (st === 'prospect' ? 'bg-warning text-dark' : 'bg-success');
+
+        buyerPreview.classList.remove('d-none');
+        updateSummary();
+    }
+
+    // Discount / difference calculation
+    function updateDiscount() {
+        const rawInitial = parseFloat(String(initialPriceDisplay.value).replace(/\s/g, '').replace(',', '.'));
+        const rawSale = parseFloat(String(salePriceInput.value).replace(/\s/g, '').replace(',', '.'));
+
+        if (!isNaN(rawInitial) && !isNaN(rawSale) && rawInitial > 0) {
+            const diff = rawInitial - rawSale;
+            if (diff > 0) {
+                discountPreview.value = '- ' + formatMoney(diff) + ' (Remise)';
+                discountPreview.className = 'form-control bg-light text-success fw-bold';
+            } else if (diff < 0) {
+                discountPreview.value = '+ ' + formatMoney(Math.abs(diff)) + ' (Majoration)';
+                discountPreview.className = 'form-control bg-light text-danger fw-bold';
+            } else {
+                discountPreview.value = 'Prix conforme au catalogue';
+                discountPreview.className = 'form-control bg-light text-muted';
+            }
+        } else {
+            discountPreview.value = 'Aucune différence';
+            discountPreview.className = 'form-control bg-light text-muted';
+        }
+    }
+
+    // Reservation visibility toggle
+    function updateReservationSection() {
+        const st = statusSelect.value;
+        const isRes = ['reservation', 'contrat_signe', 'paiement', 'vendu'].includes(st);
+        if (isRes) {
+            reservationSection.classList.remove('d-none');
+        } else {
+            reservationSection.classList.add('d-none');
+        }
+
+        document.querySelectorAll('.operation-mode-card').forEach(card => {
+            const target = card.dataset.targetStatus;
+            if (target === 'reservation' && isRes) {
+                card.classList.add('active');
+            } else if (target === 'negociation' && !isRes) {
+                card.classList.add('active');
+            } else {
+                card.classList.remove('active');
+            }
+        });
+
+        updateSummary();
+    }
+
+    // Final summary updater
+    function updateSummary() {
+        const clientOpt = clientSelect.options[clientSelect.selectedIndex];
+        summaryClient.textContent = (clientOpt && clientOpt.value) ? clientOpt.dataset.name : 'Non sélectionné';
+
+        const pId = projectSelect.value;
+        const phId = phaseSelect.value;
+        const propId = propertySelect.value;
+
+        if (pId && phId && propId) {
+            const project = projectsData.find(p => String(p.id) === String(pId));
+            const phase = project?.phases.find(ph => String(ph.id) === String(phId));
+            const prop = phase?.properties.find(p => String(p.id) === String(propId));
+            if (prop) {
+                summaryProp.textContent = prop.reference + ' (' + project.label + ' / ' + phase.name + ')';
+            } else {
+                summaryProp.textContent = 'Bien #' + propId;
+            }
+        } else {
+            summaryProp.textContent = 'Aucun bien sélectionné';
+        }
+
+        const saleVal = parseFloat(salePriceInput.value);
+        summaryPrice.textContent = !isNaN(saleVal) && saleVal > 0 ? formatMoney(saleVal) : 'À définir';
+
+        const stOpt = statusSelect.options[statusSelect.selectedIndex];
+        summaryStatus.textContent = stOpt ? stOpt.textContent.trim() : 'Négociation';
+    }
+
+    // Event Listeners
+    projectSelect.addEventListener('change', function () {
+        selectedProjectId = this.value;
+        selectedPhaseId = '';
+        selectedPropertyId = '';
+        populatePhases(selectedProjectId, null);
     });
 
+    phaseSelect.addEventListener('change', function () {
+        selectedPhaseId = this.value;
+        selectedPropertyId = '';
+        populateProperties(selectedProjectId, selectedPhaseId, null);
+    });
+
+    propertySelect.addEventListener('change', function () {
+        selectedPropertyId = this.value;
+        const project = projectsData.find(p => String(p.id) === String(selectedProjectId));
+        const phase = project?.phases.find(ph => String(ph.id) === String(selectedPhaseId));
+        const prop = phase?.properties.find(p => String(p.id) === String(selectedPropertyId));
+        if (prop) {
+            showApartmentPreview(project, phase, prop, true);
+        } else {
+            hideApartmentPreview();
+        }
+    });
+
+    clientSelect.addEventListener('change', updateClientPreview);
+    salePriceInput.addEventListener('input', function () {
+        updateDiscount();
+        updateSummary();
+    });
+    statusSelect.addEventListener('change', updateReservationSection);
+
+    document.querySelectorAll('.operation-mode-card').forEach(card => {
+        card.addEventListener('click', function () {
+            const target = this.dataset.targetStatus;
+            statusSelect.value = target;
+            updateReservationSection();
+        });
+    });
 
     appointmentSelect?.addEventListener('change', function () {
-
-        const option = this.selectedOptions[0];
-
-        if (option?.dataset.clientId) {
-
-            clientSelect.value = option.dataset.clientId;
-
-            clientSelect.dispatchEvent(new Event('change'));
-
+        const opt = this.options[this.selectedIndex];
+        if (opt && opt.dataset.clientId) {
+            clientSelect.value = opt.dataset.clientId;
+            updateClientPreview();
         }
-
-        if (option?.dataset.propertyId) {
-
-            propertySelect.value = option.dataset.propertyId;
-
-            propertySelect.dispatchEvent(new Event('change'));
-
+        if (opt && opt.dataset.propertyId) {
+            const targetPropId = opt.dataset.propertyId;
+            for (const prj of projectsData) {
+                for (const ph of prj.phases) {
+                    const match = ph.properties.find(p => String(p.id) === String(targetPropId));
+                    if (match) {
+                        projectSelect.value = prj.id;
+                        selectedProjectId = prj.id;
+                        populatePhases(prj.id, ph.id);
+                        selectedPhaseId = ph.id;
+                        populateProperties(prj.id, ph.id, targetPropId);
+                        selectedPropertyId = targetPropId;
+                        return;
+                    }
+                }
+            }
         }
-
     });
 
-
-    document.querySelectorAll('[data-operation]').forEach(button => {
-
-        button.addEventListener('click', function () {
-
-            statusInput.value = this.dataset.operation;
-
-            updateReservationSection();
-
-        });
-
-    });
-
-
-    // Initialisation lors du chargement ou du retour après validation.
-
+    // Initial state hydration
+    if (selectedProjectId) {
+        projectSelect.value = selectedProjectId;
+        populatePhases(selectedProjectId, selectedPhaseId);
+    }
     updateClientPreview();
-    updatePropertyPreview(false);
-    updateDiscount();
     updateReservationSection();
-
+    updateSummary();
 });
-
-</script> -->
+</script>
