@@ -435,7 +435,9 @@ class ProjectApiConnectionController extends Controller
             ->orderBy('name')
             ->get();
 
-        return view('admin.maquette-api-connections.create', compact('commercials'));
+        $projects = Project::with('agents')->orderBy('label')->get();
+
+        return view('admin.maquette-api-connections.create', compact('commercials', 'projects'));
     }
 
     public function adminStore(Request $request)
@@ -443,7 +445,9 @@ class ProjectApiConnectionController extends Controller
         $this->authorize('manageAll', ProjectApiConnection::class);
 
         $validated = $request->validate([
-            'commercial_id' => ['required', 'exists:users,id'],
+            'commercial_id' => ['nullable', 'exists:users,id'],
+            'commercial_ids' => ['nullable', 'array'],
+            'commercial_ids.*' => ['exists:users,id'],
             'project_id' => ['required', 'exists:projects,id'],
             'name' => ['required', 'string', 'max:255'],
             'provider' => ['nullable', 'string', 'in:maquette'],
@@ -455,13 +459,16 @@ class ProjectApiConnectionController extends Controller
             'token' => ['nullable', 'string', 'max:500'],
         ]);
 
-        $commercial = User::findOrFail($validated['commercial_id']);
         $project = Project::findOrFail($validated['project_id']);
 
-        if (! $project->agents()->where('users.id', $commercial->id)->exists()) {
-            throw ValidationException::withMessages([
-                'project_id' => ['Le commercial sélectionné n\'est pas assigné à ce projet.'],
-            ]);
+        if ($request->boolean('sync_commercials') || $request->has('commercial_ids')) {
+            $commercialIds = array_values(array_unique(array_map('intval', $validated['commercial_ids'] ?? [])));
+            $project->agents()->sync($commercialIds);
+        } elseif (! empty($validated['commercial_id'])) {
+            $project->agents()->syncWithoutDetaching([(int) $validated['commercial_id']]);
+            $commercialIds = [(int) $validated['commercial_id']];
+        } else {
+            $commercialIds = $project->agents()->pluck('users.id')->all();
         }
 
         try {
@@ -497,7 +504,7 @@ class ProjectApiConnectionController extends Controller
 
         $this->audit('admin_project_api_connection_created', "Création centralisée de la connexion API Maquette : {$connection->name}", [
             'project_id' => $project->id,
-            'commercial_id' => $commercial->id,
+            'commercial_ids' => $commercialIds,
             'connection_id' => $connection->id,
             'connection_name' => $connection->name,
         ]);

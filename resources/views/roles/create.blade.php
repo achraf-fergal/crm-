@@ -403,6 +403,9 @@
                             'dashboard-widgets.edit' => 'Modifier les widgets',
                             'dashboard-widgets.delete' => 'Supprimer les widgets',
                             'dashboard-widgets.toggle' => 'Activer/Désactiver les widgets',
+
+                            // Espace personnel & Portail client
+                            'dashboard.my-properties.view' => 'Accéder à Mes biens',
                         ];
 
                         $categories = [
@@ -496,6 +499,13 @@
                                     'audit-logs.view',
                                     'backups.view', 'backups.create', 'backups.download', 'backups.delete',
                                     'dashboard-widgets.view', 'dashboard-widgets.create', 'dashboard-widgets.edit', 'dashboard-widgets.delete', 'dashboard-widgets.toggle',
+                                ],
+                            ],
+                            'espace_personnel' => [
+                                'title' => 'Espace personnel & Portail client',
+                                'icon' => 'bi-house-heart',
+                                'permissions' => [
+                                    'dashboard.my-properties.view',
                                 ],
                             ],
                         ];

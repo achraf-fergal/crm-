@@ -947,13 +947,13 @@ $isDark = $currentTheme === 'dark';
             </li>
             @endif
 
-            @if(auth()->user()->hasRole('Client'))
+            @can('dashboard.my-properties.view')
             <li>
                 <a class="{{ request()->routeIs('dashboard.my-properties') ? 'active' : '' }}" href="{{ route('dashboard.my-properties') }}">
                     <i class="ri-building-2-line"></i> Mes biens
                 </a>
             </li>
-            @endif
+            @endcan
 
             @if(auth()->user()->can('appointments.view') || auth()->user()->can('visit_reports.view'))
             <li class="has-submenu {{ request()->routeIs('appointments.*','visit-reports.*') ? 'open' : '' }}">
@@ -1030,15 +1030,6 @@ $isDark = $currentTheme === 'dark';
                     <i class="ri-settings-3-line"></i> Paramètres généraux
                 </a>
             </li>
-            <li>
-    <a class="{{ request()->routeIs('maquette-api.*') ? 'active' : '' }}"
-       href="{{ route('maquette-api.index') }}">
-
-        <i class="ri-box-3-line"></i>
-        <span>Maquette API</span>
-
-    </a>
-</li>
             @endif
 
             @if($canManageAllConnections)

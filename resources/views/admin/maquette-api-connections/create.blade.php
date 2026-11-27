@@ -33,45 +33,24 @@
             <form method="POST" action="{{ route('admin.maquette-api-connections.store') }}" id="create-connection-form">
                 @csrf
 
-                {{-- Étape 1 : Sélection du Commercial --}}
+                {{-- Étape 1 : Sélection du Projet --}}
                 <div class="mb-4 pb-3 border-bottom">
                     <div class="d-flex align-items-center gap-2 mb-2">
                         <span class="badge bg-primary rounded-circle px-2 py-1">1</span>
-                        <h5 class="mb-0 fs-6 fw-bold">Sélection du Commercial</h5>
-                    </div>
-                    <p class="text-muted small mb-3">Choisissez le commercial responsable du suivi du projet concerné.</p>
-
-                    <div class="row">
-                        <div class="col-md-8">
-                            <label for="commercial_id" class="form-label fw-semibold">Commercial assigné <span class="text-danger">*</span></label>
-                            <select name="commercial_id" id="commercial_id" class="form-select @error('commercial_id') is-invalid @enderror" required>
-                                <option value="">-- Sélectionner un commercial --</option>
-                                @foreach($commercials as $commercial)
-                                    <option value="{{ $commercial->id }}" @selected(old('commercial_id') == $commercial->id)>
-                                        {{ $commercial->name }} ({{ $commercial->email }}) — {{ $commercial->projects->count() }} projet(s) assigné(s)
-                                    </option>
-                                @endforeach
-                            </select>
-                            @error('commercial_id')
-                                <div class="invalid-feedback">{{ $message }}</div>
-                            @enderror
-                        </div>
-                    </div>
-                </div>
-
-                {{-- Étape 2 : Sélection du Projet --}}
-                <div class="mb-4 pb-3 border-bottom">
-                    <div class="d-flex align-items-center gap-2 mb-2">
-                        <span class="badge bg-primary rounded-circle px-2 py-1">2</span>
                         <h5 class="mb-0 fs-6 fw-bold">Sélection du Projet</h5>
                     </div>
-                    <p class="text-muted small mb-3">Seuls les projets assignés au commercial sélectionné ci-dessus sont proposés.</p>
+                    <p class="text-muted small mb-3">Choisissez le projet propriétaire de la connexion API (avec ou sans commercial assigné).</p>
 
                     <div class="row">
                         <div class="col-md-8">
                             <label for="project_id" class="form-label fw-semibold">Projet propriétaire <span class="text-danger">*</span></label>
-                            <select name="project_id" id="project_id" class="form-select @error('project_id') is-invalid @enderror" required disabled>
-                                <option value="">-- Sélectionnez d'abord un commercial --</option>
+                            <select name="project_id" id="project_id" class="form-select @error('project_id') is-invalid @enderror" required>
+                                <option value="">-- Sélectionner un projet --</option>
+                                @foreach($projects as $project)
+                                    <option value="{{ $project->id }}" @selected(old('project_id') == $project->id)>
+                                        {{ $project->label }} ({{ $project->reference }})@if($project->city) · {{ $project->city }}@endif
+                                    </option>
+                                @endforeach
                             </select>
                             <div class="form-text" id="project_help">Le projet est le propriétaire effectif de la passerelle API.</div>
                             @error('project_id')
@@ -79,6 +58,49 @@
                             @enderror
                         </div>
                     </div>
+                </div>
+
+                {{-- Étape 2 : Commerciaux assignés (optionnel) --}}
+                <div class="mb-4 pb-3 border-bottom">
+                    <div class="d-flex align-items-center gap-2 mb-2">
+                        <span class="badge bg-primary rounded-circle px-2 py-1">2</span>
+                        <h5 class="mb-0 fs-6 fw-bold">Commerciaux assignés <span class="text-muted fw-normal small">(optionnel)</span></h5>
+                    </div>
+                    <p class="text-muted small mb-3">Sélectionnez zéro, un ou plusieurs commerciaux à associer à ce projet.</p>
+
+                    <input type="hidden" name="sync_commercials" value="1">
+                    @php
+                        $oldCommercialIds = old('commercial_ids');
+                    @endphp
+                    <div class="row g-2" id="commercials-container">
+                        @forelse($commercials as $commercial)
+                            <div class="col-md-6">
+                                <div class="form-check">
+                                    <input
+                                        class="form-check-input commercial-checkbox @error('commercial_ids') is-invalid @enderror"
+                                        type="checkbox"
+                                        name="commercial_ids[]"
+                                        value="{{ $commercial->id }}"
+                                        id="commercial_{{ $commercial->id }}"
+                                        @checked(is_array($oldCommercialIds) && in_array((string) $commercial->id, array_map('strval', $oldCommercialIds), true))
+                                    >
+                                    <label class="form-check-label" for="commercial_{{ $commercial->id }}">
+                                        {{ $commercial->name }} <span class="text-muted small">({{ $commercial->email }})</span>
+                                    </label>
+                                </div>
+                            </div>
+                        @empty
+                            <div class="col-12">
+                                <span class="text-muted small">Aucun commercial disponible.</span>
+                            </div>
+                        @endforelse
+                    </div>
+                    @error('commercial_ids')
+                        <div class="invalid-feedback d-block">{{ $message }}</div>
+                    @enderror
+                    @error('commercial_ids.*')
+                        <div class="invalid-feedback d-block">{{ $message }}</div>
+                    @enderror
                 </div>
 
                 {{-- Étape 3 : Paramètres de Connexion API --}}
@@ -178,61 +200,32 @@
     </div>
 </div>
 
-{{-- Dynamic Commercial -> Project Mapping Script --}}
+{{-- Dynamic Project -> Assigned Commercials Pre-selection Script --}}
 <script>
 document.addEventListener('DOMContentLoaded', function () {
-    const commercialSelect = document.getElementById('commercial_id');
     const projectSelect = document.getElementById('project_id');
+    const checkboxes = document.querySelectorAll('.commercial-checkbox');
+    const hasOldCommercials = {{ is_array(old('commercial_ids')) ? 'true' : 'false' }};
 
-    // JSON Map of Commercial IDs to their assigned projects
-    const commercialProjects = {
-        @foreach($commercials as $c)
-            "{{ $c->id }}": [
-                @foreach($c->projects as $p)
-                    { id: {{ $p->id }}, label: "{{ addslashes($p->label) }}", reference: "{{ addslashes($p->reference) }}" },
-                @endforeach
-            ],
+    const projectAgents = {
+        @foreach($projects as $p)
+            "{{ $p->id }}": @json($p->agents->pluck('id')->map(fn($id) => (string) $id)->values()),
         @endforeach
     };
 
-    const previousProjectId = "{{ old('project_id') }}";
+    function syncCheckboxesForProject() {
+        const selectedProjectId = projectSelect.value;
+        const assignedIds = projectAgents[selectedProjectId] || [];
 
-    function updateProjects() {
-        const selectedCommercialId = commercialSelect.value;
-        projectSelect.innerHTML = '';
-
-        if (!selectedCommercialId || !commercialProjects[selectedCommercialId]) {
-            projectSelect.disabled = true;
-            projectSelect.innerHTML = '<option value="">-- Sélectionnez d\'abord un commercial --</option>';
-            return;
-        }
-
-        const projects = commercialProjects[selectedCommercialId];
-        if (projects.length === 0) {
-            projectSelect.disabled = true;
-            projectSelect.innerHTML = '<option value="">-- Aucun projet assigné à ce commercial --</option>';
-            return;
-        }
-
-        projectSelect.disabled = false;
-        projectSelect.innerHTML = '<option value="">-- Choisir un projet --</option>';
-
-        projects.forEach(function (project) {
-            const option = document.createElement('option');
-            option.value = project.id;
-            option.textContent = project.label + ' (' + project.reference + ')';
-            if (previousProjectId && previousProjectId == project.id) {
-                option.selected = true;
-            }
-            projectSelect.appendChild(option);
+        checkboxes.forEach(function (checkbox) {
+            checkbox.checked = assignedIds.includes(String(checkbox.value));
         });
     }
 
-    commercialSelect.addEventListener('change', updateProjects);
+    projectSelect.addEventListener('change', syncCheckboxesForProject);
 
-    // Initial check on load (e.g. if validation failed and old input is retained)
-    if (commercialSelect.value) {
-        updateProjects();
+    if (projectSelect.value && !hasOldCommercials) {
+        syncCheckboxesForProject();
     }
 });
 </script>

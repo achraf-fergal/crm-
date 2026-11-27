@@ -188,24 +188,44 @@ class AdminMaquetteApiConnectionTest extends TestCase
         $this->assertSame('secret-central-token', $connection->credentials['token'] ?? null);
     }
 
-    public function test_admin_store_fails_if_commercial_is_not_assigned_to_project(): void
+    public function test_admin_can_store_connection_with_zero_or_multiple_commercials(): void
     {
         $admin = $this->createAdmin();
-        $commercial = $this->createCommercial();
-        $unassignedProject = Project::factory()->create(); // Not attached to commercial
+        $commercial1 = $this->createCommercial();
+        $commercial2 = $this->createCommercial();
+        $projectWithoutCommercial = Project::factory()->create();
 
-        $payload = [
-            'commercial_id' => $commercial->id,
-            'project_id' => $unassignedProject->id,
-            'name' => 'Passerelle Invalide',
-            'base_url' => 'https://maquette.invalid.test/api',
-        ];
-
-        $response = $this->actingAs($admin)->post(route('admin.maquette-api-connections.store'), $payload);
-        $response->assertSessionHasErrors('project_id');
-        $this->assertDatabaseMissing('project_api_connections', [
-            'name' => 'Passerelle Invalide',
+        // 1. Store connection with zero commercials
+        $responseZero = $this->actingAs($admin)->post(route('admin.maquette-api-connections.store'), [
+            'project_id' => $projectWithoutCommercial->id,
+            'sync_commercials' => '1',
+            'name' => 'Passerelle Sans Commercial',
+            'base_url' => 'https://maquette.zero.test/api',
         ]);
+        $responseZero->assertRedirect(route('admin.maquette-api-connections.index'));
+        $this->assertDatabaseHas('project_api_connections', [
+            'project_id' => $projectWithoutCommercial->id,
+            'name' => 'Passerelle Sans Commercial',
+        ]);
+        $this->assertCount(0, $projectWithoutCommercial->fresh()->agents);
+
+        // 2. Store connection with multiple commercials
+        $responseMulti = $this->actingAs($admin)->post(route('admin.maquette-api-connections.store'), [
+            'project_id' => $projectWithoutCommercial->id,
+            'sync_commercials' => '1',
+            'commercial_ids' => [$commercial1->id, $commercial2->id],
+            'name' => 'Passerelle Multi Commerciaux',
+            'base_url' => 'https://maquette.multi.test/api',
+        ]);
+        $responseMulti->assertRedirect(route('admin.maquette-api-connections.index'));
+        $this->assertDatabaseHas('project_api_connections', [
+            'project_id' => $projectWithoutCommercial->id,
+            'name' => 'Passerelle Multi Commerciaux',
+        ]);
+        $this->assertEqualsCanonicalizing(
+            [$commercial1->id, $commercial2->id],
+            $projectWithoutCommercial->fresh()->agents->pluck('id')->all()
+        );
     }
 
     public function test_admin_can_filter_connections(): void

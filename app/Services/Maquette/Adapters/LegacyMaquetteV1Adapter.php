@@ -449,8 +449,11 @@ class LegacyMaquetteV1Adapter implements MaquetteConnectorInterface
             ];
         }
 
-        // A connection is healthy only when its configured sample can be read
-        // and belongs to the expected external project.
+        // Optional deep validation: if a sample apartment reference and an
+        // external project reference are both configured, verify that the
+        // sample can actually be read and belongs to the expected project.
+        // When neither is configured, the connection is considered healthy as
+        // long as the server responded above.
         $sampleRef = $sampleApartmentId ?: $connection->sample_apartment_reference;
         $details = [
             'sample_reference_tested' => $sampleRef,
@@ -459,11 +462,7 @@ class LegacyMaquetteV1Adapter implements MaquetteConnectorInterface
         ];
 
         $sampleError = null;
-        if (blank($sampleRef)) {
-            $sampleError = 'Aucune référence d’appartement de test n’est configurée.';
-        } elseif (blank($connection->external_project_reference)) {
-            $sampleError = 'Aucune référence de projet Maquette attendue n’est configurée.';
-        } else {
+        if (filled($sampleRef) && filled($connection->external_project_reference)) {
             try {
                 $apartment = $this->fetchApartmentNonStrict((string) $sampleRef, $connection);
                 $details['apartment_fetched'] = $apartment !== null;

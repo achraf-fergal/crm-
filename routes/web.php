@@ -46,7 +46,6 @@ use App\Http\Controllers\VisitReportController;
 use App\Http\Controllers\MockMaquetteController;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Public\MaquetteController as PublicMaquetteController;
-use App\Http\Controllers\MaquetteApiSettingsController;
 use App\Http\Controllers\Public\AcquisitionRequestController
     as PublicAcquisitionRequestController;
 use App\Http\Controllers\ProjectApiConnectionController;
@@ -200,23 +199,23 @@ Route::post('/demande-visite', [PublicInquiryController::class, 'store'])
 */
 
 Route::get('/dashboard/mes-biens', [DashboardController::class, 'myProperties'])
-    ->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance'])
+    ->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance', 'permission:dashboard.my-properties.view'])
     ->name('dashboard.my-properties');
 
 Route::get('/dashboard/mes-biens/{property}/download-pdf', [DashboardController::class, 'downloadCartoushPdf'])
-    ->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance'])
+    ->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance', 'permission:dashboard.my-properties.view'])
     ->name('dashboard.my-properties.download-pdf');
 
 Route::get('/dashboard/mes-biens/{transaction}/projet-contrat', [DashboardController::class, 'downloadContractDraftPdf'])
-    ->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance'])
+    ->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance', 'permission:dashboard.my-properties.view'])
     ->name('dashboard.my-properties.contract-draft');
 
 Route::get('/dashboard/mes-biens/demande/{inquiry}/projet-contrat', [DashboardController::class, 'downloadInquiryContractDraftPdf'])
-    ->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance'])
+    ->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance', 'permission:dashboard.my-properties.view'])
     ->name('dashboard.my-properties.inquiry-contract-draft');
 
 Route::get('/dashboard/mes-biens/{transaction}/contrat-signe', [DashboardController::class, 'downloadSignedContract'])
-    ->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance'])
+    ->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance', 'permission:dashboard.my-properties.view'])
     ->name('dashboard.my-properties.signed-contract');
 
 Route::get('/dashboard', [DashboardController::class, 'index'])
@@ -296,20 +295,6 @@ Route::middleware(['auth', 'account.active', 'mfa', 'maintenance'])->group(funct
     | Audit Logs
     |--------------------------------------------------------------------------
     */
-Route::get('/maquette-api', [
-    MaquetteApiSettingsController::class,
-    'index'
-])
-    ->middleware('permission:settings.view')
-    ->name('maquette-api.index');
-
-Route::put('/maquette-api', [
-    MaquetteApiSettingsController::class,
-    'update'
-])
-    ->middleware('permission:settings.edit')
-    ->name('maquette-api.update');
-    
     Route::get('users/logs', [AuditLogController::class, 'index'])
         ->name('users.logs');
 

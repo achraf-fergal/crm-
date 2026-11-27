@@ -184,7 +184,12 @@ class DashboardController extends Controller
             })
             ->exists();
 
-        if (! $hasInquiry && ! $user->hasAnyRole(['Super Administrateur', 'Administrateur', 'Commercial'])) {
+        $isAdmin = $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
+        $isAssignedCommercial = $user->hasRole('Commercial') && (
+            $property->phase?->project?->agents()->where('users.id', $user->id)->exists()
+        );
+
+        if (! $hasInquiry && ! $isAdmin && ! $isAssignedCommercial) {
             abort(403, 'Accès non autorisé à ce document.');
         }
 
@@ -239,9 +244,13 @@ class DashboardController extends Controller
 
         // Sécurité stricte : vérifier que la transaction appartient bien au client connecté
         $isOwner = $client && (int) $transaction->client_id === (int) $client->id;
-        $isStaff = $user->hasAnyRole(['Super Administrateur', 'Administrateur', 'Commercial']);
+        $isAdmin = $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
+        $isAssignedCommercial = $user->hasRole('Commercial') && (
+            (int) $transaction->user_id === (int) $user->id ||
+            $transaction->property?->phase?->project?->agents()->where('users.id', $user->id)->exists()
+        );
 
-        if (! $isOwner && ! $isStaff) {
+        if (! $isOwner && ! $isAdmin && ! $isAssignedCommercial) {
             abort(403, 'Accès non autorisé à cette transaction.');
         }
 
@@ -438,9 +447,13 @@ class DashboardController extends Controller
         $client = $user->client ?? Client::where('user_id', $user->id)->first();
 
         $isOwner = $client && (int) $transaction->client_id === (int) $client->id;
-        $isStaff = $user->hasAnyRole(['Super Administrateur', 'Administrateur', 'Commercial']);
+        $isAdmin = $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
+        $isAssignedCommercial = $user->hasRole('Commercial') && (
+            (int) $transaction->user_id === (int) $user->id ||
+            $transaction->property?->phase?->project?->agents()->where('users.id', $user->id)->exists()
+        );
 
-        if (! $isOwner && ! $isStaff) {
+        if (! $isOwner && ! $isAdmin && ! $isAssignedCommercial) {
             abort(403, 'Accès non autorisé à cette transaction.');
         }
 
@@ -475,9 +488,13 @@ class DashboardController extends Controller
 
         $isOwner = ($client && (int) $inquiry->client_id === (int) $client->id)
             || (($inquiry->details['account']['user_id'] ?? null) == $user->id);
-        $isStaff = $user->hasAnyRole(['Super Administrateur', 'Administrateur', 'Commercial']);
+        $isAdmin = $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
+        $isAssignedCommercial = $user->hasRole('Commercial') && (
+            (int) $inquiry->user_id === (int) $user->id ||
+            $inquiry->property?->phase?->project?->agents()->where('users.id', $user->id)->exists()
+        );
 
-        if (! $isOwner && ! $isStaff) {
+        if (! $isOwner && ! $isAdmin && ! $isAssignedCommercial) {
             abort(403, 'Accès non autorisé à cette demande.');
         }
 
