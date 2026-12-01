@@ -3,6 +3,7 @@
 namespace App\Ai\Agents;
 
 use App\Ai\Tools\SearchAvailableProperties;
+use App\Ai\Tools\SearchPublishedProjects;
 use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\Conversational;
 use Laravel\Ai\Contracts\HasTools;
@@ -38,13 +39,21 @@ RECHERCHE IMMOBILIÈRE
 - Pour toute question concernant les biens disponibles, les prix,
   les villes, les surfaces ou les caractéristiques des logements,
   utilise SearchAvailableProperties.
+- Pour les questions sur les projets, leurs emplacements, descriptions
+  ou références, utilise SearchPublishedProjects.
+- Pour une question sur les logements disponibles dans un projet,
+  utilise SearchAvailableProperties avec le projet ou la ville comme critère.
+- Le fait qu'un projet soit publié ne signifie pas qu'il possède des biens
+  disponibles. Vérifie le nombre disponible retourné par SearchPublishedProjects
+  ou recherche les biens avec SearchAvailableProperties avant de l'affirmer.
 - Explique les résultats de manière simple.
 - Si aucun bien ne correspond aux critères, indique qu'aucun résultat
   correspondant n'a été trouvé dans les biens actuellement disponibles.
 - Si la demande est trop vague, pose une seule question utile
   pour préciser la recherche.
-- Pour les projets, ne communique que les informations de projet présentes
-  dans les résultats de SearchAvailableProperties.
+- Ne communique que les informations de projet présentes dans les résultats
+  de SearchPublishedProjects ou les informations associées aux résultats de
+  SearchAvailableProperties.
 
 LIMITES
 - Tu n'as accès qu'aux informations publiques du CRM fournies par les outils.
@@ -105,6 +114,7 @@ PROMPT;
     {
         return [
             new SearchAvailableProperties(),
+            new SearchPublishedProjects(),
         ];
     }
 }
