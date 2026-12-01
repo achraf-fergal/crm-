@@ -29,11 +29,15 @@ class PublicProjectSearchService
                 'id', 'reference', 'label', 'city', 'address',
                 'description', 'opening_date',
             ])
-            ->withCount([
-                'phases as available_properties_count' => fn (Builder $phases) => $phases
-                    ->whereHas('properties', fn (Builder $properties) => $properties
-                        ->published()
-                        ->available()),
+            ->with([
+                'phases' => fn ($phases) => $phases
+                    ->published()
+                    ->select(['id', 'project_id'])
+                    ->withCount([
+                        'properties' => fn (Builder $properties) => $properties
+                            ->published()
+                            ->available(),
+                    ]),
             ]);
 
         if (filled($criteria['city'] ?? null)) {
@@ -101,9 +105,13 @@ class PublicProjectSearchService
     /** @return array<string, mixed> */
     private function toPublicData(Project $project): array
     {
+        $availablePropertiesCount = $project->phases->sum(
+            fn ($phase): int => (int) $phase->properties_count
+        );
         $reference = trim((string) $project->reference);
-        $safeReference = $reference !== ''
-            && Project::query()->published()->where('reference', $reference)->count() === 1;
+        // The projects migration enforces a unique reference, which is the
+        // required parameter for the public project detail route.
+        $safeReference = $reference !== '';
 
         return [
             'reference' => $reference !== '' ? $reference : null,
@@ -114,7 +122,7 @@ class PublicProjectSearchService
                 ? Str::limit(trim(strip_tags($project->description)), 1000)
                 : null,
             'opening_date' => $project->opening_date?->toDateString(),
-            'available_properties_count' => (int) $project->available_properties_count,
+            'available_properties_count' => $availablePropertiesCount,
             'url' => $safeReference
                 ? route('public.projects.show', ['reference' => $reference])
                 : null,

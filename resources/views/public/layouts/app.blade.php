@@ -585,5 +585,7 @@
         </div>
     </footer>
 
+    @include('public.components.chatbot-widget')
+
 </body>
 </html>

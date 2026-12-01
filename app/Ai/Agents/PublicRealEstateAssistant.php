@@ -98,9 +98,15 @@ PROMPT;
             }
 
             $role = $item['role'] ?? null;
-            $content = mb_substr(trim((string) ($item['content'] ?? '')), 0, 4000);
+            $content = $item['content'] ?? null;
 
-            if (! in_array($role, ['user', 'assistant'], true) || $content === '') {
+            if (! in_array($role, ['user', 'assistant'], true) || ! is_string($content)) {
+                continue;
+            }
+
+            $content = mb_substr(trim($content), 0, 4000);
+
+            if ($content === '') {
                 continue;
             }
 

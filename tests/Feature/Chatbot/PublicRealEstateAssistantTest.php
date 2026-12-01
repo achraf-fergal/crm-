@@ -45,4 +45,21 @@ class PublicRealEstateAssistantTest extends TestCase
         $this->assertSame('Réponse simulée.', $response->text);
         PublicRealEstateAssistant::assertPromptedTimes(1);
     }
+
+    public function test_agent_messages_ignore_invalid_roles_and_non_string_content(): void
+    {
+        session(['public_chatbot.history' => [
+            ['role' => 'user', 'content' => 'Texte valide'],
+            ['role' => 'tool', 'content' => 'Rôle invalide'],
+            ['role' => 'assistant', 'content' => ['contenu' => 'invalide']],
+            ['role' => 'user', 'content' => '   '],
+            ['role' => 'assistant', 'content' => null],
+        ]]);
+
+        $messages = iterator_to_array((new PublicRealEstateAssistant)->messages());
+
+        $this->assertCount(1, $messages);
+        $this->assertSame('user', $messages[0]->role->value);
+        $this->assertSame('Texte valide', $messages[0]->content);
+    }
 }

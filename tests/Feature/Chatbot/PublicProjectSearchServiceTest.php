@@ -22,6 +22,8 @@ class PublicProjectSearchServiceTest extends TestCase
 
     private PropertyStatus $reserved;
 
+    private PropertyStatus $sold;
+
     private PropertyType $type;
 
     protected function setUp(): void
@@ -30,6 +32,7 @@ class PublicProjectSearchServiceTest extends TestCase
 
         $this->available = PropertyStatus::factory()->available()->create();
         $this->reserved = PropertyStatus::factory()->reserved()->create();
+        $this->sold = PropertyStatus::factory()->sold()->create();
         $this->type = PropertyType::factory()->create(['name' => 'Appartement']);
     }
 
@@ -69,19 +72,28 @@ class PublicProjectSearchServiceTest extends TestCase
     public function test_counts_only_published_and_available_properties_and_keeps_zero_count_projects(): void
     {
         $project = $this->project();
-        $phase = $this->phase($project);
-        $this->property($phase);
-        $this->property($phase, ['is_published' => false]);
-        $this->property($phase, ['property_status_id' => $this->reserved->id]);
-        $this->property($phase, ['published_at' => now()->addDay()]);
-        $this->property($phase, [], ['is_published' => false]);
+        $firstPhase = $this->phase($project);
+        $secondPhase = $this->phase($project);
+
+        foreach (range(1, 4) as $_) {
+            $this->property($firstPhase);
+        }
+        foreach (range(1, 3) as $_) {
+            $this->property($secondPhase);
+        }
+
+        $this->property($firstPhase, ['property_status_id' => $this->reserved->id]);
+        $this->property($firstPhase, ['property_status_id' => $this->sold->id]);
+        $this->property($firstPhase, ['is_published' => false]);
+        $this->property($firstPhase, ['published_at' => now()->addDay()]);
+        $this->property($firstPhase, [], ['is_published' => false]);
 
         $zeroProject = $this->project(['reference' => 'PRJ-ZERO']);
         $results = app(PublicProjectSearchService::class)->search();
         $projectResult = collect($results)->firstWhere('reference', $project->reference);
         $zeroResult = collect($results)->firstWhere('reference', $zeroProject->reference);
 
-        $this->assertSame(1, $projectResult['available_properties_count']);
+        $this->assertSame(7, $projectResult['available_properties_count']);
         $this->assertSame(0, $zeroResult['available_properties_count']);
     }
 

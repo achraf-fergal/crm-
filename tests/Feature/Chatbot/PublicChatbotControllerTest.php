@@ -53,6 +53,7 @@ class PublicChatbotControllerTest extends TestCase
 
         $this->withSession(['public_chatbot' => [
             'history' => [['role' => 'assistant', 'content' => 'Ancienne réponse.']],
+            'last_activity_at' => now()->timestamp,
         ]])->postJson(route('public.chatbot.message'), ['message' => 'Message actuel unique.'])
             ->assertOk();
 
@@ -69,7 +70,10 @@ class PublicChatbotControllerTest extends TestCase
 
         PublicRealEstateAssistant::fake(['Nouvelle réponse.']);
 
-        $this->withSession(['public_chatbot' => ['history' => $history]])
+        $this->withSession(['public_chatbot' => [
+            'history' => $history,
+            'last_activity_at' => now()->timestamp,
+        ]])
             ->postJson(route('public.chatbot.message'), ['message' => 'Nouvelle question.'])
             ->assertOk();
 
@@ -102,6 +106,7 @@ class PublicChatbotControllerTest extends TestCase
 
         $response = $this->withSession(['public_chatbot' => [
             'history' => [['role' => 'user', 'content' => 'Avant erreur']],
+            'last_activity_at' => now()->timestamp,
             'other' => 'keep',
         ]])->postJson(route('public.chatbot.message'), ['message' => 'Question en erreur.']);
 
@@ -109,7 +114,53 @@ class PublicChatbotControllerTest extends TestCase
             ->assertJsonPath('success', false)
             ->assertJsonMissing(['message' => 'private provider token and stack trace']);
         $this->assertSame([['role' => 'user', 'content' => 'Avant erreur']], session('public_chatbot.history'));
+        $this->assertSame(now()->timestamp, session('public_chatbot.last_activity_at'));
         $this->assertSame('keep', session('public_chatbot.other'));
+    }
+
+    public function test_unexpired_history_is_sent_as_context_and_activity_timestamp_is_refreshed(): void
+    {
+        $observedContext = null;
+        PublicRealEstateAssistant::fake(function () use (&$observedContext): string {
+            $observedContext = collect((new PublicRealEstateAssistant)->messages())
+                ->map(fn ($message): array => [$message->role->value, $message->content])
+                ->all();
+
+            return 'Réponse récente.';
+        });
+
+        $this->withSession(['public_chatbot' => [
+            'history' => [['role' => 'user', 'content' => 'Contexte valide.']],
+            'last_activity_at' => now()->subMinutes(29)->timestamp,
+        ]])->postJson(route('public.chatbot.message'), ['message' => 'Question suivante.'])
+            ->assertOk();
+
+        $this->assertSame([['user', 'Contexte valide.']], $observedContext);
+        $this->assertGreaterThanOrEqual(now()->subSecond()->timestamp, session('public_chatbot.last_activity_at'));
+    }
+
+    public function test_expired_history_is_cleared_before_prompt_and_not_sent_to_the_agent(): void
+    {
+        $observedContext = null;
+        PublicRealEstateAssistant::fake(function () use (&$observedContext): string {
+            $observedContext = collect((new PublicRealEstateAssistant)->messages())
+                ->map(fn ($message): array => [$message->role->value, $message->content])
+                ->all();
+
+            return 'Nouveau départ.';
+        });
+
+        $this->withSession(['public_chatbot' => [
+            'history' => [['role' => 'assistant', 'content' => 'Contexte périmé.']],
+            'last_activity_at' => now()->subMinutes(31)->timestamp,
+        ]])->postJson(route('public.chatbot.message'), ['message' => 'Nouvelle question.'])
+            ->assertOk();
+
+        $this->assertSame([], $observedContext);
+        $this->assertSame([
+            ['role' => 'user', 'content' => 'Nouvelle question.'],
+            ['role' => 'assistant', 'content' => 'Nouveau départ.'],
+        ], session('public_chatbot.history'));
     }
 
     public function test_reset_removes_only_the_chatbot_history(): void
@@ -117,6 +168,7 @@ class PublicChatbotControllerTest extends TestCase
         $this->withSession([
             'public_chatbot' => [
                 'history' => [['role' => 'user', 'content' => 'À effacer']],
+                'last_activity_at' => now()->timestamp,
                 'preference' => 'keep',
             ],
             'unrelated' => 'keep',
@@ -125,6 +177,7 @@ class PublicChatbotControllerTest extends TestCase
             ->assertJsonPath('success', true);
 
         $this->assertNull(session('public_chatbot.history'));
+        $this->assertNull(session('public_chatbot.last_activity_at'));
         $this->assertSame('keep', session('public_chatbot.preference'));
         $this->assertSame('keep', session('unrelated'));
     }

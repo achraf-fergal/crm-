@@ -32,7 +32,18 @@ class ChatbotController extends Controller
         }
 
         $message = $validator->validated()['message'];
-        $history = $this->normalizedHistory($request->session()->get('public_chatbot.history', []));
+        $session = $request->session();
+        $ttlSeconds = max(1, (int) config('chatbot.session.ttl_minutes', 30)) * 60;
+        $lastActivityAt = $session->get('public_chatbot.last_activity_at');
+        $isExpired = ! is_numeric($lastActivityAt)
+            || now()->timestamp - (int) $lastActivityAt > $ttlSeconds;
+
+        if ($isExpired) {
+            $session->forget(['public_chatbot.history', 'public_chatbot.last_activity_at']);
+            $history = [];
+        } else {
+            $history = $this->normalizedHistory($session->get('public_chatbot.history', []));
+        }
 
         try {
             // The agent reads session history. Save the current user turn only after
@@ -54,7 +65,8 @@ class ChatbotController extends Controller
         $history[] = ['role' => 'user', 'content' => mb_substr($message, 0, 4000)];
         $history[] = ['role' => 'assistant', 'content' => mb_substr($answer, 0, 4000)];
 
-        $request->session()->put('public_chatbot.history', array_slice($history, -12));
+        $session->put('public_chatbot.history', array_slice($history, -12));
+        $session->put('public_chatbot.last_activity_at', now()->timestamp);
 
         return response()->json([
             'success' => true,
@@ -64,7 +76,10 @@ class ChatbotController extends Controller
 
     public function reset(Request $request): JsonResponse
     {
-        $request->session()->forget('public_chatbot.history');
+        $request->session()->forget([
+            'public_chatbot.history',
+            'public_chatbot.last_activity_at',
+        ]);
 
         return response()->json([
             'success' => true,

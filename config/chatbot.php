@@ -1,6 +1,10 @@
 <?php
 
 return [
+    'session' => [
+        'ttl_minutes' => (int) env('CHATBOT_SESSION_TTL_MINUTES', 30),
+    ],
+
     'property_search' => [
         'max_results' => (int) env('CHATBOT_PROPERTY_SEARCH_MAX_RESULTS', 5),
     
