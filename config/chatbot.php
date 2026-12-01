@@ -9,4 +9,8 @@ return [
             200
         ),
     ],
+
+    'project_search' => [
+        'max_results' => (int) env('CHATBOT_PROJECT_SEARCH_MAX_RESULTS', 5),
+    ],
 ];

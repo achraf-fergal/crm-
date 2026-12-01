@@ -90,12 +90,50 @@ class PublicPropertySearchService
             'min_surface' => '>=',
             'max_surface' => '<=',
         ] as $key => $operator) {
-            if (isset($criteria[$key])) {
-                $query->whereRaw(
-                    "{$effectiveSurfaceSql} {$operator} ?",
-                    [$criteria[$key]]
-                );
+            if (! isset($criteria[$key])) {
+                continue;
             }
+        
+            $surface = $criteria[$key];
+        
+            $query->where(
+                function (Builder $surfaceQuery) use (
+                    $operator,
+                    $surface
+                ): void {
+                    // Prefer the habitable surface when it is positive.
+                    $surfaceQuery->where(
+                        function (Builder $habitable) use (
+                            $operator,
+                            $surface
+                        ): void {
+                            $habitable
+                                ->whereNotNull('surface_habitable')
+                                ->where('surface_habitable', '>', 0)
+                                ->where(
+                                    'surface_habitable',
+                                    $operator,
+                                    $surface
+                                );
+                        });
+        
+                    // Otherwise use the main property surface.
+                    $surfaceQuery->orWhere(
+                        function (Builder $main) use (
+                            $operator,
+                            $surface
+                        ): void {
+                            $main->where(
+                                function (Builder $missing) {
+                                    $missing
+                                        ->whereNull('surface_habitable')
+                                        ->orWhere('surface_habitable', '<=', 0);
+                                }
+                            )->where('surface', $operator, $surface);
+                        }
+                    );
+                }
+            );
         }
 
         // JSON filtering is deliberately done after the indexed/public SQL filters. The
@@ -171,12 +209,12 @@ class PublicPropertySearchService
 
         // Recheck publication and availability immediately before exposing details.
         $publicIds = Property::query()
-            ->published()
-            ->available()
-            ->whereKey($matches->modelKeys())
-            ->pluck('id')
-            ->map(fn ($id): int => (int) $id)
-            ->all();
+        ->published()
+        ->available()
+        ->whereKey($matches->pluck('id')->all())
+        ->pluck('id')
+        ->map(fn ($id): int => (int) $id)
+        ->all();
 
         $matches = $matches->whereIn('id', $publicIds)->values();
         $urls = $this->publicUrlsFor($matches->all());
