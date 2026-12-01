@@ -1,0 +1,231 @@
+<?php
+
+namespace Tests\Feature\Chatbot;
+
+use App\Ai\Tools\SearchAvailableProperties;
+use App\Models\Phase;
+use App\Models\Project;
+use App\Models\Property;
+use App\Models\PropertyStatus;
+use App\Models\PropertyType;
+use App\Services\Chatbot\PublicPropertySearchService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Validation\ValidationException;
+use Laravel\Ai\Tools\Request;
+use Tests\TestCase;
+
+class PublicPropertySearchServiceTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private PropertyStatus $available;
+
+    private PropertyStatus $reserved;
+
+    private PropertyStatus $sold;
+
+    private PropertyType $apartmentType;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->available = PropertyStatus::factory()->available()->create();
+        $this->reserved = PropertyStatus::factory()->reserved()->create();
+        $this->sold = PropertyStatus::factory()->sold()->create();
+        $this->apartmentType = PropertyType::factory()->create(['name' => 'Appartement']);
+    }
+
+    public function test_search_returns_only_published_and_available_properties(): void
+    {
+        $available = $this->property();
+        $this->property(['is_published' => false]);
+        $this->property(['property_status_id' => $this->reserved->id]);
+        $this->property(['property_status_id' => $this->sold->id]);
+
+        $results = app(PublicPropertySearchService::class)->search();
+
+        $this->assertSame([$available->reference], array_column($results, 'reference'));
+        $this->assertSame('available', $results[0]['availability']);
+    }
+
+    public function test_search_filters_city_type_price_and_surface(): void
+    {
+        $match = $this->property(['price' => 250000, 'surface' => 80]);
+        $lyon = $this->property(['city' => 'Lyon', 'price' => 250000, 'surface' => 80]);
+        $expensive = $this->property(['city' => 'Nice', 'price' => 500000, 'surface' => 80]);
+        $house = $this->property(['city' => 'Nice', 'type' => 'Maison', 'price' => 250000, 'surface' => 80]);
+
+        $service = app(PublicPropertySearchService::class);
+        $cityResults = array_column($service->search(['city' => 'Nice']), 'reference');
+        $this->assertContains($match->reference, $cityResults);
+        $this->assertNotContains($lyon->reference, $cityResults);
+        $this->assertNotContains($house->reference, array_column($service->search([
+            'city' => 'Nice', 'property_type' => 'Appartement',
+        ]), 'reference'));
+        $this->assertContains($expensive->reference, $cityResults);
+        $this->assertContains($match->reference, array_column($service->search([
+            'min_price' => 200000, 'max_price' => 300000,
+        ]), 'reference'));
+        $this->assertContains($match->reference, array_column($service->search(['min_surface' => 70]), 'reference'));
+        $this->assertContains($match->reference, array_column($service->search(['max_surface' => 90]), 'reference'));
+
+        $results = app(PublicPropertySearchService::class)->search([
+            'city' => 'Nice', 'property_type' => 'Appartement',
+            'min_price' => 200000, 'max_price' => 300000,
+            'min_surface' => 70, 'max_surface' => 90,
+        ]);
+
+        $this->assertSame([$match->reference], array_column($results, 'reference'));
+    }
+
+    public function test_search_filters_confirmed_dynamic_fields_and_handles_typed_values(): void
+    {
+        $match = $this->property(['dynamic_fields' => [
+            'Nombre de chambres' => '2',
+            'Nombre de salles de bain' => 1,
+            'Balcon' => true,
+            'Surface terrasse' => '18',
+            "\u{00C9}tage" => '3',
+        ]]);
+        $this->property(['dynamic_fields' => [
+            'Nombre de chambres' => 2,
+            'Nombre de salles de bain' => 1,
+            'Balcon' => false,
+            'Surface terrasse' => 24,
+        ]]);
+        $this->property(['dynamic_fields' => ['Surface terrasse' => null]]);
+
+        $results = app(PublicPropertySearchService::class)->search([
+            'bedrooms' => 2, 'bathrooms' => 1, 'balcony' => true,
+            'min_terrace_surface' => 15,
+        ]);
+
+        $this->assertSame([$match->reference], array_column($results, 'reference'));
+        $this->assertSame(2.0, $results[0]['bedrooms']);
+        $this->assertSame(1.0, $results[0]['bathrooms']);
+        $this->assertTrue($results[0]['balcony']);
+        $this->assertSame(18.0, $results[0]['terrace_m2']);
+        $this->assertSame(3.0, $results[0]['floor']);
+    }
+
+    public function test_missing_dynamic_fields_are_null_and_do_not_match_dynamic_filters(): void
+    {
+        $property = $this->property(['dynamic_fields' => null]);
+
+        $all = app(PublicPropertySearchService::class)->search();
+        $filtered = app(PublicPropertySearchService::class)->search(['bedrooms' => 2]);
+
+        $this->assertSame($property->reference, $all[0]['reference']);
+        $this->assertNull($all[0]['bedrooms']);
+        $this->assertSame([], $filtered);
+    }
+
+    public function test_search_returns_empty_results_and_caps_limit(): void
+    {
+        $this->assertSame([], app(PublicPropertySearchService::class)->search(['city' => 'Absentia']));
+
+        $expected = [];
+        for ($index = 0; $index < 7; $index++) {
+            $expected[] = $this->property(['reference' => 'NICE-'.$index])->reference;
+        }
+
+        $results = app(PublicPropertySearchService::class)->search(['limit' => 5]);
+        $this->assertCount(5, $results);
+        $this->assertSame(array_slice($expected, 0, 5), array_column($results, 'reference'));
+    }
+
+    public function test_public_page_links_use_project_context_when_references_repeat(): void
+    {
+        $first = $this->property(['reference' => 'SAME-REF']);
+        $second = $this->property(['reference' => 'SAME-REF']);
+
+        $results = app(PublicPropertySearchService::class)->search();
+
+        $firstResult = collect($results)->firstWhere('reference', $first->reference);
+        $secondResult = collect($results)->last();
+        $this->assertStringContainsString('project=PROJECT-', $firstResult['url']);
+        $this->assertStringContainsString('project=PROJECT-', $secondResult['url']);
+        $this->assertNotSame($firstResult['url'], $secondResult['url']);
+    }
+
+    public function test_search_rejects_invalid_ranges(): void
+    {
+        $this->expectException(ValidationException::class);
+
+        app(PublicPropertySearchService::class)->search(['min_price' => 300000, 'max_price' => 200000]);
+    }
+
+    public function test_ai_tool_returns_only_public_fields_and_does_not_write(): void
+    {
+        $property = $this->property([
+            'dynamic_fields' => ['Nombre de chambres' => 2, 'Nombre de salles de bain' => 1],
+            'description' => 'Public description',
+        ]);
+        $before = Property::count();
+
+        $json = (new SearchAvailableProperties)->handle(new Request(['city' => 'Nice', 'bedrooms' => 2]));
+        $payload = json_decode((string) $json, true, flags: JSON_THROW_ON_ERROR);
+
+        $this->assertSame(1, $payload['result_count']);
+        $this->assertSame($property->reference, $payload['properties'][0]['reference']);
+        $this->assertSame([
+            'reference', 'title', 'property_type', 'project', 'price', 'surface_m2',
+            'bedrooms', 'bathrooms', 'balcony', 'terrace_m2', 'building',
+            'apartment_number', 'floor', 'description', 'availability', 'url',
+        ], array_keys($payload['properties'][0]));
+        $this->assertSame($before, Property::count());
+    }
+
+    public function test_ai_tool_rejects_invalid_ranges_and_returns_explicit_empty_result(): void
+    {
+        $tool = new SearchAvailableProperties;
+        $invalid = json_decode((string) $tool->handle(new Request([
+            'min_surface' => 100, 'max_surface' => 50,
+        ])), true, flags: JSON_THROW_ON_ERROR);
+        $empty = json_decode((string) $tool->handle(new Request(['city' => 'Absentia'])), true, flags: JSON_THROW_ON_ERROR);
+
+        $this->assertSame('invalid_criteria', $invalid['error']);
+        $this->assertSame(0, $invalid['result_count']);
+        $this->assertSame(0, $empty['result_count']);
+        $this->assertSame([], $empty['properties']);
+    }
+
+    private function property(array $overrides = []): Property
+    {
+        $city = $overrides['city'] ?? 'Nice';
+        unset($overrides['city']);
+
+        $project = Project::factory()->create([
+            'reference' => 'PROJECT-'.fake()->unique()->numerify('####'),
+            'label' => 'Programme Nice',
+            'city' => $city,
+            'address' => '1 rue du CRM',
+            'status' => true,
+            'is_published' => true,
+        ]);
+        $phase = Phase::factory()->create([
+            'project_id' => $project->id,
+            'status' => true,
+            'is_published' => true,
+        ]);
+
+        $type = ($overrides['type'] ?? null) === 'Maison'
+            ? PropertyType::factory()->create(['name' => 'Maison'])
+            : $this->apartmentType;
+        unset($overrides['type']);
+
+        return Property::factory()->create(array_merge([
+            'phase_id' => $phase->id,
+            'property_type_id' => $type->id,
+            'property_status_id' => $this->available->id,
+            'reference' => 'PROP-'.fake()->unique()->numerify('####'),
+            'price' => 250000,
+            'surface' => 80,
+            'surface_habitable' => 80,
+            'dynamic_fields' => [],
+            'is_published' => true,
+            'published_at' => null,
+        ], $overrides));
+    }
+}

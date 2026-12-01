@@ -1,0 +1,371 @@
+<?php
+
+namespace App\Services\Chatbot;
+
+use App\Models\Property;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
+
+class PublicPropertySearchService
+{
+    private const DYNAMIC_KEYS = [
+        'bedrooms' => 'Nombre de chambres',
+        'bathrooms' => 'Nombre de salles de bain',
+        'balcony' => 'Balcon',
+        'terrace' => 'Surface terrasse',
+    ];
+
+    /**
+     * Search CRM properties that are publicly published and currently available.
+     *
+     * @param  array<string, mixed>  $criteria
+     * @return array<int, array<string, mixed>>
+     *
+     * @throws ValidationException
+     */
+    public function search(array $criteria = []): array
+    {
+        $criteria = $this->validateCriteria($criteria);
+        $limit = min(
+            5,
+            max(1, (int) config('chatbot.property_search.max_results', 5)),
+            (int) ($criteria['limit'] ?? config('chatbot.property_search.max_results', 5)),
+        );
+
+        $query = Property::query()
+            ->published()
+            ->available()
+            ->with([
+                'phase.project:id,reference,label,address,city',
+                'propertyType:id,name',
+                'maquetteApiConnection:id,public_id',
+            ])
+            ->select([
+                'id', 'phase_id', 'property_type_id', 'property_status_id',
+                'maquette_api_connection_id', 'reference', 'title', 'description',
+                'surface', 'surface_habitable', 'surface_terrasse', 'price',
+                'building', 'apartment_number', 'floor', 'dynamic_fields',
+            ]);
+
+        if (filled($criteria['city'] ?? null)) {
+            $city = trim($criteria['city']);
+            $query->whereHas('phase.project', fn (Builder $project) =>
+                $project->where('city', 'like', '%'.$city.'%'));
+        }
+
+        if (filled($criteria['property_type'] ?? null)) {
+            $type = trim($criteria['property_type']);
+            $query->whereHas('propertyType', fn (Builder $propertyType) =>
+                $propertyType->where('name', 'like', '%'.$type.'%'));
+        }
+
+        if (filled($criteria['search'] ?? null)) {
+            $term = trim($criteria['search']);
+            $query->where(function (Builder $property) use ($term): void {
+                $like = '%'.$term.'%';
+                $property
+                    ->where('reference', 'like', $like)
+                    ->orWhere('title', 'like', $like)
+                    ->orWhere('description', 'like', $like)
+                    ->orWhere('building', 'like', $like)
+                    ->orWhere('apartment_number', 'like', $like)
+                    ->orWhereHas('phase.project', fn (Builder $project) => $project
+                        ->where('reference', 'like', $like)
+                        ->orWhere('label', 'like', $like)
+                        ->orWhere('city', 'like', $like));
+            });
+        }
+
+        foreach (['min_price' => '>=', 'max_price' => '<='] as $key => $operator) {
+            if (isset($criteria[$key])) {
+                $query->where('price', $operator, $criteria[$key]);
+            }
+        }
+
+        foreach (['min_surface' => '>=', 'max_surface' => '<='] as $key => $operator) {
+            if (isset($criteria[$key])) {
+                // Match on habitable surface when recorded, otherwise on the main surface.
+                $surface = $criteria[$key];
+                $query->where(function (Builder $surfaceQuery) use ($operator, $surface): void {
+                    $surfaceQuery
+                        ->where(function (Builder $habitable) use ($operator, $surface): void {
+                            $habitable->whereNotNull('surface_habitable')
+                                ->where('surface_habitable', '!=', 0)
+                                ->where('surface_habitable', $operator, $surface);
+                        })
+                        ->orWhere(function (Builder $main) use ($operator, $surface): void {
+                            $main->where(function (Builder $missingHabitable): void {
+                                $missingHabitable->whereNull('surface_habitable')
+                                    ->orWhere('surface_habitable', 0);
+                            })->where('surface', $operator, $surface);
+                        });
+                });
+            }
+        }
+
+        // JSON filtering is deliberately done after the indexed/public SQL filters. The
+        // candidate scan is capped to bound work and avoid SQLite JSON portability issues.
+        $scanLimit = max(1, min(5000, (int) config('chatbot.property_search.max_scan', 1000)));
+        $candidates = $query
+            ->orderBy('price')
+            ->orderBy('id')
+            ->limit($scanLimit)
+            ->get();
+
+        $matches = $candidates->filter(fn (Property $property): bool => $this->matchesDynamicCriteria($property, $criteria))
+            ->take($limit)
+            ->values();
+
+        // Recheck publication and availability immediately before exposing details.
+        $publicIds = Property::query()
+            ->published()
+            ->available()
+            ->whereKey($matches->modelKeys())
+            ->pluck('id')
+            ->map(fn ($id): int => (int) $id)
+            ->all();
+
+        $matches = $matches->whereIn('id', $publicIds)->values();
+        $urls = $this->publicUrlsFor($matches->all());
+
+        return $matches->map(fn (Property $property): array => $this->toPublicData($property, $urls[$property->id] ?? null))
+            ->values()
+            ->all();
+    }
+
+    /** @param array<string, mixed> $criteria
+     *  @return array<string, mixed>
+     */
+    public function validateCriteria(array $criteria): array
+    {
+        $allowed = array_flip([
+            'search', 'city', 'property_type', 'min_price', 'max_price',
+            'min_surface', 'max_surface', 'bedrooms', 'bathrooms',
+            'balcony', 'min_terrace_surface', 'limit',
+        ]);
+        $unknown = array_diff_key($criteria, $allowed);
+        if ($unknown !== []) {
+            throw ValidationException::withMessages([
+                'criteria' => 'Unsupported search criteria: '.implode(', ', array_keys($unknown)),
+            ]);
+        }
+
+        $validator = Validator::make($criteria, [
+            'search' => ['nullable', 'string', 'max:100'],
+            'city' => ['nullable', 'string', 'max:80'],
+            'property_type' => ['nullable', 'string', 'max:80'],
+            'min_price' => ['nullable', 'numeric', 'min:0'],
+            'max_price' => ['nullable', 'numeric', 'min:0'],
+            'min_surface' => ['nullable', 'numeric', 'min:0'],
+            'max_surface' => ['nullable', 'numeric', 'min:0'],
+            'bedrooms' => ['nullable', 'integer', 'min:0', 'max:30'],
+            'bathrooms' => ['nullable', 'integer', 'min:0', 'max:20'],
+            'balcony' => ['nullable', 'boolean'],
+            'min_terrace_surface' => ['nullable', 'numeric', 'min:0'],
+            'limit' => ['nullable', 'integer', 'min:1', 'max:5'],
+        ]);
+
+        $validator->after(function ($validator) use ($criteria): void {
+            foreach ([['min_price', 'max_price'], ['min_surface', 'max_surface']] as [$minimum, $maximum]) {
+                if (isset($criteria[$minimum], $criteria[$maximum])
+                    && is_numeric($criteria[$minimum])
+                    && is_numeric($criteria[$maximum])
+                    && (float) $criteria[$minimum] > (float) $criteria[$maximum]) {
+                    $validator->errors()->add($maximum, "The {$maximum} must be greater than or equal to {$minimum}.");
+                }
+            }
+        });
+
+        $validated = $validator->validate();
+
+        foreach (['search', 'city', 'property_type'] as $key) {
+            if (isset($validated[$key])) {
+                $validated[$key] = trim($validated[$key]);
+            }
+        }
+
+        foreach (['min_price', 'max_price', 'min_surface', 'max_surface', 'min_terrace_surface'] as $key) {
+            if (isset($validated[$key])) {
+                $validated[$key] = (float) $validated[$key];
+            }
+        }
+
+        foreach (['bedrooms', 'bathrooms', 'limit'] as $key) {
+            if (isset($validated[$key])) {
+                $validated[$key] = (int) $validated[$key];
+            }
+        }
+
+        if (array_key_exists('balcony', $validated) && $validated['balcony'] !== null) {
+            $validated['balcony'] = filter_var($validated['balcony'], FILTER_VALIDATE_BOOLEAN);
+        }
+
+        return $validated;
+    }
+
+    private function matchesDynamicCriteria(Property $property, array $criteria): bool
+    {
+        foreach (['bedrooms', 'bathrooms'] as $key) {
+            if (isset($criteria[$key])) {
+                $value = $this->numericValue($this->dynamicValue($property, self::DYNAMIC_KEYS[$key]));
+                if ($value === null || $value != (int) $criteria[$key]) {
+                    return false;
+                }
+            }
+        }
+
+        if (array_key_exists('balcony', $criteria) && $criteria['balcony'] !== null) {
+            $value = $this->booleanValue($this->dynamicValue($property, self::DYNAMIC_KEYS['balcony']));
+            if ($value === null || $value !== (bool) $criteria['balcony']) {
+                return false;
+            }
+        }
+
+        if (isset($criteria['min_terrace_surface'])) {
+            $value = $this->numericValue($this->dynamicValue($property, self::DYNAMIC_KEYS['terrace']));
+            $value ??= $this->numericValue($property->surface_terrasse);
+            if ($value === null || $value < (float) $criteria['min_terrace_surface']) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function dynamicValue(Property $property, string $key): mixed
+    {
+        $fields = $property->dynamic_fields;
+        if (! is_array($fields)) {
+            return null;
+        }
+
+        $expected = $this->normalizeKey($key);
+        foreach ($fields as $field => $value) {
+            if (is_string($field) && $this->normalizeKey($field) === $expected) {
+                return $value;
+            }
+        }
+
+        return null;
+    }
+
+    private function normalizeKey(string $key): string
+    {
+        return preg_replace('/[^a-z0-9]+/', '', Str::ascii(Str::lower(trim($key)))) ?? '';
+    }
+
+    private function numericValue(mixed $value): ?float
+    {
+        if ((! is_int($value) && ! is_float($value) && ! is_string($value)) || ! is_numeric($value)) {
+            return null;
+        }
+
+        $number = (float) $value;
+        return is_finite($number) ? $number : null;
+    }
+
+    private function booleanValue(mixed $value): ?bool
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+
+        if ($value === 1 || $value === 0) {
+            return (bool) $value;
+        }
+
+        if (is_string($value)) {
+            return match (Str::lower(trim($value))) {
+                'true', '1', 'oui', 'yes' => true,
+                'false', '0', 'non', 'no' => false,
+                default => null,
+            };
+        }
+
+        return null;
+    }
+
+    /** @param array<int, Property> $properties
+     *  @return array<int, string|null>
+     */
+    private function publicUrlsFor(array $properties): array
+    {
+        $references = collect($properties)->pluck('reference')->filter()->unique()->values();
+        if ($references->isEmpty()) {
+            return [];
+        }
+
+        $published = Property::query()
+            ->published()
+            ->where(fn (Builder $query) => $query
+                ->whereIn('reference', $references)
+                ->orWhereIn('maquette_reference', $references))
+            ->with(['phase.project:id,reference', 'maquetteApiConnection:id,public_id'])
+            ->get(['id', 'reference', 'maquette_reference', 'phase_id', 'maquette_api_connection_id']);
+
+        $urls = [];
+        foreach ($properties as $property) {
+            $projectReference = $property->phase?->project?->reference;
+            $connection = $property->maquetteApiConnection;
+            $sameReference = $published->where('reference', $property->reference);
+
+            if ($connection?->public_id) {
+                $sameContextCount = $published->filter(fn (Property $candidate): bool =>
+                    (int) $candidate->maquette_api_connection_id === (int) $connection->id
+                    && ($candidate->reference === $property->reference
+                        || $candidate->maquette_reference === $property->reference))->count();
+                $params = ['reference' => $property->reference, 'connection' => $connection->public_id];
+                $safe = $sameContextCount === 1;
+            } elseif ($projectReference) {
+                $sameContextCount = $sameReference->filter(fn (Property $candidate): bool =>
+                    $candidate->phase?->project?->reference === $projectReference)->count();
+                $params = ['reference' => $property->reference, 'project' => $projectReference];
+                $safe = $sameContextCount === 1;
+            } else {
+                $params = ['reference' => $property->reference];
+                $safe = $sameReference->count() === 1;
+            }
+
+            $urls[$property->id] = $safe ? route('public.properties.show', $params) : null;
+        }
+
+        return $urls;
+    }
+
+    private function toPublicData(Property $property, ?string $url): array
+    {
+        $project = $property->phase?->project;
+        $description = trim(strip_tags((string) $property->description));
+        $terrace = $this->numericValue($this->dynamicValue($property, self::DYNAMIC_KEYS['terrace']))
+            ?? $this->numericValue($property->surface_terrasse);
+
+        return [
+            'reference' => $property->reference,
+            'title' => $property->title,
+            'property_type' => $property->propertyType?->name,
+            'project' => [
+                'reference' => $project?->reference,
+                'name' => $project?->label,
+                'city' => $project?->city,
+                'address' => $project?->address,
+            ],
+            'price' => $this->numericValue($property->price),
+            'surface_m2' => $this->numericValue($property->surface_habitable)
+                ?? $this->numericValue($property->surface),
+            'bedrooms' => $this->numericValue($this->dynamicValue($property, self::DYNAMIC_KEYS['bedrooms'])),
+            'bathrooms' => $this->numericValue($this->dynamicValue($property, self::DYNAMIC_KEYS['bathrooms'])),
+            'balcony' => $this->booleanValue($this->dynamicValue($property, self::DYNAMIC_KEYS['balcony'])),
+            'terrace_m2' => $terrace,
+            'building' => $property->building,
+            'apartment_number' => $property->apartment_number,
+            'floor' => $this->numericValue($property->floor)
+                ?? $this->numericValue($this->dynamicValue($property, 'Étage')),
+            'description' => $description !== '' ? Str::limit($description, 400) : null,
+            'availability' => 'available',
+            'url' => $url,
+        ];
+    }
+
+}
