@@ -36,11 +36,13 @@ class PublicRealEstateAssistantTest extends TestCase
 
     public function test_agent_can_be_exercised_with_the_sdk_fake_without_provider_calls(): void
     {
-        PublicRealEstateAssistant::fake(['RÃ©ponse simulÃ©e.']);
+        PublicRealEstateAssistant::fake(['Réponse simulée.']);
 
-        $response = (new PublicRealEstateAssistant)->prompt('Cherche un appartement disponible Ã  Nice.');
+        $response = (new PublicRealEstateAssistant)->prompt(
+            'Cherche un appartement disponible à Nice.'
+        );
 
-        $this->assertSame('RÃ©ponse simulÃ©e.', $response->text);
+        $this->assertSame('Réponse simulée.', $response->text);
         PublicRealEstateAssistant::assertPromptedTimes(1);
     }
 }

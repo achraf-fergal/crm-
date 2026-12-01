@@ -30,6 +30,7 @@ use App\Http\Controllers\PropertyController;
 use App\Http\Controllers\PropertyStatusController;
 use App\Http\Controllers\PropertyTypeController;
 use App\Http\Controllers\Public\AboutController as PublicAboutController;
+use App\Http\Controllers\Public\ChatbotController as PublicChatbotController;
 use App\Http\Controllers\Public\HomeController as PublicHomeController;
 use App\Http\Controllers\Public\InquiryController as PublicInquiryController;
 use App\Http\Controllers\Public\ProjectController as PublicProjectController;
@@ -194,6 +195,14 @@ Route::get('/a-propos', [PublicAboutController::class, 'index'])
 Route::post('/demande-visite', [PublicInquiryController::class, 'store'])
     ->middleware('throttle:5,1')
     ->name('public.inquiry.store');
+
+Route::post('/chatbot/message', [PublicChatbotController::class, 'message'])
+    ->middleware('throttle:10,1')
+    ->name('public.chatbot.message');
+
+Route::post('/chatbot/reset', [PublicChatbotController::class, 'reset'])
+    ->middleware('throttle:20,1')
+    ->name('public.chatbot.reset');
 /*
 |--------------------------------------------------------------------------
 | Dashboard

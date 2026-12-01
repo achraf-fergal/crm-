@@ -1,0 +1,108 @@
+<?php
+
+namespace App\Http\Controllers\Public;
+
+use App\Ai\Agents\PublicRealEstateAssistant;
+use App\Http\Controllers\Controller;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Validator;
+use Throwable;
+
+class ChatbotController extends Controller
+{
+    public function message(Request $request): JsonResponse
+    {
+        $input = $request->input('message');
+        $message = is_string($input) ? trim($input) : $input;
+
+        $validator = Validator::make(['message' => $message], [
+            'message' => ['required', 'string', 'max:2000'],
+        ], [
+            'message.required' => 'Veuillez saisir un message.',
+            'message.string' => 'Le message doit être du texte.',
+            'message.max' => 'Le message ne peut pas dépasser 2000 caractères.',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'success' => false,
+                'message' => $validator->errors()->first('message'),
+            ], 422);
+        }
+
+        $message = $validator->validated()['message'];
+        $history = $this->normalizedHistory($request->session()->get('public_chatbot.history', []));
+
+        try {
+            // The agent reads session history. Save the current user turn only after
+            // prompt() so it is included once, as the current prompt, not twice.
+            $answer = trim((string) (new PublicRealEstateAssistant)->prompt($message)->text);
+
+            if ($answer === '') {
+                throw new \RuntimeException('The chatbot provider returned an empty response.');
+            }
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Le service de discussion est temporairement indisponible. Veuillez réessayer.',
+            ], 503);
+        }
+
+        $history[] = ['role' => 'user', 'content' => mb_substr($message, 0, 4000)];
+        $history[] = ['role' => 'assistant', 'content' => mb_substr($answer, 0, 4000)];
+
+        $request->session()->put('public_chatbot.history', array_slice($history, -12));
+
+        return response()->json([
+            'success' => true,
+            'message' => $answer,
+        ]);
+    }
+
+    public function reset(Request $request): JsonResponse
+    {
+        $request->session()->forget('public_chatbot.history');
+
+        return response()->json([
+            'success' => true,
+            'message' => 'La conversation a été réinitialisée.',
+        ]);
+    }
+
+    /**
+     * @return array<int, array{role: string, content: string}>
+     */
+    private function normalizedHistory(mixed $history): array
+    {
+        if (! is_array($history)) {
+            return [];
+        }
+
+        $normalized = [];
+
+        foreach ($history as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+
+            $role = $item['role'] ?? null;
+            $content = $item['content'] ?? null;
+
+            if (! in_array($role, ['user', 'assistant'], true) || ! is_string($content)) {
+                continue;
+            }
+
+            $content = mb_substr(trim($content), 0, 4000);
+            if ($content === '') {
+                continue;
+            }
+
+            $normalized[] = ['role' => $role, 'content' => $content];
+        }
+
+        return array_slice($normalized, -12);
+    }
+}

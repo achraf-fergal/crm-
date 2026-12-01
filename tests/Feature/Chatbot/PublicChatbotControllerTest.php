@@ -1,0 +1,146 @@
+<?php
+
+namespace Tests\Feature\Chatbot;
+
+use App\Ai\Agents\PublicRealEstateAssistant;
+use RuntimeException;
+use Tests\TestCase;
+
+class PublicChatbotControllerTest extends TestCase
+{
+    public function test_guest_can_send_a_message_and_receive_the_agent_json_response(): void
+    {
+        PublicRealEstateAssistant::fake(['Bonjour, comment puis-je vous aider ?']);
+
+        $response = $this->postJson(route('public.chatbot.message'), [
+            'message' => '  Bonjour  ',
+        ]);
+
+        $response->assertOk()->assertExactJson([
+            'success' => true,
+            'message' => 'Bonjour, comment puis-je vous aider ?',
+        ]);
+        PublicRealEstateAssistant::assertPromptedTimes(1);
+        PublicRealEstateAssistant::assertPrompted('Bonjour');
+    }
+
+    public function test_successful_turns_are_saved_to_session_with_both_roles(): void
+    {
+        PublicRealEstateAssistant::fake(['Réponse vérifiée.']);
+
+        $this->postJson(route('public.chatbot.message'), ['message' => 'Cherche un projet.'])
+            ->assertOk();
+
+        $this->assertSame([
+            ['role' => 'user', 'content' => 'Cherche un projet.'],
+            ['role' => 'assistant', 'content' => 'Réponse vérifiée.'],
+        ], session('public_chatbot.history'));
+    }
+
+    public function test_current_user_message_is_not_loaded_as_old_context_before_prompt(): void
+    {
+        $observedContext = null;
+        PublicRealEstateAssistant::fake(function (string $prompt) use (&$observedContext): string {
+            $observedContext = collect((new PublicRealEstateAssistant)->messages())
+                ->map(fn ($message): array => [
+                    'role' => $message->role->value,
+                    'content' => $message->content,
+                ])
+                ->all();
+
+            return 'Réponse.';
+        });
+
+        $this->withSession(['public_chatbot' => [
+            'history' => [['role' => 'assistant', 'content' => 'Ancienne réponse.']],
+        ]])->postJson(route('public.chatbot.message'), ['message' => 'Message actuel unique.'])
+            ->assertOk();
+
+        $this->assertSame([['role' => 'assistant', 'content' => 'Ancienne réponse.']], $observedContext);
+        PublicRealEstateAssistant::assertPrompted('Message actuel unique.');
+    }
+
+    public function test_history_is_trimmed_to_twelve_messages_after_each_successful_turn(): void
+    {
+        $history = [];
+        for ($index = 0; $index < 14; $index++) {
+            $history[] = ['role' => $index % 2 === 0 ? 'user' : 'assistant', 'content' => 'Ancien '.$index];
+        }
+
+        PublicRealEstateAssistant::fake(['Nouvelle réponse.']);
+
+        $this->withSession(['public_chatbot' => ['history' => $history]])
+            ->postJson(route('public.chatbot.message'), ['message' => 'Nouvelle question.'])
+            ->assertOk();
+
+        $saved = session('public_chatbot.history');
+        $this->assertCount(12, $saved);
+        $this->assertSame('Ancien 13', $saved[9]['content']);
+        $this->assertSame(['user', 'Nouvelle question.'], [$saved[10]['role'], $saved[10]['content']]);
+        $this->assertSame(['assistant', 'Nouvelle réponse.'], [$saved[11]['role'], $saved[11]['content']]);
+    }
+
+    public function test_empty_and_overlong_messages_are_rejected_without_prompting_agent(): void
+    {
+        PublicRealEstateAssistant::fake([]);
+
+        $this->postJson(route('public.chatbot.message'), ['message' => '   '])
+            ->assertUnprocessable()
+            ->assertJsonPath('success', false);
+        $this->postJson(route('public.chatbot.message'), ['message' => str_repeat('a', 2001)])
+            ->assertUnprocessable()
+            ->assertJsonPath('success', false);
+
+        PublicRealEstateAssistant::assertPromptedTimes(0);
+    }
+
+    public function test_provider_failure_returns_generic_error_and_does_not_save_a_turn(): void
+    {
+        PublicRealEstateAssistant::fake(function () {
+            throw new RuntimeException('private provider token and stack trace');
+        });
+
+        $response = $this->withSession(['public_chatbot' => [
+            'history' => [['role' => 'user', 'content' => 'Avant erreur']],
+            'other' => 'keep',
+        ]])->postJson(route('public.chatbot.message'), ['message' => 'Question en erreur.']);
+
+        $response->assertStatus(503)
+            ->assertJsonPath('success', false)
+            ->assertJsonMissing(['message' => 'private provider token and stack trace']);
+        $this->assertSame([['role' => 'user', 'content' => 'Avant erreur']], session('public_chatbot.history'));
+        $this->assertSame('keep', session('public_chatbot.other'));
+    }
+
+    public function test_reset_removes_only_the_chatbot_history(): void
+    {
+        $this->withSession([
+            'public_chatbot' => [
+                'history' => [['role' => 'user', 'content' => 'À effacer']],
+                'preference' => 'keep',
+            ],
+            'unrelated' => 'keep',
+        ])->postJson(route('public.chatbot.reset'))
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->assertNull(session('public_chatbot.history'));
+        $this->assertSame('keep', session('public_chatbot.preference'));
+        $this->assertSame('keep', session('unrelated'));
+    }
+
+    public function test_message_route_is_rate_limited_for_anonymous_visitors(): void
+    {
+        PublicRealEstateAssistant::fake(array_fill(0, 10, 'Réponse simulée.'));
+
+        for ($index = 0; $index < 10; $index++) {
+            $this->postJson(route('public.chatbot.message'), ['message' => 'Question '.$index])
+                ->assertOk();
+        }
+
+        $this->postJson(route('public.chatbot.message'), ['message' => 'Trop de requêtes.'])
+            ->assertTooManyRequests();
+
+        PublicRealEstateAssistant::assertPromptedTimes(10);
+    }
+}
