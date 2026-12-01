@@ -614,9 +614,12 @@ $canManage = $isAdmin || $isAssignedCommercial;
                                                                         <div class="small text-muted mt-1">Fichier PDF</div>
                                                                     </div>
                                                                 @else
-                                                                    <a href="{{ $urlRecto }}" target="_blank">
-                                                                        <img src="{{ $urlRecto }}" alt="CIN Recto" class="img-fluid rounded border" style="max-height:130px; object-fit:contain;">
-                                                                    </a>
+<a href="{{ route('inquiries.attachments.download', [
+    'inquiry' => $inquiry,
+    'key' => 'cin_recto'
+]) }}">
+   CIN Recto
+</a>
                                                                 @endif
                                                             </div>
                                                         </div>
@@ -643,7 +646,10 @@ $canManage = $isAdmin || $isAssignedCommercial;
                                                                         <div class="small text-muted mt-1">Fichier PDF</div>
                                                                     </div>
                                                                 @else
-                                                                    <a href="{{ $urlVerso }}" target="_blank">
+                                                                    <a href="{{ route('inquiries.attachments.download', [
+                                                                        'inquiry' => $inquiry,
+                                                                        'key' => 'cin_verso'
+                                                                    ]) }}">
                                                                         <img src="{{ $urlVerso }}" alt="CIN Verso" class="img-fluid rounded border" style="max-height:130px; object-fit:contain;">
                                                                     </a>
                                                                 @endif

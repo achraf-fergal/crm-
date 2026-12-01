@@ -399,14 +399,8 @@
 
             {{-- ACQUISITION FORM --}}
             <div class="col-lg-8">
-                <form
-                    method="POST"
-                    action="{{ route('public.acquisition-requests.store-by-reference', ['reference' => $property->reference]) }}"
-                    id="acquisitionForm"
-                    enctype="multipart/form-data"
-                    novalidate
-                >
-                    @csrf
+<form method="POST" actionaction="{{ $acquisitionAction }}" enctype="multipart/form-data">
+@csrf
 
                     {{-- 01. TYPE DE DÉMARCHE --}}
                     <section class="acquisition-card">

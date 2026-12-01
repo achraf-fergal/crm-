@@ -23,6 +23,7 @@ class BackupService
      */
     public function run(string $type = 'auto', ?User $user = null): BackupLog
     {
+
         $start = now();
 
         $log = BackupLog::create([
@@ -32,6 +33,11 @@ class BackupService
         ]);
 
         try {
+            if (app()->environment('production')) {
+    throw new \RuntimeException(
+        'UserSeeder is disabled in production.'
+    );
+}
             if (! Setting::getValue('backup_enabled', true)) {
                 throw new \RuntimeException('Les sauvegardes sont désactivées dans les paramètres.');
             }
@@ -185,9 +191,8 @@ class BackupService
     private function backupFiles(string $outputDir): void
     {
         mkdir($outputDir, 0755, true);
-
         $paths = [
-            storage_path('app/documents') => $outputDir.'/documents',
+            storage_path('app/private') => $outputDir.'/private',
             storage_path('app/public') => $outputDir.'/public',
         ];
 

@@ -160,7 +160,7 @@ Route::get('/maquette/{connectionPublicId}/apartments/{apartmentId}/reserver', f
 
 Route::get('/maquette/{connectionPublicId}/apartments/{apartmentId}/acquisition-request', [
     PublicAcquisitionRequestController::class,
-    'create',
+    'createForConnection',
 ])
     ->where('connectionPublicId', '[A-Za-z0-9_-]{1,64}')
     ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
@@ -169,7 +169,7 @@ Route::get('/maquette/{connectionPublicId}/apartments/{apartmentId}/acquisition-
 
 Route::post('/maquette/{connectionPublicId}/apartments/{apartmentId}/acquisition-request', [
     PublicAcquisitionRequestController::class,
-    'store',
+    'storeForConnection',
 ])
     ->where('connectionPublicId', '[A-Za-z0-9_-]{1,64}')
     ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
@@ -187,10 +187,12 @@ Route::get('/maquette/{apartmentId}', [
 Route::get('/a-propos', [PublicAboutController::class, 'index'])
     ->name('public.about');
 
-Route::post('/contact', [PublicInquiryController::class, 'store'])
+    Route::post('/contact', [PublicInquiryController::class, 'store'])
+    ->middleware('throttle:5,1')
     ->name('public.contact.store');
 
 Route::post('/demande-visite', [PublicInquiryController::class, 'store'])
+    ->middleware('throttle:5,1')
     ->name('public.inquiry.store');
 /*
 |--------------------------------------------------------------------------
@@ -233,6 +235,12 @@ Route::get('/search', SearchController::class)
 */
 
 Route::middleware(['auth', 'account.active', 'mfa', 'maintenance'])->group(function () {
+    Route::get(
+    '/inquiries/{inquiry}/attachments/{key}',
+    [InquiryController::class, 'downloadAttachment']
+)
+    ->where('key', 'cin_recto|cin_verso|co_cin_recto|co_cin_verso|cheque')
+    ->name('inquiries.attachments.download');
     Route::get('/commercial/projects', [ProjectController::class, 'index'])
         ->middleware('permission:projects.view')
         ->name('commercial.projects.index');

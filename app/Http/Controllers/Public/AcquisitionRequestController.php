@@ -39,9 +39,7 @@ class AcquisitionRequestController extends Controller
             'Votre compte est désactivé.'
         );
 
-        if (! $user->hasRole('Client') && ! $user->hasRole('Super Administrateur') && ! $user->hasRole('Agent')) {
-            $user->assignRole('Client');
-        }
+
 
         $connectionPublicId ??= $request->filled('connection') ? trim((string) $request->query('connection')) : null;
         $projectReference = $request->filled('project') ? trim((string) $request->query('project')) : null;
@@ -113,9 +111,7 @@ class AcquisitionRequestController extends Controller
             'Accès réservé aux utilisateurs actifs.'
         );
 
-        if (! $user->hasRole('Client')) {
-            $user->assignRole('Client');
-        }
+
 
         $connectionPublicId ??= $request->filled('connection') ? trim((string) $request->query('connection')) : null;
         $projectReference = $request->filled('project') ? trim((string) $request->query('project')) : null;
@@ -196,9 +192,7 @@ class AcquisitionRequestController extends Controller
                 'Votre compte ne permet pas cette opération.'
             );
 
-            if (! $lockedUser->hasRole('Client')) {
-                $lockedUser->assignRole('Client');
-            }
+
 
             /*
              * Recheck availability inside the transaction.
@@ -402,25 +396,25 @@ class AcquisitionRequestController extends Controller
             | Upload CIN (recto / verso) et chèque
             |----------------------------------------------------------------------
             */
-            $cinRectoPath  = $request->hasFile('cin_recto')
-                ? $request->file('cin_recto')->store('inquiries/cin', 'public')
-                : null;
-
-            $cinVersoPath  = $request->hasFile('cin_verso')
-                ? $request->file('cin_verso')->store('inquiries/cin', 'public')
-                : null;
-
-            $coCinRectoPath = ($hasCoAcquirer && $request->hasFile('co_cin_recto'))
-                ? $request->file('co_cin_recto')->store('inquiries/cin', 'public')
-                : null;
-
-            $coCinVersoPath = ($hasCoAcquirer && $request->hasFile('co_cin_verso'))
-                ? $request->file('co_cin_verso')->store('inquiries/cin', 'public')
-                : null;
-
-            $chequeImagePath = ($isChequeFinanced && $request->hasFile('cheque_image'))
-                ? $request->file('cheque_image')->store('inquiries/cheques', 'public')
-                : null;
+            $cinRectoPath = $request->hasFile('cin_recto')
+            ? $request->file('cin_recto')->store('inquiries/cin', 'private')
+            : null;
+        
+        $cinVersoPath = $request->hasFile('cin_verso')
+            ? $request->file('cin_verso')->store('inquiries/cin', 'private')
+            : null;
+        
+        $coCinRectoPath = ($hasCoAcquirer && $request->hasFile('co_cin_recto'))
+            ? $request->file('co_cin_recto')->store('inquiries/cin', 'private')
+            : null;
+        
+        $coCinVersoPath = ($hasCoAcquirer && $request->hasFile('co_cin_verso'))
+            ? $request->file('co_cin_verso')->store('inquiries/cin', 'private')
+            : null;
+        
+        $chequeImagePath = ($isChequeFinanced && $request->hasFile('cheque_image'))
+            ? $request->file('cheque_image')->store('inquiries/cheques', 'private')
+            : null;
 
             $details = [
                 'schema_version' => '2.0',
@@ -630,4 +624,39 @@ class AcquisitionRequestController extends Controller
             'connection' => $property->maquetteApiConnection,
         ];
     }
+
+
+
+
+    public function createForConnection(
+        Request $request,
+        string $connectionPublicId,
+        string $apartmentId,
+        MaquettePropertyResolver $resolver
+    ): View|RedirectResponse {
+        return $this->create(
+            $request,
+            $apartmentId,
+            $resolver,
+            $connectionPublicId
+        );
+    }
+    
+    public function storeForConnection(
+        AcquisitionRequestRequest $request,
+        string $connectionPublicId,
+        string $apartmentId,
+        MaquettePropertyResolver $resolver
+    ): RedirectResponse {
+        return $this->store(
+            $request,
+            $apartmentId,
+            $resolver,
+            $connectionPublicId
+        );
+    }
+
+
+
+
 }

@@ -57,10 +57,14 @@ class CommercialAcquisitionController extends Controller
             ->whereIn('inquiry_type', ['purchase', 'reservation']);
 
         // Restrictions pour les commerciaux non-admins
-        if (! $user->hasAnyRole(['Super Administrateur', 'Administrateur'])) {
+        if (
+            !$user->hasAnyRole([
+                'Super Administrateur',
+                'Administrateur',
+            ])
+        ) {
             $baseQuery->where(function ($q) use ($user) {
                 $q->where('assigned_to', $user->id)
-                    ->orWhereNull('assigned_to')
                     ->orWhereHas('project.agents', function ($agentQ) use ($user) {
                         $agentQ->where('users.id', $user->id);
                     });
@@ -142,9 +146,9 @@ class CommercialAcquisitionController extends Controller
             'property.coverImage',
             'assignedTo',
         ])
-        ->latest()
-        ->paginate(15)
-        ->withQueryString();
+            ->latest()
+            ->paginate(15)
+            ->withQueryString();
 
         // Statuts éligibles pour une transaction liée
         $eligibleStatuses = [
@@ -161,7 +165,7 @@ class CommercialAcquisitionController extends Controller
         // Tout repli dangereux (client_id + property_id) est formellement supprimé.
         if ($hasInquiryCol) {
             $pageInquiryIds = $inquiries->getCollection()->pluck('id')->filter()->all();
-            if (! empty($pageInquiryIds)) {
+            if (!empty($pageInquiryIds)) {
                 $transactionsByInquiry = Transaction::whereIn('inquiry_id', $pageInquiryIds)
                     ->whereIn('status', $eligibleStatuses)
                     ->get()
@@ -186,7 +190,7 @@ class CommercialAcquisitionController extends Controller
             'rejectedCount' => $rejectedCount,
             'purchaseTotalCount' => $purchaseTotalCount,
             'reservationTotalCount' => $reservationTotalCount,
-            'missingInquiryIdColumn' => ! $hasInquiryCol,
+            'missingInquiryIdColumn' => !$hasInquiryCol,
         ]);
     }
 
@@ -214,19 +218,13 @@ class CommercialAcquisitionController extends Controller
         $validated = $request->validate([
             'sale_price' => ['nullable', 'numeric', 'min:0'],
             'reservation_amount' => ['nullable', 'numeric', 'min:0'],
-            'transaction_status' => ['nullable', 'string', 'in:reservation,contrat_signe,vendu'],
+            'transaction_status' => ['nullable', 'string', 'in:reservation'],
             'notes' => ['nullable', 'string', 'max:1000'],
         ]);
 
         $hasInquiryCol = self::hasInquiryIdColumn();
 
-        return DB::transaction(function () use (
-            $inquiry,
-            $user,
-            $validated,
-            $hasInquiryCol,
-            $request
-        ) {
+        return DB::transaction(function () use ($inquiry, $user, $validated, $hasInquiryCol, $request) {
             // Step A — Atomic locking
             /** @var Inquiry|null $lockedInquiry */
             $lockedInquiry = Inquiry::lockForUpdate()->find($inquiry->id);
@@ -237,22 +235,24 @@ class CommercialAcquisitionController extends Controller
                 ? Property::lockForUpdate()->find($lockedInquiry->property_id)
                 : null;
 
-            if (! $property) {
+            if (!$property) {
                 return back()->with('error', 'Le bien associé à cette demande est introuvable.');
             }
 
             $property->loadMissing('phase');
             $projectId = (int) ($property->phase?->project_id ?? 0);
-            if (! $projectId || (int) $lockedInquiry->project_id !== $projectId) {
+            if (!$projectId || (int) $lockedInquiry->project_id !== $projectId) {
                 return back()->with('error', 'Le projet de la demande ne correspond pas au projet du bien.');
             }
-            if (! $user->hasAnyRole(['Administrateur', 'Super Administrateur'])
-                && ! Project::forUser($user)->whereKey($projectId)->exists()) {
+            if (
+                !$user->hasAnyRole(['Administrateur', 'Super Administrateur'])
+                && !Project::forUser($user)->whereKey($projectId)->exists()
+            ) {
                 abort(403, 'Vous ne pouvez valider une demande que pour un projet qui vous est affecté.');
             }
 
             // Step B — Verify the selected Inquiry
-            if (! in_array($lockedInquiry->inquiry_type, ['purchase', 'reservation'], true)) {
+            if (!in_array($lockedInquiry->inquiry_type, ['purchase', 'reservation'], true)) {
                 return back()->with('error', 'Seules les demandes d’achat et de réservation font l’objet d’une validation commerciale.');
             }
 
@@ -300,7 +300,7 @@ class CommercialAcquisitionController extends Controller
             if ($hasInquiryCol) {
                 $activeTxQuery->where(function ($q) use ($lockedInquiry) {
                     $q->whereNull('inquiry_id')
-                      ->orWhere('inquiry_id', '!=', $lockedInquiry->id);
+                        ->orWhere('inquiry_id', '!=', $lockedInquiry->id);
                 });
             }
 
@@ -331,7 +331,7 @@ class CommercialAcquisitionController extends Controller
 
             // Résolution ou fiabilisation du client
             $client = $lockedInquiry->client;
-            if (! $client) {
+            if (!$client) {
                 $customer = data_get($lockedInquiry->details, 'customer') ?: data_get($lockedInquiry->details, 'requester');
                 $userAccount = User::find(data_get($lockedInquiry->details, 'account.user_id'));
 
@@ -375,7 +375,14 @@ class CommercialAcquisitionController extends Controller
             if ($hasInquiryCol) {
                 $txData['inquiry_id'] = $lockedInquiry->id;
             }
+            $property->loadMissing(['phase', 'propertyStatus']);
 
+            if ($property->propertyStatus?->code !== 'available') {
+                return back()->with(
+                    'error',
+                    'Cet appartement n’est plus disponible. Impossible de valider cette demande.'
+                );
+            }
             $tx = Transaction::create($txData);
 
             app(TransactionPropertyStatusSynchronizer::class)->synchronize(
@@ -405,7 +412,7 @@ class CommercialAcquisitionController extends Controller
             $lockedInquiry->status = 'converted';
             $lockedInquiry->processed_at = now();
             $lockedInquiry->details = $details;
-            if (! $lockedInquiry->assigned_to) {
+            if (!$lockedInquiry->assigned_to) {
                 $lockedInquiry->assigned_to = $user->id;
             }
             $lockedInquiry->save();
@@ -466,13 +473,11 @@ class CommercialAcquisitionController extends Controller
 
         $validated = $request->validate([
             'rejection_reason' => ['required', 'string', 'max:500'],
-            'release_property' => ['nullable'],
+            
         ]);
 
-        $release = $request->boolean('release_property', true);
 
-        return DB::transaction(function () use ($inquiry, $user, $validated, $release, $request) {
-            // Verrouiller la demande sélectionnée
+        return DB::transaction(function () use ($inquiry, $user, $validated, $request) {            // Verrouiller la demande sélectionnée
             /** @var Inquiry|null $lockedInquiry */
             $lockedInquiry = Inquiry::lockForUpdate()->find($inquiry->id);
             abort_unless($lockedInquiry, 404, 'Demande introuvable.');
@@ -506,33 +511,7 @@ class CommercialAcquisitionController extends Controller
             );
 
             // Libérer l'appartement si demandé et si AUCUNE AUTRE transaction active n'existe sur ce bien
-            if ($release && $property) {
-                $otherActiveTxs = Transaction::where('property_id', $property->id)
-                    ->whereIn('status', [
-                        Transaction::STATUS_RESERVATION,
-                        Transaction::STATUS_CONTRAT_SIGNE,
-                        Transaction::STATUS_PAIEMENT,
-                        Transaction::STATUS_VENDU,
-                    ])
-                    ->exists();
 
-                if (! $otherActiveTxs) {
-                    $availableStatus = PropertyStatus::where('code', 'available')->first();
-                    if ($availableStatus && (int) $property->property_status_id !== (int) $availableStatus->id) {
-                        $oldStatus = $property->propertyStatus;
-                        $property->update(['property_status_id' => $availableStatus->id]);
-
-                        $sync = app(PropertyStatusSyncManager::class)->record(
-                            $property,
-                            $oldStatus,
-                            $availableStatus,
-                            $user->id,
-                            $request->ip()
-                        );
-                        app(PropertyStatusSyncManager::class)->dispatch($sync);
-                    }
-                }
-            }
 
             // Journaliser dans AuditLog pour cette seule demande
             $risk = AuditLog::riskLevel(AuditLog::INQUIRY_UPDATED);
@@ -549,7 +528,7 @@ class CommercialAcquisitionController extends Controller
                     'decision' => 'rejected',
                     'reason' => $validated['rejection_reason'],
                     'rejected_by' => $user->name,
-                    'property_released' => $release,
+                    'property_released' => false,
                 ],
             ]);
 

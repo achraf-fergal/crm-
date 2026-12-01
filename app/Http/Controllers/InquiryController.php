@@ -15,6 +15,7 @@ use Illuminate\Routing\Controllers\Middleware;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Storage;
 
 class InquiryController extends Controller implements HasMiddleware
 {
@@ -27,6 +28,39 @@ class InquiryController extends Controller implements HasMiddleware
         ];
     }
 
+
+public function downloadAttachment(Inquiry $inquiry, string $key)
+{
+    $this->authorize('view', $inquiry);
+
+    $paths = [
+        'cin_recto' => 'identity_documents.cin_recto',
+        'cin_verso' => 'identity_documents.cin_verso',
+        'co_cin_recto' => 'co_acquirer.cin_recto_path',
+        'co_cin_verso' => 'co_acquirer.cin_verso_path',
+        'cheque' => 'cheque_details.cheque_image',
+    ];
+
+    abort_unless(array_key_exists($key, $paths), 404);
+
+    $path = data_get(
+        $inquiry->details,
+        $paths[$key]
+    );
+
+    abort_unless(
+        is_string($path)
+        && str_starts_with($path, 'inquiries/')
+        && Storage::disk('private')->exists($path),
+        404
+    );
+
+    return Storage::disk('private')->download(
+        $path,
+        basename($path),
+        ['X-Content-Type-Options' => 'nosniff']
+    );
+}
     /**
      * Liste des demandes du portail public.
      */
