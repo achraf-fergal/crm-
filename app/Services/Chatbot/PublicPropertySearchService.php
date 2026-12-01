@@ -84,37 +84,88 @@ class PublicPropertySearchService
             }
         }
 
-        foreach (['min_surface' => '>=', 'max_surface' => '<='] as $key => $operator) {
+        $effectiveSurfaceSql = 'COALESCE(NULLIF(surface_habitable, 0), surface)';
+
+        foreach ([
+            'min_surface' => '>=',
+            'max_surface' => '<=',
+        ] as $key => $operator) {
             if (isset($criteria[$key])) {
-                // Match on habitable surface when recorded, otherwise on the main surface.
-                $surface = $criteria[$key];
-                $query->where(function (Builder $surfaceQuery) use ($operator, $surface): void {
-                    $surfaceQuery
-                        ->where(function (Builder $habitable) use ($operator, $surface): void {
-                            $habitable->whereNotNull('surface_habitable')
-                                ->where('surface_habitable', '!=', 0)
-                                ->where('surface_habitable', $operator, $surface);
-                        })
-                        ->orWhere(function (Builder $main) use ($operator, $surface): void {
-                            $main->where(function (Builder $missingHabitable): void {
-                                $missingHabitable->whereNull('surface_habitable')
-                                    ->orWhere('surface_habitable', 0);
-                            })->where('surface', $operator, $surface);
-                        });
-                });
+                $query->whereRaw(
+                    "{$effectiveSurfaceSql} {$operator} ?",
+                    [$criteria[$key]]
+                );
             }
         }
 
         // JSON filtering is deliberately done after the indexed/public SQL filters. The
         // candidate scan is capped to bound work and avoid SQLite JSON portability issues.
-        $scanLimit = max(1, min(5000, (int) config('chatbot.property_search.max_scan', 1000)));
-        $candidates = $query
-            ->orderBy('price')
-            ->orderBy('id')
-            ->limit($scanLimit)
-            ->get();
-
-        $matches = $candidates->filter(fn (Property $property): bool => $this->matchesDynamicCriteria($property, $criteria))
+        $dynamicCriteria = [
+            'bedrooms',
+            'bathrooms',
+            'balcony',
+            'min_terrace_surface',
+        ];
+        
+        $requiresDynamicFiltering = collect($dynamicCriteria)->contains(
+            fn (string $key): bool =>
+                array_key_exists($key, $criteria)
+                && $criteria[$key] !== null
+        );
+        
+        $matches = collect();
+        
+        if (! $requiresDynamicFiltering) {
+            // SQL can handle the complete search without scanning extra records.
+            $matches = $query
+                ->orderBy('price')
+                ->orderBy('id')
+                ->limit($limit)
+                ->get();
+        } else {
+            // Scan in stable, price-ordered batches until enough matches are found.
+            $batchSize = max(
+                25,
+                min(
+                    500,
+                    (int) config('chatbot.property_search.batch_size', 200)
+                )
+            );
+        
+            $offset = 0;
+        
+            while ($matches->count() < $limit) {
+                $batch = (clone $query)
+                    ->orderBy('price')
+                    ->orderBy('id')
+                    ->offset($offset)
+                    ->limit($batchSize)
+                    ->get();
+        
+                if ($batch->isEmpty()) {
+                    break;
+                }
+        
+                $offset += $batch->count();
+        
+                $remaining = $limit - $matches->count();
+        
+                $batchMatches = $batch
+                    ->filter(
+                        fn (Property $property): bool =>
+                            $this->matchesDynamicCriteria($property, $criteria)
+                    )
+                    ->take($remaining);
+        
+                $matches = $matches->concat($batchMatches);
+        
+                if ($batch->count() < $batchSize) {
+                    break;
+                }
+            }
+        }
+        
+        $matches = $matches
             ->take($limit)
             ->values();
 
@@ -233,7 +284,18 @@ class PublicPropertySearchService
 
         return true;
     }
-
+    private function effectiveSurface(Property $property): ?float
+    {
+        $habitableSurface = $this->numericValue(
+            $property->surface_habitable
+        );
+    
+        if ($habitableSurface !== null && $habitableSurface > 0) {
+            return $habitableSurface;
+        }
+    
+        return $this->numericValue($property->surface);
+    }
     private function dynamicValue(Property $property, string $key): mixed
     {
         $fields = $property->dynamic_fields;
@@ -352,8 +414,7 @@ class PublicPropertySearchService
                 'address' => $project?->address,
             ],
             'price' => $this->numericValue($property->price),
-            'surface_m2' => $this->numericValue($property->surface_habitable)
-                ?? $this->numericValue($property->surface),
+            'surface_m2' => $this->effectiveSurface($property),
             'bedrooms' => $this->numericValue($this->dynamicValue($property, self::DYNAMIC_KEYS['bedrooms'])),
             'bathrooms' => $this->numericValue($this->dynamicValue($property, self::DYNAMIC_KEYS['bathrooms'])),
             'balcony' => $this->booleanValue($this->dynamicValue($property, self::DYNAMIC_KEYS['balcony'])),

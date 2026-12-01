@@ -148,7 +148,62 @@ class PublicPropertySearchServiceTest extends TestCase
         $this->assertStringContainsString('project=PROJECT-', $secondResult['url']);
         $this->assertNotSame($firstResult['url'], $secondResult['url']);
     }
+    public function test_dynamic_search_continues_until_a_matching_property_is_found(): void
+    {
+        config([
+            'chatbot.property_search.batch_size' => 25,
+        ]);
+    
+        for ($index = 0; $index < 26; $index++) {
+            $this->property([
+                'price' => 100000 + $index,
+                'dynamic_fields' => [
+                    'Nombre de chambres' => 1,
+                ],
+            ]);
+        }
+    
+        $expected = $this->property([
+            'price' => 200000,
+            'dynamic_fields' => [
+                'Nombre de chambres' => 3,
+            ],
+        ]);
+    
+        $results = app(PublicPropertySearchService::class)->search([
+            'bedrooms' => 3,
+        ]);
+    
+        $this->assertCount(1, $results);
+    
+        $this->assertSame(
+            $expected->reference,
+            $results[0]['reference']
+        );
+    
+        $this->assertSame(3.0, $results[0]['bedrooms']);
+    }
+    public function test_zero_habitable_surface_falls_back_to_main_surface(): void
+{
+    $property = $this->property([
+        'surface' => 92,
+        'surface_habitable' => 0,
+    ]);
 
+    $results = app(PublicPropertySearchService::class)->search([
+        'min_surface' => 90,
+        'max_surface' => 95,
+    ]);
+
+    $this->assertCount(1, $results);
+
+    $this->assertSame(
+        $property->reference,
+        $results[0]['reference']
+    );
+
+    $this->assertSame(92.0, $results[0]['surface_m2']);
+}
     public function test_search_rejects_invalid_ranges(): void
     {
         $this->expectException(ValidationException::class);
