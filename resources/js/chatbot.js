@@ -12,6 +12,7 @@ if (chatbot) {
     const sendButton = chatbot.querySelector('.public-chatbot__send');
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content ?? '';
     const welcomeMessage = 'Bonjour ! Je suis votre assistant immobilier. Je peux vous aider à trouver les biens disponibles et à découvrir nos projets.';
+    let isBusy = false;
 
     function scrollToLatest() {
         transcript.scrollTop = transcript.scrollHeight;
@@ -50,13 +51,16 @@ if (chatbot) {
         }
     }
 
-    function setLoading(loading) {
-        input.disabled = loading;
-        sendButton.disabled = loading;
-        resetButton.disabled = loading;
-        status.hidden = !loading;
-        status.textContent = loading ? 'Votre réponse arrive…' : '';
-        chatbot.setAttribute('aria-busy', String(loading));
+    function setBusy(busy, statusMessage = '') {
+        isBusy = busy;
+        input.disabled = busy;
+        sendButton.disabled = busy;
+        resetButton.disabled = busy;
+        closeButton.disabled = busy;
+        toggleButton.disabled = busy;
+        status.hidden = !busy;
+        status.textContent = busy ? statusMessage : '';
+        chatbot.setAttribute('aria-busy', String(busy));
     }
 
     async function readJson(response) {
@@ -68,6 +72,10 @@ if (chatbot) {
     }
 
     function errorFor(response, payload) {
+        if (response.status === 419) {
+            return 'Votre session a expiré. Actualisez la page pour continuer.';
+        }
+
         if (response.status === 422) {
             return typeof payload?.message === 'string' && payload.message.trim()
                 ? payload.message
@@ -94,7 +102,9 @@ if (chatbot) {
     }
 
     async function sendMessage(message) {
-        setLoading(true);
+        if (isBusy) return;
+
+        setBusy(true, 'Votre réponse arrive…');
 
         try {
             const response = await fetch(chatbot.dataset.messageUrl, {
@@ -118,13 +128,15 @@ if (chatbot) {
         } catch {
             addMessage('assistant', 'Impossible de joindre le service. Vérifiez votre connexion puis réessayez.');
         } finally {
-            setLoading(false);
+            setBusy(false);
             input.focus();
         }
     }
 
     async function resetConversation() {
-        resetButton.disabled = true;
+        if (isBusy) return;
+
+        setBusy(true, 'Réinitialisation de la conversation…');
 
         try {
             const response = await fetch(chatbot.dataset.resetUrl, {
@@ -151,7 +163,7 @@ if (chatbot) {
         } catch {
             addMessage('assistant', 'Impossible de réinitialiser la conversation. Vérifiez votre connexion puis réessayez.');
         } finally {
-            resetButton.disabled = false;
+            setBusy(false);
         }
     }
 
@@ -165,7 +177,7 @@ if (chatbot) {
     form.addEventListener('submit', (event) => {
         event.preventDefault();
         const message = input.value.trim();
-        if (!message || input.disabled) return;
+        if (!message || isBusy) return;
 
         addMessage('user', message);
         input.value = '';

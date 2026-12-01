@@ -30,9 +30,29 @@ class PublicChatbotWidgetTest extends TestCase
 
         $this->assertStringContainsString('window.publicChatbotInitialHistory', $html);
         $this->assertStringContainsString('/chatbot/message', $html);
+        $this->assertStringNotContainsString(
+            'Bonjour ! Je suis votre assistant immobilier. Je peux vous aider à trouver les biens disponibles et à découvrir nos projets.',
+            $html,
+        );
         $this->assertStringNotContainsString('<img src=x', $html);
         $this->assertStringNotContainsString('Do not restore this', $html);
         $this->assertStringNotContainsString('bad', $html);
+    }
+
+    public function test_expired_history_is_not_restored_and_the_welcome_message_is_shown(): void
+    {
+        session([
+            'public_chatbot.last_activity_at' => now()->subMinutes(31)->timestamp,
+            'public_chatbot.history' => [['role' => 'user', 'content' => 'Historique expiré.']],
+        ]);
+
+        $html = view('public.components.chatbot-widget')->render();
+
+        $this->assertStringNotContainsString('Historique expiré.', $html);
+        $this->assertStringContainsString(
+            'Bonjour ! Je suis votre assistant immobilier. Je peux vous aider à trouver les biens disponibles et à découvrir nos projets.',
+            $html,
+        );
     }
 
     public function test_public_javascript_uses_csrf_fetch_and_safe_text_rendering(): void
@@ -46,7 +66,9 @@ class PublicChatbotWidgetTest extends TestCase
         $this->assertStringContainsString('response.status === 422', $script);
         $this->assertStringContainsString('response.status === 429', $script);
         $this->assertStringContainsString('response.status === 503', $script);
-        $this->assertStringContainsString('setLoading(true)', $script);
+        $this->assertStringContainsString('response.status === 419', $script);
+        $this->assertStringContainsString('function setBusy(busy, statusMessage = \'\')', $script);
+        $this->assertStringContainsString('Réinitialisation de la conversation…', $script);
         $this->assertStringContainsString('paragraph.textContent = content', $script);
         $this->assertStringNotContainsString('.innerHTML', $script);
     }
