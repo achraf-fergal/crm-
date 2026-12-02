@@ -15,6 +15,15 @@ class PublicRealEstateAssistant implements Agent, Conversational, HasTools
 {
     use Promptable;
 
+    private bool $sessionHistoryEnabled = true;
+
+    public function withoutSessionHistory(): static
+    {
+        $this->sessionHistoryEnabled = false;
+
+        return $this;
+    }
+
     public function instructions(): Stringable|string
     {
         return <<<'PROMPT'
@@ -84,6 +93,10 @@ PROMPT;
 
     public function messages(): iterable
     {
+        if (! $this->sessionHistoryEnabled) {
+            return [];
+        }
+
         $history = session('public_chatbot.history', []);
 
         if (! is_array($history)) {

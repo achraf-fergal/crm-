@@ -6,6 +6,7 @@ use App\Ai\Agents\PublicRealEstateAssistant;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Throwable;
 
@@ -77,6 +78,12 @@ class ChatbotController extends Controller
                 throw new \RuntimeException('The chatbot provider returned an empty response.');
             }
         } catch (Throwable $exception) {
+            Log::warning('Chatbot provider request failed.', [
+                'provider' => $provider,
+                'model' => trim($model),
+                'exception' => $exception::class,
+            ]);
+
             return response()->json([
                 'success' => false,
                 'message' => 'Le service de discussion est temporairement indisponible. Veuillez réessayer.',

@@ -3,6 +3,7 @@
 namespace Tests\Feature\Chatbot;
 
 use App\Ai\Agents\PublicRealEstateAssistant;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -185,6 +186,13 @@ class PublicChatbotControllerTest extends TestCase
 
     public function test_provider_failure_returns_generic_error_and_does_not_save_a_turn(): void
     {
+        Log::shouldReceive('warning')
+            ->once()
+            ->with('Chatbot provider request failed.', [
+                'provider' => 'openai',
+                'model' => 'test-openai-model',
+                'exception' => RuntimeException::class,
+            ]);
         PublicRealEstateAssistant::fake(function () {
             throw new RuntimeException('private provider token and stack trace');
         });
