@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use PDOException;
 use Throwable;
 
 class ChatbotRagConnectionCheck extends Command
@@ -29,6 +30,11 @@ class ChatbotRagConnectionCheck extends Command
         }
 
         $schemaName = $connection['schema'] ?? null;
+        $schemaName = is_string($schemaName) ? trim($schemaName) : '';
+
+        if ($schemaName !== '' && preg_match('/\A[A-Za-z_][A-Za-z0-9_]*\z/', $schemaName) !== 1) {
+            $configurationIssues[] = 'RAG_DB_SCHEMA doit être un identifiant PostgreSQL simple et valide';
+        }
 
         $required = [
             'RAG_DB_HOST' => $connection['host'] ?? null,
@@ -99,17 +105,7 @@ class ChatbotRagConnectionCheck extends Command
         }
 
         $this->line('Pilote PDO PostgreSQL : prêt');
-        $schemaName = is_string($schemaName)
-        ? trim($schemaName)
-        : '';
-    
-    if (
-        $schemaName !== ''
-        && preg_match('/\A[a-zA-Z_][a-zA-Z0-9_]*\z/', $schemaName) !== 1
-    ) {
-        $configurationIssues[] =
-            'RAG_DB_SCHEMA doit être un identifiant PostgreSQL simple et valide';
-    }
+
         try {
             $db = DB::connection('pgsql_rag');
             $probe = $db->selectOne('SELECT 1 AS connection_ok');
@@ -129,8 +125,13 @@ class ChatbotRagConnectionCheck extends Command
                 [$schemaName],
             );
         } catch (Throwable $exception) {
-            // Never print the driver message: it may contain host or connection details.
-            $this->error('Connexion : échec ('.$exception::class.'). Détails masqués; vérifiez le réseau, SSL et les identifiants.');
+            $sqlState = $this->sqlState($exception);
+
+            if ($sqlState !== null) {
+                $this->error('Connexion : échec (SQLSTATE '.$sqlState.'). Détails masqués.');
+            } else {
+                $this->error('Connexion : échec. Détails masqués; vérifiez le réseau, SSL et les identifiants.');
+            }
 
             return self::FAILURE;
         }
@@ -166,5 +167,27 @@ class ChatbotRagConnectionCheck extends Command
         }
 
         return in_array(strtolower((string) $value), ['1', 't', 'true', 'yes'], true);
+    }
+
+    private function sqlState(Throwable $exception): ?string
+    {
+        for ($current = $exception; $current !== null; $current = $current->getPrevious()) {
+            $code = $current->getCode();
+
+            if (is_string($code) && preg_match('/\A[A-Z0-9]{5}\z/i', $code) === 1) {
+                return strtoupper($code);
+            }
+
+            if ($current instanceof PDOException) {
+                $errorInfo = $current->errorInfo;
+                $state = is_array($errorInfo) ? ($errorInfo[0] ?? null) : null;
+
+                if (is_string($state) && preg_match('/\A[A-Z0-9]{5}\z/i', $state) === 1) {
+                    return strtoupper($state);
+                }
+            }
+        }
+
+        return null;
     }
 }

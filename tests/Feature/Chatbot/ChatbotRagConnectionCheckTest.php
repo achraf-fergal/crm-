@@ -4,6 +4,7 @@ namespace Tests\Feature\Chatbot;
 
 use App\Console\Commands\ChatbotRagConnectionCheck;
 use Illuminate\Database\Connection;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Mockery;
@@ -51,6 +52,96 @@ class ChatbotRagConnectionCheckTest extends TestCase
         $this->artisan('chatbot:rag:connection-check')
             ->expectsOutputToContain('RAG_DB_HOST doit contenir uniquement un nom d’hôte')
             ->assertFailed();
+    }
+
+    public function test_missing_schema_fails_before_database_connection(): void
+    {
+        $this->setCompleteConfiguration();
+        config(['database.connections.pgsql_rag.schema' => null]);
+        DB::shouldReceive('connection')->never();
+        $this->registerCommandWithPdoAvailability(true);
+
+        $this->artisan('chatbot:rag:connection-check')
+            ->expectsOutputToContain('RAG_DB_SCHEMA')
+            ->assertFailed();
+    }
+
+    public function test_empty_schema_fails_before_database_connection(): void
+    {
+        $this->setCompleteConfiguration();
+        config(['database.connections.pgsql_rag.schema' => '   ']);
+        DB::shouldReceive('connection')->never();
+        $this->registerCommandWithPdoAvailability(true);
+
+        $this->artisan('chatbot:rag:connection-check')
+            ->expectsOutputToContain('RAG_DB_SCHEMA')
+            ->assertFailed();
+    }
+
+    public function test_invalid_schema_fails_before_database_connection(): void
+    {
+        $this->setCompleteConfiguration();
+        config(['database.connections.pgsql_rag.schema' => 'chatbot;DROP_SCHEMA']);
+        DB::shouldReceive('connection')->never();
+        $this->registerCommandWithPdoAvailability(true);
+
+        $this->artisan('chatbot:rag:connection-check')
+            ->expectsOutputToContain('RAG_DB_SCHEMA doit être un identifiant PostgreSQL simple et valide')
+            ->assertFailed();
+    }
+
+    public function test_query_exception_reports_only_sqlstate_and_sanitizes_sensitive_details(): void
+    {
+        $this->setCompleteConfiguration();
+        $previous = new \PDOException('PREVIOUS_SECRET_MESSAGE password=SECRET_PASSWORD');
+        $previous->errorInfo = ['28P01', '7', 'SECRET_ERROR_INFO_DETAIL'];
+        $exception = new QueryException(
+            'pgsql_rag',
+            'SELECT 1 AS connection_ok',
+            [],
+            $previous,
+            [
+                'host' => 'SECRET_HOST',
+                'port' => '5432',
+                'database' => 'SECRET_DATABASE',
+                'username' => 'SECRET_USERNAME',
+                'password' => 'SECRET_CONNECTION_PASSWORD',
+            ],
+        );
+
+        $connection = Mockery::mock(Connection::class)->makePartial();
+        $connection->shouldReceive('select')->once()->andThrow($exception);
+        DB::shouldReceive('connection')->once()->with('pgsql_rag')->andReturn($connection);
+        $this->registerCommandWithPdoAvailability(true);
+
+        $exitCode = Artisan::call('chatbot:rag:connection-check');
+        $output = Artisan::output();
+
+        $this->assertSame(1, $exitCode);
+        $this->assertStringContainsString('Connexion : échec (SQLSTATE 28P01). Détails masqués.', $output);
+        foreach ([
+            'PREVIOUS_SECRET_MESSAGE', 'SECRET_PASSWORD', 'SECRET_ERROR_INFO_DETAIL',
+            'SECRET_HOST', 'SECRET_DATABASE', 'SECRET_USERNAME', 'SECRET_CONNECTION_PASSWORD',
+        ] as $secret) {
+            $this->assertStringNotContainsString($secret, $output);
+        }
+    }
+
+    public function test_exception_without_valid_sqlstate_uses_generic_sanitized_failure(): void
+    {
+        $this->setCompleteConfiguration();
+        $exception = new \RuntimeException('SECRET_GENERIC_EXCEPTION_MESSAGE');
+        $connection = Mockery::mock(Connection::class)->makePartial();
+        $connection->shouldReceive('select')->once()->andThrow($exception);
+        DB::shouldReceive('connection')->once()->with('pgsql_rag')->andReturn($connection);
+        $this->registerCommandWithPdoAvailability(true);
+
+        $exitCode = Artisan::call('chatbot:rag:connection-check');
+        $output = Artisan::output();
+
+        $this->assertSame(1, $exitCode);
+        $this->assertStringContainsString('Connexion : échec. Détails masqués;', $output);
+        $this->assertStringNotContainsString('SECRET_GENERIC_EXCEPTION_MESSAGE', $output);
     }
 
     public function test_missing_pdo_driver_fails_before_connecting(): void
