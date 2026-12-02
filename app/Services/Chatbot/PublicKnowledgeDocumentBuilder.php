@@ -1,0 +1,321 @@
+<?php
+
+namespace App\Services\Chatbot;
+
+use App\Models\Project;
+use App\Models\Property;
+use Illuminate\Support\Collection;
+
+class PublicKnowledgeDocumentBuilder
+{
+    private const DOCUMENT_VERSION = 1;
+
+    /** @var array<string, true> */
+    private const APPROVED_BOOLEAN_FIELDS = [
+        'Balcon' => true,
+        'Jardin' => true,
+        'Garage' => true,
+        'Piscine' => true,
+        'Piscine privée' => true,
+        'Vue panoramique' => true,
+        'Ascenseur' => true,
+        'Meublé' => true,
+        'Vitrine' => true,
+    ];
+
+    /** @var array<string, string> */
+    private const APPROVED_NUMERIC_FIELDS = [
+        'Nombre de chambres' => 'integer',
+        'Nombre de salles de bain' => 'integer',
+        'Nombre de bureaux' => 'integer',
+        'Surface stockage' => 'decimal',
+    ];
+
+    /**
+     * Build deterministic public project and property documents in memory.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function build(): array
+    {
+        $projects = Project::query()
+            ->published()
+            ->select(['id', 'reference', 'label', 'city', 'address', 'description'])
+            ->with(['phases' => fn ($phases) => $phases
+                ->published()
+                ->select(['id', 'project_id', 'reference', 'name', 'description'])
+                ->orderBy('id')])
+            ->orderBy('id')
+            ->get();
+
+        $properties = Property::query()
+            ->published()
+            ->available()
+            ->select([
+                'id', 'phase_id', 'property_type_id', 'reference', 'title',
+                'description', 'dynamic_fields',
+            ])
+            ->with([
+                'phase:id,project_id,name',
+                'phase.project:id,reference,label,city',
+                'propertyType:id,name,fields',
+            ])
+            ->orderBy('id')
+            ->get();
+
+        return [
+            ...$projects->map(fn (Project $project): array => $this->buildProjectDocument($project))->all(),
+            ...$properties->map(fn (Property $property): array => $this->buildPropertyDocument($property))->all(),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function buildProjectDocument(Project $project): array
+    {
+        $lines = [
+            'Projet: '.$this->text($project->label),
+            'Référence: '.$this->text($project->reference),
+        ];
+
+        $this->appendLine($lines, 'Ville', $project->city);
+        $this->appendLine($lines, 'Adresse', $project->address);
+        $this->appendLine($lines, 'Description', $project->description);
+
+        $phaseReferences = [];
+
+        if ($project->phases->isNotEmpty()) {
+            $lines[] = '';
+            $lines[] = 'Phases publiées:';
+
+            foreach ($project->phases as $phase) {
+                $phaseReferences[] = $phase->reference;
+                $lines[] = '- '.$this->text($phase->name);
+                $this->appendLine($lines, 'Référence', $phase->reference, '  ');
+                $this->appendLine($lines, 'Description', $phase->description, '  ');
+            }
+        }
+
+        return $this->document(
+            documentType: 'project',
+            sourceType: 'project',
+            sourceId: (int) $project->getKey(),
+            sourceReference: $project->reference,
+            title: $project->label,
+            content: implode("\n", $lines),
+            metadata: array_filter([
+                'city' => $this->nullableText($project->city),
+                'phase_references' => $phaseReferences,
+            ], fn ($value): bool => $value !== null),
+        );
+    }
+
+    /** @return array<string, mixed> */
+    private function buildPropertyDocument(Property $property): array
+    {
+        $project = $property->phase?->project;
+        $propertyType = $property->propertyType;
+
+        $lines = [
+            'Bien immobilier: '.$this->text($property->title),
+            'Référence: '.$this->text($property->reference),
+        ];
+
+        $this->appendLine($lines, 'Type de bien', $propertyType?->name);
+        $this->appendLine($lines, 'Projet', $project?->label);
+        $this->appendLine($lines, 'Ville', $project?->city);
+        $this->appendLine($lines, 'Phase', $property->phase?->name);
+        $this->appendLine($lines, 'Description', $property->description);
+
+        $booleanCharacteristics = $this->approvedBooleanCharacteristics($property);
+        $numericCharacteristics = $this->approvedNumericCharacteristics($property);
+
+        $positiveCharacteristics = array_filter($booleanCharacteristics, fn (bool $value): bool => $value);
+
+        if ($positiveCharacteristics !== []) {
+            $lines[] = '';
+            $lines[] = 'Caractéristiques:';
+
+            foreach ($positiveCharacteristics as $name => $_) {
+                $lines[] = '- '.$name;
+            }
+        }
+
+        return $this->document(
+            documentType: 'property',
+            sourceType: 'property',
+            sourceId: (int) $property->getKey(),
+            sourceReference: $property->reference,
+            title: $property->title,
+            content: implode("\n", $lines),
+            metadata: array_filter([
+                'property_type' => $this->nullableText($propertyType?->name),
+                'project_reference' => $this->nullableText($project?->reference),
+                'city' => $this->nullableText($project?->city),
+                'phase_name' => $this->nullableText($property->phase?->name),
+                'boolean_characteristics' => $booleanCharacteristics === [] ? null : $booleanCharacteristics,
+                'numeric_characteristics' => $numericCharacteristics === [] ? null : $numericCharacteristics,
+            ], fn ($value): bool => $value !== null),
+        );
+    }
+
+    /** @param array<string, bool> $characteristics */
+    private function approvedBooleanCharacteristics(Property $property): array
+    {
+        $dynamicFields = is_array($property->dynamic_fields) ? $property->dynamic_fields : [];
+        $definitions = $property->propertyType?->fields;
+        $definitions = is_array($definitions) ? $definitions : [];
+        $characteristics = [];
+
+        foreach (self::APPROVED_BOOLEAN_FIELDS as $name => $_) {
+            if (($definitions[$name] ?? null) !== 'boolean' || ! array_key_exists($name, $dynamicFields)) {
+                continue;
+            }
+
+            $value = $this->booleanValue($dynamicFields[$name]);
+
+            if ($value !== null) {
+                $characteristics[$name] = $value;
+            }
+        }
+
+        ksort($characteristics);
+
+        return $characteristics;
+    }
+
+    /** @return array<string, int|float> */
+    private function approvedNumericCharacteristics(Property $property): array
+    {
+        $dynamicFields = is_array($property->dynamic_fields) ? $property->dynamic_fields : [];
+        $definitions = $property->propertyType?->fields;
+        $definitions = is_array($definitions) ? $definitions : [];
+        $characteristics = [];
+
+        foreach (self::APPROVED_NUMERIC_FIELDS as $name => $expectedType) {
+            if (($definitions[$name] ?? null) !== $expectedType || ! array_key_exists($name, $dynamicFields)) {
+                continue;
+            }
+
+            $value = $dynamicFields[$name];
+
+            if (! is_int($value) && ! is_float($value) && ! (is_string($value) && is_numeric($value))) {
+                continue;
+            }
+
+            if ($expectedType === 'integer') {
+                if ((float) $value !== (float) (int) $value) {
+                    continue;
+                }
+
+                $characteristics[$name] = (int) $value;
+            } else {
+                $characteristics[$name] = (float) $value;
+            }
+        }
+
+        ksort($characteristics);
+
+        return $characteristics;
+    }
+
+    private function booleanValue(mixed $value): ?bool
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+
+        if ($value === 1 || $value === '1' || $value === 'true') {
+            return true;
+        }
+
+        if ($value === 0 || $value === '0' || $value === 'false') {
+            return false;
+        }
+
+        return null;
+    }
+
+    /** @param array<int, string> $lines */
+    private function appendLine(array &$lines, string $label, mixed $value, string $indent = ''): void
+    {
+        $text = $this->nullableText($value);
+
+        if ($text !== null) {
+            $lines[] = $indent.$label.': '.$text;
+        }
+    }
+
+    private function text(mixed $value): string
+    {
+        return $this->nullableText($value) ?? '';
+    }
+
+    private function nullableText(mixed $value): ?string
+    {
+        if (! is_string($value) && ! is_numeric($value)) {
+            return null;
+        }
+
+        $text = trim(strip_tags((string) $value));
+        $text = preg_replace('/\s+/u', ' ', $text) ?? $text;
+
+        return $text === '' ? null : $text;
+    }
+
+    /** @param array<string, mixed> $metadata
+     * @return array<string, mixed>
+     */
+    private function document(
+        string $documentType,
+        string $sourceType,
+        int $sourceId,
+        ?string $sourceReference,
+        ?string $title,
+        string $content,
+        array $metadata,
+    ): array {
+        $metadata = $this->canonicalize($metadata);
+        $content = trim($content);
+        $documentVersion = self::DOCUMENT_VERSION;
+        $hashPayload = json_encode([
+            'document_version' => $documentVersion,
+            'document_type' => $documentType,
+            'content' => $content,
+            'metadata' => $metadata,
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+
+        return [
+            'document_key' => $sourceType.':'.$sourceId,
+            'document_type' => $documentType,
+            'source_type' => $sourceType,
+            'source_id' => $sourceId,
+            'source_reference' => $this->nullableText($sourceReference),
+            'title' => $this->nullableText($title),
+            'content' => $content,
+            'metadata' => $metadata,
+            'content_hash' => hash('sha256', $hashPayload),
+            'document_version' => $documentVersion,
+        ];
+    }
+
+    private function canonicalize(mixed $value): mixed
+    {
+        if ($value instanceof Collection) {
+            $value = $value->all();
+        }
+
+        if (! is_array($value)) {
+            return $value;
+        }
+
+        foreach ($value as $key => $nestedValue) {
+            $value[$key] = $this->canonicalize($nestedValue);
+        }
+
+        if (! array_is_list($value)) {
+            ksort($value);
+        }
+
+        return $value;
+    }
+}

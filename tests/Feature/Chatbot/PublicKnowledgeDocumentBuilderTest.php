@@ -1,0 +1,351 @@
+<?php
+
+namespace Tests\Feature\Chatbot;
+
+use App\Models\Phase;
+use App\Models\Project;
+use App\Models\Property;
+use App\Models\PropertyStatus;
+use App\Models\PropertyType;
+use App\Services\Chatbot\PublicKnowledgeDocumentBuilder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class PublicKnowledgeDocumentBuilderTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private PropertyStatus $available;
+
+    private PropertyStatus $reserved;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->available = PropertyStatus::factory()->available()->create();
+        $this->reserved = PropertyStatus::factory()->reserved()->create();
+    }
+
+    public function test_builds_only_published_project_documents_and_embeds_only_published_phases(): void
+    {
+        $project = $this->project(['reference' => 'PRJ-PUBLIC']);
+        $this->phase($project, ['reference' => 'PH-PUBLIC', 'name' => 'Tranche publique']);
+        $this->phase($project, [
+            'reference' => 'PH-PRIVATE',
+            'name' => 'Tranche privée',
+            'is_published' => false,
+        ]);
+        $this->project(['reference' => 'PRJ-UNPUBLISHED', 'is_published' => false]);
+
+        $documents = app(PublicKnowledgeDocumentBuilder::class)->build();
+        $projectDocuments = array_values(array_filter($documents, fn (array $document): bool => $document['document_type'] === 'project'));
+
+        $this->assertCount(1, $projectDocuments);
+        $this->assertSame('project:'.$project->id, $projectDocuments[0]['document_key']);
+        $this->assertStringContainsString('Tranche publique', $projectDocuments[0]['content']);
+        $this->assertStringNotContainsString('Tranche privée', $projectDocuments[0]['content']);
+        $this->assertStringNotContainsString('PRJ-UNPUBLISHED', $projectDocuments[0]['content']);
+    }
+
+    public function test_a_published_project_without_published_phases_remains_eligible(): void
+    {
+        $project = $this->project();
+        $this->phase($project, ['is_published' => false]);
+
+        $documents = app(PublicKnowledgeDocumentBuilder::class)->build();
+        $projectDocument = collect($documents)->firstWhere('document_key', 'project:'.$project->id);
+
+        $this->assertNotNull($projectDocument);
+        $this->assertStringNotContainsString('Phases publiées:', $projectDocument['content']);
+        $this->assertSame([], $projectDocument['metadata']['phase_references'] ?? []);
+    }
+
+    public function test_builds_property_documents_only_for_published_available_properties(): void
+    {
+        $available = $this->property();
+        $this->property(['property_status_id' => $this->reserved->id]);
+        $this->property(['is_published' => false]);
+        $this->property(['published_at' => now()->addDay()]);
+        $this->property([], [], [], [], ['is_published' => false]);
+        $this->property([], [], [], ['status' => false]);
+
+        $documents = app(PublicKnowledgeDocumentBuilder::class)->build();
+        $propertyDocuments = array_values(array_filter($documents, fn (array $document): bool => $document['document_type'] === 'property'));
+
+        $this->assertCount(1, $propertyDocuments);
+        $this->assertSame('property:'.$available->id, $propertyDocuments[0]['document_key']);
+    }
+
+    public function test_property_document_includes_public_project_and_phase_context(): void
+    {
+        $property = $this->property(
+            ['description' => 'Appartement proche des jardins.'],
+            ['Balcon' => 'boolean'],
+            ['Balcon' => true],
+            ['reference' => 'PRJ-CONTEXT', 'label' => 'Résidence des Jardins', 'city' => 'Rabat'],
+            ['reference' => 'PH-CONTEXT', 'name' => 'Tranche Nord'],
+        );
+
+        $document = $this->propertyDocument($property);
+
+        $this->assertStringContainsString('Appartement proche des jardins.', $document['content']);
+        $this->assertStringContainsString('Résidence des Jardins', $document['content']);
+        $this->assertStringContainsString('Rabat', $document['content']);
+        $this->assertStringContainsString('Tranche Nord', $document['content']);
+        $this->assertStringContainsString('Balcon', $document['content']);
+    }
+
+    public function test_only_approved_true_boolean_characteristics_are_semantic_content(): void
+    {
+        $property = $this->property(
+            [],
+            [
+                'Balcon' => 'boolean',
+                'Jardin' => 'boolean',
+                'Garage' => 'boolean',
+                'Type villa' => 'text',
+                'Piscine' => 'boolean',
+                'Unknown feature' => 'boolean',
+            ],
+            [
+                'Balcon' => true,
+                'Jardin' => false,
+                'Garage' => '0',
+                'Piscine' => '1',
+                'Type villa' => 'Isolée',
+                'Unknown feature' => true,
+            ],
+        );
+
+        $document = $this->propertyDocument($property);
+
+        $this->assertStringContainsString('- Balcon', $document['content']);
+        $this->assertStringContainsString('- Piscine', $document['content']);
+        $this->assertStringNotContainsString('- Jardin', $document['content']);
+        $this->assertStringNotContainsString('- Garage', $document['content']);
+        $this->assertStringNotContainsString('Type villa', $document['content']);
+        $this->assertStringNotContainsString('Unknown feature', $document['content']);
+        $this->assertSame(false, $document['metadata']['boolean_characteristics']['Jardin']);
+        $this->assertSame(false, $document['metadata']['boolean_characteristics']['Garage']);
+    }
+
+    public function test_type_villa_and_deferred_numeric_or_conflicting_keys_are_excluded(): void
+    {
+        $property = $this->property(
+            [],
+            [
+                'Type villa' => 'text',
+                'Surface terrasse' => 'decimal',
+                'Étage' => 'integer',
+                "Nombre d'étages" => 'integer',
+            ],
+            [
+                'Type villa' => 'Jumelée',
+                'Surface terrasse' => 24,
+                'Étage' => 4,
+                "Nombre d'étages" => 2,
+            ],
+        );
+
+        $document = $this->propertyDocument($property);
+
+        $this->assertStringNotContainsString('Jumelée', $document['content']);
+        $this->assertStringNotContainsString('Surface terrasse', $document['content']);
+        $this->assertStringNotContainsString('Étage', $document['content']);
+        $this->assertStringNotContainsString("Nombre d'étages", $document['content']);
+        $this->assertArrayNotHasKey('Surface terrasse', $document['metadata']['numeric_characteristics'] ?? []);
+        $this->assertArrayNotHasKey('Étage', $document['metadata']['numeric_characteristics'] ?? []);
+        $this->assertArrayNotHasKey("Nombre d'étages", $document['metadata']['numeric_characteristics'] ?? []);
+    }
+
+    public function test_approved_numeric_fields_are_typed_metadata_only_when_the_definition_matches(): void
+    {
+        $property = $this->property(
+            [],
+            [
+                'Nombre de chambres' => 'integer',
+                'Nombre de bureaux' => 'integer',
+                'Surface stockage' => 'decimal',
+                'Nombre de salles de bain' => 'text',
+            ],
+            [
+                'Nombre de chambres' => '2',
+                'Nombre de bureaux' => 3,
+                'Surface stockage' => 45.5,
+                'Nombre de salles de bain' => 1,
+            ],
+        );
+
+        $document = $this->propertyDocument($property);
+        $numeric = $document['metadata']['numeric_characteristics'];
+
+        $this->assertSame(2, $numeric['Nombre de chambres']);
+        $this->assertSame(3, $numeric['Nombre de bureaux']);
+        $this->assertSame(45.5, $numeric['Surface stockage']);
+        $this->assertArrayNotHasKey('Nombre de salles de bain', $numeric);
+        $this->assertStringNotContainsString('45.5', $document['content']);
+        $this->assertStringNotContainsString('Nombre de chambres', $document['content']);
+    }
+
+    public function test_private_and_unapproved_fields_never_leak_into_document_content_or_metadata(): void
+    {
+        $property = $this->property(
+            ['price' => 987654, 'id_gesimo' => 'PRIVATE-GESIMO-ID'],
+            ['Internal note' => 'text'],
+            ['Internal note' => 'PRIVATE-DYNAMIC-VALUE'],
+        );
+
+        $document = $this->propertyDocument($property);
+        $serialized = json_encode($document, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+
+        $this->assertStringNotContainsString('987654', $serialized);
+        $this->assertStringNotContainsString('PRIVATE-GESIMO-ID', $serialized);
+        $this->assertStringNotContainsString('Internal note', $serialized);
+        $this->assertStringNotContainsString('PRIVATE-DYNAMIC-VALUE', $serialized);
+        $this->assertArrayNotHasKey('price', $document['metadata']);
+        $this->assertArrayNotHasKey('status', $document['metadata']);
+    }
+
+    public function test_document_contract_uses_stable_public_identifiers_and_deterministic_order(): void
+    {
+        $firstProject = $this->project(['reference' => 'PRJ-ONE']);
+        $this->project(['reference' => 'PRJ-TWO']);
+        $this->property([], [], [], ['reference' => 'PRJ-THREE']);
+
+        $builder = app(PublicKnowledgeDocumentBuilder::class);
+        $first = $builder->build();
+        $second = $builder->build();
+
+        $this->assertSame(
+            ['document_key', 'document_type', 'source_type', 'source_id', 'source_reference', 'title', 'content', 'metadata', 'content_hash', 'document_version'],
+            array_keys($first[0]),
+        );
+        $this->assertSame('project:'.$firstProject->id, $first[0]['document_key']);
+        $this->assertSame('project', $first[0]['source_type']);
+        $this->assertSame($firstProject->id, $first[0]['source_id']);
+        $this->assertSame(array_column($first, 'document_key'), array_column($second, 'document_key'));
+        $this->assertSame(array_column($first, 'content_hash'), array_column($second, 'content_hash'));
+    }
+
+    public function test_hash_changes_for_approved_content_and_normalized_metadata_changes(): void
+    {
+        $property = $this->property(
+            ['description' => 'Initial description'],
+            ['Nombre de chambres' => 'integer'],
+            ['Nombre de chambres' => 2],
+        );
+        $builder = app(PublicKnowledgeDocumentBuilder::class);
+        $initialHash = $this->propertyDocument($property)['content_hash'];
+
+        $property->update(['description' => 'Updated public description']);
+        $descriptionHash = $this->propertyDocument($property)['content_hash'];
+        $this->assertNotSame($initialHash, $descriptionHash);
+
+        $property->update(['dynamic_fields' => ['Nombre de chambres' => 3]]);
+        $metadataHash = $this->propertyDocument($property)['content_hash'];
+        $this->assertNotSame($descriptionHash, $metadataHash);
+        $this->assertSame('sqlite', config('database.default'));
+    }
+
+    public function test_unapproved_or_administrative_changes_do_not_change_semantic_hash(): void
+    {
+        $property = $this->property(
+            ['price' => 200000, 'dynamic_fields' => ['Internal note' => 'one']],
+            ['Internal note' => 'text'],
+        );
+        $builder = app(PublicKnowledgeDocumentBuilder::class);
+        $initialHash = $this->propertyDocument($property)['content_hash'];
+
+        $property->update([
+            'price' => 990000,
+            'dynamic_fields' => ['Internal note' => 'two'],
+            'is_featured' => true,
+            'published_at' => now()->subDay(),
+            'id_gesimo' => 'CHANGED-PRIVATE-ID',
+        ]);
+
+        $this->assertSame($initialHash, $this->propertyDocument($property)['content_hash']);
+    }
+
+    public function test_test_database_uses_isolated_sqlite_connection(): void
+    {
+        $this->assertSame('sqlite', config('database.default'));
+        $this->assertSame('sqlite', \DB::connection()->getDriverName());
+        $this->assertSame(':memory:', config('database.connections.sqlite.database'));
+    }
+
+    /** @return array<string, mixed> */
+    private function propertyDocument(Property $property): array
+    {
+        return collect(app(PublicKnowledgeDocumentBuilder::class)->build())
+            ->first(fn (array $document): bool => $document['document_key'] === 'property:'.$property->id);
+    }
+
+    /**
+     * @param  array<string, mixed>  $propertyOverrides
+     * @param  array<string, string>  $fieldDefinitions
+     * @param  array<string, mixed>  $dynamicFields
+     * @param  array<string, mixed>  $projectOverrides
+     * @param  array<string, mixed>  $phaseOverrides
+     */
+    private function property(
+        array $propertyOverrides = [],
+        array $fieldDefinitions = [],
+        array $dynamicFields = [],
+        array $projectOverrides = [],
+        array $phaseOverrides = [],
+    ): Property {
+        $project = $this->project($projectOverrides);
+        $phase = $this->phase($project, $phaseOverrides);
+        $propertyType = PropertyType::factory()->create([
+            'name' => 'Type-'.fake()->unique()->numerify('####'),
+            'fields' => $fieldDefinitions,
+            'status' => true,
+        ]);
+
+        return Property::factory()->create(array_merge([
+            'phase_id' => $phase->id,
+            'property_type_id' => $propertyType->id,
+            'property_status_id' => $this->available->id,
+            'reference' => 'PROP-'.fake()->unique()->numerify('####'),
+            'title' => 'Appartement témoin',
+            'description' => 'Description publique témoin.',
+            'surface' => 80,
+            'price' => 300000,
+            'dynamic_fields' => $dynamicFields,
+            'is_published' => true,
+            'published_at' => null,
+        ], $propertyOverrides));
+    }
+
+    /** @param array<string, mixed> $overrides */
+    private function project(array $overrides = []): Project
+    {
+        return Project::factory()->create(array_merge([
+            'reference' => 'PRJ-'.fake()->unique()->numerify('####'),
+            'label' => 'Résidence témoin',
+            'city' => 'Rabat',
+            'address' => '10 avenue publique',
+            'description' => 'Description publique du projet.',
+            'status' => true,
+            'is_published' => true,
+            'published_at' => null,
+            'is_featured' => false,
+        ], $overrides));
+    }
+
+    /** @param array<string, mixed> $overrides */
+    private function phase(Project $project, array $overrides = []): Phase
+    {
+        return Phase::factory()->create(array_merge([
+            'project_id' => $project->id,
+            'reference' => 'PH-'.fake()->unique()->numerify('####'),
+            'name' => 'Tranche témoin',
+            'description' => 'Description publique de la tranche.',
+            'status' => true,
+            'is_published' => true,
+            'published_at' => null,
+        ], $overrides));
+    }
+}

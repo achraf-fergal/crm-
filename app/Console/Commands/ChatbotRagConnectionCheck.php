@@ -28,6 +28,8 @@ class ChatbotRagConnectionCheck extends Command
             $connection = is_array($connection) ? $connection : [];
         }
 
+        $schemaName = $connection['schema'] ?? null;
+
         $required = [
             'RAG_DB_HOST' => $connection['host'] ?? null,
             'RAG_DB_PORT' => $connection['port'] ?? null,
@@ -35,6 +37,7 @@ class ChatbotRagConnectionCheck extends Command
             'RAG_DB_USERNAME' => $connection['username'] ?? null,
             'RAG_DB_PASSWORD' => $connection['password'] ?? null,
             'RAG_DB_SSLMODE' => $connection['sslmode'] ?? null,
+            'RAG_DB_SCHEMA' => $schemaName,
         ];
 
         foreach ($required as $name => $value) {
@@ -96,8 +99,17 @@ class ChatbotRagConnectionCheck extends Command
         }
 
         $this->line('Pilote PDO PostgreSQL : prêt');
-        $schemaName = (string) ($connection['schema'] ?? 'chatbot');
-
+        $schemaName = is_string($schemaName)
+        ? trim($schemaName)
+        : '';
+    
+    if (
+        $schemaName !== ''
+        && preg_match('/\A[a-zA-Z_][a-zA-Z0-9_]*\z/', $schemaName) !== 1
+    ) {
+        $configurationIssues[] =
+            'RAG_DB_SCHEMA doit être un identifiant PostgreSQL simple et valide';
+    }
         try {
             $db = DB::connection('pgsql_rag');
             $probe = $db->selectOne('SELECT 1 AS connection_ok');
