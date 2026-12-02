@@ -8,6 +8,91 @@ use Tests\TestCase;
 
 class PublicChatbotControllerTest extends TestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config([
+            'chatbot.ai.provider' => 'openai',
+            'chatbot.ai.model' => 'test-openai-model',
+            'ai.providers.openai.key' => 'test-openai-key',
+            'ai.providers.gemini.key' => 'test-gemini-key',
+        ]);
+    }
+
+    public function test_openai_provider_and_configured_model_are_used_without_a_real_api_call(): void
+    {
+        $selected = null;
+        PublicRealEstateAssistant::fake(function ($prompt, $attachments, $provider, $model) use (&$selected): string {
+            $selected = [$provider->name(), $model];
+
+            return 'Réponse simulée.';
+        });
+
+        $this->postJson(route('public.chatbot.message'), ['message' => 'Bonjour'])
+            ->assertOk();
+
+        $this->assertSame(['openai', 'test-openai-model'], $selected);
+        PublicRealEstateAssistant::assertPromptedTimes(1);
+    }
+
+    public function test_gemini_provider_and_configured_model_are_used_without_a_real_api_call(): void
+    {
+        config([
+            'chatbot.ai.provider' => 'gemini',
+            'chatbot.ai.model' => 'test-gemini-model',
+        ]);
+        $selected = null;
+        PublicRealEstateAssistant::fake(function ($prompt, $attachments, $provider, $model) use (&$selected): string {
+            $selected = [$provider->name(), $model];
+
+            return 'Réponse simulée.';
+        });
+
+        $this->postJson(route('public.chatbot.message'), ['message' => 'Bonjour'])
+            ->assertOk();
+
+        $this->assertSame(['gemini', 'test-gemini-model'], $selected);
+        PublicRealEstateAssistant::assertPromptedTimes(1);
+    }
+
+    public function test_missing_selected_provider_key_returns_a_safe_error_without_prompting(): void
+    {
+        config(['ai.providers.openai.key' => '']);
+        PublicRealEstateAssistant::fake(['Réponse simulée.']);
+
+        $this->postJson(route('public.chatbot.message'), ['message' => 'Bonjour'])
+            ->assertStatus(503)
+            ->assertJsonPath('success', false)
+            ->assertJsonMissing(['message' => 'test-openai-key']);
+
+        PublicRealEstateAssistant::assertPromptedTimes(0);
+    }
+
+    public function test_unsupported_provider_returns_a_safe_error_without_prompting(): void
+    {
+        config(['chatbot.ai.provider' => 'unsupported']);
+        PublicRealEstateAssistant::fake(['Réponse simulée.']);
+
+        $this->postJson(route('public.chatbot.message'), ['message' => 'Bonjour'])
+            ->assertStatus(503)
+            ->assertJsonPath('success', false);
+
+        PublicRealEstateAssistant::assertPromptedTimes(0);
+    }
+
+    public function test_missing_model_returns_a_safe_error_without_prompting(): void
+    {
+        config(['chatbot.ai.model' => '']);
+        PublicRealEstateAssistant::fake(['Réponse simulée.']);
+
+        $this->postJson(route('public.chatbot.message'), ['message' => 'Bonjour'])
+            ->assertStatus(503)
+            ->assertJsonPath('success', false);
+
+        PublicRealEstateAssistant::assertPromptedTimes(0);
+    }
+
     public function test_guest_can_send_a_message_and_receive_the_agent_json_response(): void
     {
         PublicRealEstateAssistant::fake(['Bonjour, comment puis-je vous aider ?']);

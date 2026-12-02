@@ -1,4 +1,5 @@
 *.log
+/crm_MK
 .DS_Store
 .env
 .env.backup

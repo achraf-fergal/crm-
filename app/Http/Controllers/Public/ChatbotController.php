@@ -45,17 +45,38 @@ class ChatbotController extends Controller
             $history = $this->normalizedHistory($session->get('public_chatbot.history', []));
         }
 
+        $provider = config('chatbot.ai.provider');
+        $model = config('chatbot.ai.model');
+        $providerKeys = [
+            'openai' => config('ai.providers.openai.key'),
+            'gemini' => config('ai.providers.gemini.key'),
+        ];
+
+        if (! is_string($provider)
+            || ! array_key_exists($provider, $providerKeys)
+            || ! is_string($model)
+            || trim($model) === ''
+            || ! is_string($providerKeys[$provider])
+            || trim($providerKeys[$provider]) === '') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Le service de discussion est temporairement indisponible. Veuillez réessayer.',
+            ], 503);
+        }
+
         try {
             // The agent reads session history. Save the current user turn only after
             // prompt() so it is included once, as the current prompt, not twice.
-            $answer = trim((string) (new PublicRealEstateAssistant)->prompt($message)->text);
+            $answer = trim((string) (new PublicRealEstateAssistant)->prompt(
+                $message,
+                provider: $provider,
+                model: trim($model),
+            )->text);
 
             if ($answer === '') {
                 throw new \RuntimeException('The chatbot provider returned an empty response.');
             }
         } catch (Throwable $exception) {
-            report($exception);
-
             return response()->json([
                 'success' => false,
                 'message' => 'Le service de discussion est temporairement indisponible. Veuillez réessayer.',

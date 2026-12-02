@@ -1,6 +1,11 @@
 <?php
 
 return [
+    'ai' => [
+        'provider' => env('CHATBOT_AI_PROVIDER', 'openai'),
+        'model' => env('CHATBOT_AI_MODEL'),
+    ],
+
     'session' => [
         'ttl_minutes' => (int) env('CHATBOT_SESSION_TTL_MINUTES', 30),
     ],
