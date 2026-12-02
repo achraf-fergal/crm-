@@ -88,8 +88,12 @@ class ChatbotProviderSmokeTest extends Command
                 $completedExpectedTool = $response->toolResults->contains(
                     fn ($toolResult): bool => $toolResult->name === $expectedTool && $toolResult->successful(),
                 );
-                $passed = $calledExpectedTool && $completedExpectedTool;
-            } catch (Throwable $exception) {
+                $hasFinalAnswer = is_string($response->text)
+                && trim($response->text) !== '';
+            
+            $passed = $calledExpectedTool
+                && $completedExpectedTool
+                && $hasFinalAnswer;            } catch (Throwable $exception) {
                 Log::warning('Chatbot provider smoke test failed.', [
                     'provider' => $provider,
                     'model' => trim($model),

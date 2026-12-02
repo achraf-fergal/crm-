@@ -18,7 +18,7 @@ return [
     */
 
     'default' => env('DB_CONNECTION', 'sqlite'),
-
+  
     /*
     |--------------------------------------------------------------------------
     | Database Connections
@@ -97,6 +97,22 @@ return [
             'prefix_indexes' => true,
             'search_path' => 'public',
             'sslmode' => env('DB_SSLMODE', 'prefer'),
+        ],
+
+        'pgsql_rag' => [
+            'driver' => 'pgsql',
+            'url' => null,
+            'host' => env('RAG_DB_HOST'),
+            'port' => env('RAG_DB_PORT', '5432'),
+            'database' => env('RAG_DB_DATABASE', 'postgres'),
+            'username' => env('RAG_DB_USERNAME'),
+            'password' => env('RAG_DB_PASSWORD'),
+            'charset' => 'utf8',
+            'prefix' => '',
+            'prefix_indexes' => true,
+            'schema' => env('RAG_DB_SCHEMA', 'chatbot'),
+            'search_path' => env('RAG_DB_SCHEMA', 'chatbot').',public,extensions',
+            'sslmode' => env('RAG_DB_SSLMODE', 'require'),
         ],
 
         'sqlsrv' => [
