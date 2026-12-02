@@ -14,90 +14,123 @@ class ChatbotRagConnectionCheck extends Command
 
     public function handle(): int
     {
-        $connection = config('database.connections.pgsql_rag', []);
+        $connections = config('database.connections', []);
+        $connection = $connections['pgsql_rag'] ?? null;
+        $defaultConnection = config('database.default');
+        $configurationIssues = [];
+
+        if ($defaultConnection !== 'sqlite') {
+            $configurationIssues[] = 'DB_CONNECTION doit rester sqlite';
+        }
+
+        if (! is_array($connection) || ($connection['driver'] ?? null) !== 'pgsql') {
+            $configurationIssues[] = 'connexion database.connections.pgsql_rag avec driver pgsql';
+            $connection = is_array($connection) ? $connection : [];
+        }
+
         $required = [
             'RAG_DB_HOST' => $connection['host'] ?? null,
+            'RAG_DB_PORT' => $connection['port'] ?? null,
             'RAG_DB_DATABASE' => $connection['database'] ?? null,
             'RAG_DB_USERNAME' => $connection['username'] ?? null,
             'RAG_DB_PASSWORD' => $connection['password'] ?? null,
+            'RAG_DB_SSLMODE' => $connection['sslmode'] ?? null,
         ];
-        $missing = array_keys(array_filter(
-            $required,
-            fn (mixed $value): bool => ! is_string($value) || trim($value) === '',
-        ));
 
-        if ($missing !== []) {
-            $this->warn('Connexion RAG non configurée. Renseignez : '.implode(', ', $missing).'.');
-
-            return self::FAILURE;
+        foreach ($required as $name => $value) {
+            if (! is_string($value) && ! is_int($value) || trim((string) $value) === '') {
+                $configurationIssues[] = $name;
+            }
         }
 
-        $sslMode = strtolower((string) ($connection['sslmode'] ?? ''));
+        $host = trim((string) ($connection['host'] ?? ''));
 
-        if (! in_array($sslMode, ['require', 'verify-ca', 'verify-full'], true)) {
-            $this->error('La connexion RAG exige SSL. Définissez RAG_DB_SSLMODE=require ou un mode de vérification de certificat.');
-
-            return self::FAILURE;
+        if ($host !== '' && $this->isConnectionUrl($host)) {
+            $configurationIssues[] = 'RAG_DB_HOST doit contenir uniquement un nom d’hôte, pas une URL';
         }
 
-        $this->line('Configuration RAG présente; aucune valeur secrète ne sera affichée.');
-        $this->line('SSL : activé ('.$sslMode.').');
+        $port = $connection['port'] ?? null;
 
-        $pdoPgsqlAvailable = $this->pdoPgsqlAvailable();
-        $pgsqlExtensionAvailable = extension_loaded('pgsql');
-        $this->line('Extensions PHP : pdo_pgsql '.($pdoPgsqlAvailable ? 'disponible' : 'absent').'; pgsql '.($pgsqlExtensionAvailable ? 'disponible' : 'absent').'.');
+        if (is_string($port) || is_int($port)) {
+            $portNumber = filter_var($port, FILTER_VALIDATE_INT);
 
-        if (! $pdoPgsqlAvailable) {
-            $this->error('Le pilote PDO PostgreSQL pdo_pgsql est indisponible pour ce PHP CLI.');
+            if ($portNumber === false || $portNumber < 1 || $portNumber > 65535) {
+                $configurationIssues[] = 'RAG_DB_PORT doit être un port entre 1 et 65535';
+            }
+        }
+
+        $sslMode = strtolower(trim((string) ($connection['sslmode'] ?? '')));
+
+        if ($sslMode !== '' && ! in_array($sslMode, ['require', 'verify-ca', 'verify-full'], true)) {
+            $configurationIssues[] = 'RAG_DB_SSLMODE doit imposer SSL';
+        }
+
+        $this->line('Configuration : '.($configurationIssues === [] ? 'OK' : 'incomplète ou invalide'));
+
+        if ($configurationIssues !== []) {
+            foreach (array_unique($configurationIssues) as $issue) {
+                $this->error('À corriger : '.$issue.'.');
+            }
+        }
+
+        $pdoExtensionLoaded = extension_loaded('pdo_pgsql');
+        $pdoDriverAvailable = in_array('pgsql', \PDO::getAvailableDrivers(), true);
+        $nativePgsqlExtensionLoaded = extension_loaded('pgsql');
+        $pdoAvailable = $this->pdoPgsqlAvailable();
+
+        $this->line('PHP : pdo_pgsql '.($pdoExtensionLoaded ? 'chargé' : 'absent')
+            .'; pilote PDO pgsql '.($pdoDriverAvailable ? 'disponible' : 'absent')
+            .'; extension native pgsql '.($nativePgsqlExtensionLoaded ? 'chargée' : 'absente').'.');
+
+        if (! $pdoAvailable) {
+            $this->error('Connexion : non tentée; le pilote PDO PostgreSQL est obligatoire.');
             $this->line('php.ini actif : '.(php_ini_loaded_file() ?: 'aucun fichier php.ini chargé').'.');
-            $this->line('Activez pdo_pgsql dans cette configuration PHP, puis relancez la commande.');
 
             return self::FAILURE;
         }
 
-        if (! $pgsqlExtensionAvailable) {
-            $this->comment('L’extension pgsql procédurale manque, mais pdo_pgsql suffit à Laravel PDO.');
+        if ($configurationIssues !== []) {
+            $this->error('Connexion : non tentée tant que la configuration n’est pas corrigée.');
+
+            return self::FAILURE;
         }
 
+        $this->line('Pilote PDO PostgreSQL : prêt');
         $schemaName = (string) ($connection['schema'] ?? 'chatbot');
 
         try {
             $db = DB::connection('pgsql_rag');
             $probe = $db->selectOne('SELECT 1 AS connection_ok');
-            $version = $db->selectOne('SELECT version() AS version');
+
+            if (! $probe || (int) $probe->connection_ok !== 1) {
+                $this->error('Connexion : échec du contrôle SELECT 1.');
+
+                return self::FAILURE;
+            }
+
+            $version = $db->selectOne("SELECT current_setting('server_version') AS server_version");
             $vector = $db->selectOne(
                 "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector') AS vector_installed",
             );
             $schema = $db->selectOne(
-                'SELECT EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = ?) AS schema_exists',
+                'SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = ?) AS schema_exists',
                 [$schemaName],
             );
         } catch (Throwable $exception) {
-            $this->error('Échec de la vérification de connexion ('.$exception::class.'). Vérifiez les paramètres Supabase, le mode de connexion, SSL et les identifiants.');
-
-            return self::FAILURE;
-        }
-
-        if (! $probe || (int) $probe->connection_ok !== 1) {
-            $this->error('La vérification SELECT 1 n’a pas retourné le résultat attendu.');
+            // Never print the driver message: it may contain host or connection details.
+            $this->error('Connexion : échec ('.$exception::class.'). Détails masqués; vérifiez le réseau, SSL et les identifiants.');
 
             return self::FAILURE;
         }
 
         $this->info('Connexion PostgreSQL : OK');
-        $this->line('Version PostgreSQL : '.($version->version ?? 'inconnue'));
+        $this->line('Version PostgreSQL : '.($version->server_version ?? 'indisponible'));
 
-        if ((bool) ($vector->vector_installed ?? false)) {
-            $this->info('Extension pgvector : installée.');
-        } else {
-            $this->warn('Extension pgvector : absente. À faire plus tard : demander son activation dans Supabase si nécessaire; cette commande ne l’active pas.');
-        }
+        $vectorInstalled = $this->databaseBoolean($vector->vector_installed ?? false);
+        $schemaExists = $this->databaseBoolean($schema->schema_exists ?? false);
 
-        if ((bool) ($schema->schema_exists ?? false)) {
-            $this->info("Schéma {$schemaName} : présent.");
-        } else {
-            $this->warn("Schéma {$schemaName} : absent. À faire plus tard : créer le schéma RAG avec un rôle autorisé; cette commande ne le crée pas.");
-        }
+        $this->line('pgvector : '.($vectorInstalled ? 'installé' : 'non installé (information uniquement)'));
+        $this->line("Schéma {$schemaName} : ".($schemaExists ? 'présent' : 'absent (information uniquement)'));
 
         return self::SUCCESS;
     }
@@ -106,5 +139,20 @@ class ChatbotRagConnectionCheck extends Command
     {
         return extension_loaded('pdo_pgsql')
             && in_array('pgsql', \PDO::getAvailableDrivers(), true);
+    }
+
+    private function isConnectionUrl(string $host): bool
+    {
+        return preg_match('/^[a-z][a-z0-9+.-]*:\/\//i', $host) === 1
+            || strpbrk($host, '/?#@') !== false;
+    }
+
+    private function databaseBoolean(mixed $value): bool
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+
+        return in_array(strtolower((string) $value), ['1', 't', 'true', 'yes'], true);
     }
 }
