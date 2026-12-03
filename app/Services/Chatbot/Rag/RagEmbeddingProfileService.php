@@ -3,6 +3,7 @@
 namespace App\Services\Chatbot\Rag;
 
 use App\Models\Rag\RagEmbeddingProfile;
+use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -16,8 +17,7 @@ class RagEmbeddingProfileService
      */
     public function createCandidateProfile(?array $configuration = null): RagEmbeddingProfile
     {
-        $configuration ??= config('chatbot-rag.gemini_embedding_2', []);
-        $validated = $this->validateConfiguration($configuration);
+        $validated = $this->validateConfiguration($configuration ?? config('chatbot-rag.gemini_embedding_2', []));
         $existing = RagEmbeddingProfile::query()->find($validated['profile_key']);
 
         if ($existing) {
@@ -36,11 +36,48 @@ class RagEmbeddingProfileService
         ]);
     }
 
+    /** Call only after a real provider validation has passed. */
+    public function activateAfterValidation(string $profileKey): RagEmbeddingProfile
+    {
+        return DB::connection(config('chatbot-rag.connection', 'pgsql_rag'))->transaction(function () use ($profileKey): RagEmbeddingProfile {
+            $profile = RagEmbeddingProfile::query()->whereKey($profileKey)->lockForUpdate()->first();
+            if (! $profile || $profile->status !== 'pending_validation') {
+                throw new RuntimeException('Only a pending RAG profile can be activated after validation.');
+            }
+
+            $profile->forceFill(['status' => 'active'])->save();
+
+            return $profile->refresh();
+        });
+    }
+
+    public function deactivate(string $profileKey): RagEmbeddingProfile
+    {
+        return DB::connection(config('chatbot-rag.connection', 'pgsql_rag'))->transaction(function () use ($profileKey): RagEmbeddingProfile {
+            $profile = RagEmbeddingProfile::query()->whereKey($profileKey)->lockForUpdate()->first();
+            if (! $profile || $profile->status === 'inactive') {
+                throw new RuntimeException('The RAG profile is missing or already inactive.');
+            }
+
+            $profile->forceFill(['status' => 'inactive'])->save();
+            $profile->documents()->where('is_eligible', true)->update(['index_status' => 'pending', 'updated_at' => now()]);
+            $profile->embeddings()->update([
+                'embedding' => null,
+                'status' => 'inactive',
+                'error_code' => null,
+                'generated_at' => null,
+                'updated_at' => now(),
+            ]);
+
+            return $profile->refresh();
+        });
+    }
+
     /**
      * Validate local configuration without contacting Gemini.
      *
      * @param  array<string, mixed>  $configuration
-     * @return array{profile_key: string, provider: string, model: string, model_version: string, dimensions: int, input_format_version: string, query_format_version: string, document_format_version: string}
+     * @return array{profile_key: string, provider: string, model: string, model_version: string, dimensions: int, distance_metric: string, input_format_version: string, query_format_version: string, document_format_version: string}
      */
     public function validateConfiguration(array $configuration): array
     {
@@ -66,6 +103,11 @@ class RagEmbeddingProfileService
             throw new InvalidArgumentException('Gemini Embedding 2 dimensions must be an integer from 128 through 3072.');
         }
 
+        $distanceMetric = $configuration['distance_metric'] ?? null;
+        if (! is_string($distanceMetric) || ! in_array($distanceMetric, ['cosine', 'l2', 'inner_product'], true)) {
+            throw new InvalidArgumentException('The RAG distance metric must be cosine, l2, or inner_product.');
+        }
+
         foreach ($expectedVersions as $field => $expectedVersion) {
             if (($configuration[$field] ?? null) !== $expectedVersion) {
                 throw new InvalidArgumentException("RAG profile {$field} is unsupported.");
@@ -78,6 +120,7 @@ class RagEmbeddingProfileService
             'model' => 'gemini-embedding-2',
             'model_version' => $configuration['model_version'],
             'dimensions' => $dimensions,
+            'distance_metric' => $distanceMetric,
             ...$expectedVersions,
         ];
     }

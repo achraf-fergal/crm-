@@ -1,0 +1,149 @@
+<?php
+
+namespace App\Console\Commands;
+
+use App\Models\Rag\PublicKnowledgeDocument;
+use App\Models\Rag\RagEmbeddingProfile;
+use App\Services\Chatbot\PublicKnowledgeDocumentBuilder;
+use App\Services\Chatbot\Rag\GeminiEmbedding2InputFormatter;
+use App\Services\Chatbot\Rag\GeminiEmbeddingClient;
+use App\Services\Chatbot\Rag\RagDocumentService;
+use App\Services\Chatbot\Rag\RagEmbeddingResponseValidator;
+use App\Services\Chatbot\Rag\RagEmbeddingService;
+use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Log;
+use Throwable;
+
+class ChatbotRagEmbed extends Command
+{
+    protected $signature = 'chatbot:rag:embed
+                            {--limit=3 : Maximum number of documents in this pilot run}
+                            {--batch-size=1 : Number of inputs per Gemini request}
+                            {--profile= : Active RAG profile key}
+                            {--retry-failed : Retry documents marked failed}
+                            {--dry-run : Report candidates without calling Gemini}';
+
+    protected $description = 'Generate and store Gemini Embedding 2 vectors for a bounded pilot set.';
+
+    public function handle(
+        PublicKnowledgeDocumentBuilder $builder,
+        GeminiEmbedding2InputFormatter $formatter,
+        GeminiEmbeddingClient $client,
+        RagDocumentService $documents,
+        RagEmbeddingResponseValidator $validator,
+        RagEmbeddingService $embeddings,
+    ): int {
+        $limit = filter_var($this->option('limit'), FILTER_VALIDATE_INT);
+        $batchSize = filter_var($this->option('batch-size'), FILTER_VALIDATE_INT);
+        if ($limit === false || $limit < 1 || $limit > 3 || $batchSize === false || $batchSize < 1 || $batchSize > 3) {
+            $this->error('Pilot limits and batch size must be between 1 and 3.');
+
+            return self::INVALID;
+        }
+
+        $profileQuery = RagEmbeddingProfile::query()->where('status', 'active');
+        if ($this->option('profile')) {
+            $profileQuery->whereKey($this->option('profile'));
+        }
+        $profile = $profileQuery->first();
+        if (! $profile) {
+            $this->error('The requested active RAG embedding profile was not found.');
+
+            return self::FAILURE;
+        }
+
+        $statuses = $this->option('retry-failed') ? ['pending', 'failed'] : ['pending'];
+        $candidates = PublicKnowledgeDocument::query()
+            ->where('current_profile_key', $profile->profile_key)
+            ->where('is_eligible', true)
+            ->whereIn('index_status', $statuses)
+            ->orderBy('document_key')
+            ->limit($limit)
+            ->get();
+
+        if ($this->option('dry-run')) {
+            $this->info('Dry run: '.$candidates->count().' documents are eligible for an embedding request.');
+
+            return self::SUCCESS;
+        }
+
+        $prepared = [];
+        foreach ($candidates as $storedDocument) {
+            $source = $builder->buildForCandidate($storedDocument->document_key);
+            if (! $source) {
+                $documents->markInactive($storedDocument->document_key);
+
+                continue;
+            }
+
+            $sourceInput = $formatter->formatDocument($source['title'], $source['content'], $profile->document_format_version);
+            $sourceHash = hash('sha256', $sourceInput);
+            if (! hash_equals((string) $storedDocument->content_hash, $source['content_hash'])
+                || ! hash_equals((string) $storedDocument->embedding_input_hash, $sourceHash)) {
+                $storedDocument = $documents->upsertCurrentCandidate($storedDocument->document_key, $profile->profile_key);
+                if (! $storedDocument) {
+                    continue;
+                }
+                $sourceInput = $formatter->formatDocument($source['title'], $source['content'], $profile->document_format_version);
+                $sourceHash = hash('sha256', $sourceInput);
+            }
+
+            $prepared[] = [
+                'document_key' => $storedDocument->document_key,
+                'input_hash' => $sourceHash,
+                'input' => $sourceInput,
+            ];
+        }
+
+        $succeeded = 0;
+        $failed = 0;
+        foreach (array_chunk($prepared, $batchSize) as $batch) {
+            try {
+                $vectors = $client->generate(
+                    array_column($batch, 'input'),
+                    $profile->dimensions,
+                    $profile->model,
+                );
+                $vectors = $validator->validate($vectors, count($batch), $profile->dimensions);
+            } catch (Throwable $exception) {
+                Log::warning('RAG embedding provider request failed.', ['exception' => $exception::class]);
+                foreach ($batch as $candidate) {
+                    try {
+                        $embeddings->markFailed($candidate['document_key'], $profile->profile_key, $candidate['input_hash'], 'gemini_request_failed');
+                        $failed++;
+                    } catch (Throwable $staleException) {
+                        Log::notice('Skipped a stale RAG embedding failure update.', ['exception' => $staleException::class]);
+                    }
+                }
+
+                continue;
+            }
+
+            foreach ($batch as $index => $candidate) {
+                try {
+                    $saved = $embeddings->storeGeneratedEmbedding(
+                        $candidate['document_key'],
+                        $profile->profile_key,
+                        $candidate['input_hash'],
+                        $vectors[$index],
+                    );
+                    if ($saved->status === 'indexed') {
+                        $succeeded++;
+                    }
+                } catch (Throwable $exception) {
+                    Log::warning('RAG embedding save failed.', ['exception' => $exception::class]);
+                    try {
+                        $embeddings->markFailed($candidate['document_key'], $profile->profile_key, $candidate['input_hash'], 'embedding_save_failed');
+                        $failed++;
+                    } catch (Throwable $staleException) {
+                        Log::notice('Skipped a stale RAG embedding failure update.', ['exception' => $staleException::class]);
+                    }
+                }
+            }
+        }
+
+        $this->line("Pilot embedding results: indexed {$succeeded}, failed {$failed}, skipped ".($candidates->count() - count($prepared)).'.');
+
+        return $failed === 0 ? self::SUCCESS : self::FAILURE;
+    }
+}

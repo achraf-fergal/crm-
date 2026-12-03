@@ -31,6 +31,7 @@ class PublicKnowledgeDocument extends RagModel
         'is_eligible',
         'index_status',
         'last_synced_at',
+        'last_sync_run_id',
     ];
 
     protected function casts(): array

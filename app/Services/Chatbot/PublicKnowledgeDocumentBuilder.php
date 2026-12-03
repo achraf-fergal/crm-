@@ -6,6 +6,7 @@ use App\Models\Phase;
 use App\Models\Project;
 use App\Models\Property;
 use App\Support\BooleanValueParser;
+use Generator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
@@ -76,6 +77,45 @@ class PublicKnowledgeDocumentBuilder
             ...$phaseDocuments,
             ...$properties->map(fn (Property $property): array => $this->buildPropertyDocument($property))->all(),
         ];
+    }
+
+    /**
+     * Iterate currently eligible documents in bounded, round-robin batches across each source type.
+     *
+     * @return Generator<int, array<string, mixed>>
+     */
+    public function iterateEligibleDocuments(int $chunkSize = 100): Generator
+    {
+        if ($chunkSize < 1) {
+            throw new \InvalidArgumentException('RAG document chunk size must be positive.');
+        }
+
+        $queries = [
+            'project' => Project::query()->published()->select('id')->reorder(),
+            'phase' => Phase::query()->published()->select('id')->reorder(),
+            'property' => Property::query()->published()->available()->select('id')->reorder(),
+        ];
+        $iterators = [];
+        foreach ($queries as $type => $query) {
+            $iterators[$type] = $query->lazyById($chunkSize, 'id')->getIterator();
+            $iterators[$type]->rewind();
+        }
+
+        do {
+            $yielded = false;
+            foreach ($iterators as $type => $iterator) {
+                if (! $iterator->valid()) {
+                    continue;
+                }
+
+                $candidate = $this->buildForCandidate($type.':'.$iterator->current()->id);
+                $iterator->next();
+                if ($candidate !== null) {
+                    $yielded = true;
+                    yield $candidate;
+                }
+            }
+        } while ($yielded || collect($iterators)->contains(fn ($iterator): bool => $iterator->valid()));
     }
 
     /**

@@ -18,7 +18,7 @@ return [
     */
 
     'default' => env('DB_CONNECTION', 'sqlite'),
-  
+
     /*
     |--------------------------------------------------------------------------
     | Database Connections
@@ -111,7 +111,7 @@ return [
             'prefix' => '',
             'prefix_indexes' => true,
             'schema' => env('RAG_DB_SCHEMA', 'chatbot'),
-            'search_path' => env('RAG_DB_SCHEMA', 'chatbot').',public,extensions',
+            'search_path' => 'public,'.env('RAG_DB_SCHEMA', 'chatbot').',extensions',
             'sslmode' => env('RAG_DB_SSLMODE', 'require'),
         ],
 

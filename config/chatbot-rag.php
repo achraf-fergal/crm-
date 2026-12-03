@@ -13,6 +13,7 @@ return [
         'model' => 'gemini-embedding-2',
         'model_version' => 'stable',
         'dimensions' => 1536,
+        'distance_metric' => 'cosine',
         'input_format_version' => 'gemini-embedding-2-text-v1',
         'query_format_version' => 'gemini-embedding-2-query-v1',
         'document_format_version' => 'gemini-embedding-2-document-v1',

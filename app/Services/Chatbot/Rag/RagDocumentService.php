@@ -19,8 +19,12 @@ class RagDocumentService
      * Rebuild one candidate from its authoritative SQLite source and persist it in RAG storage.
      * This intentionally does not run a full synchronization or generate an embedding.
      */
-    public function upsertCurrentCandidate(string $documentKey, string $profileKey): ?PublicKnowledgeDocument
-    {
+    public function upsertCurrentCandidate(
+        string $documentKey,
+        string $profileKey,
+        bool $retryFailed = false,
+        ?string $syncRunId = null,
+    ): ?PublicKnowledgeDocument {
         $profile = RagEmbeddingProfile::query()->find($profileKey);
         if (! $profile) {
             throw new RuntimeException('The requested RAG embedding profile does not exist.');
@@ -30,26 +34,7 @@ class RagDocumentService
         $connection = DB::connection(config('chatbot-rag.connection', 'pgsql_rag'));
 
         if ($candidate === null) {
-            $connection->transaction(function () use ($documentKey): void {
-                $document = PublicKnowledgeDocument::query()->find($documentKey);
-                if (! $document) {
-                    return;
-                }
-
-                $document->forceFill([
-                    'is_eligible' => false,
-                    'index_status' => 'inactive',
-                    'last_synced_at' => now(),
-                ])->save();
-
-                $document->embeddings()->update([
-                    'embedding' => null,
-                    'status' => 'inactive',
-                    'error_code' => null,
-                    'generated_at' => null,
-                    'updated_at' => now(),
-                ]);
-            });
+            $this->markInactive($documentKey);
 
             return null;
         }
@@ -61,7 +46,7 @@ class RagDocumentService
         );
         $inputHash = hash('sha256', $formattedInput);
 
-        return $connection->transaction(function () use ($candidate, $profile, $inputHash): PublicKnowledgeDocument {
+        return $connection->transaction(function () use ($candidate, $profile, $inputHash, $retryFailed, $syncRunId): PublicKnowledgeDocument {
             $document = PublicKnowledgeDocument::query()->find($candidate['document_key']);
             $sameInput = $document
                 && $document->current_profile_key === $profile->profile_key
@@ -72,7 +57,7 @@ class RagDocumentService
             $sameEmbeddingInput = $existingEmbedding
                 && hash_equals((string) $existingEmbedding->embedding_input_hash, $inputHash);
             $preserveIndexed = $sameInput && $sameEmbeddingInput && $existingEmbedding?->status === 'indexed';
-            $preserveExistingFailure = $sameInput && $sameEmbeddingInput && $existingEmbedding?->status === 'failed';
+            $preserveExistingFailure = ! $retryFailed && $sameInput && $sameEmbeddingInput && $existingEmbedding?->status === 'failed';
 
             $document?->embeddings()->where('profile_key', '!=', $profile->profile_key)->update([
                 'embedding' => null,
@@ -98,6 +83,7 @@ class RagDocumentService
                 'is_eligible' => true,
                 'index_status' => $preserveIndexed ? 'indexed' : ($preserveExistingFailure ? 'failed' : 'pending'),
                 'last_synced_at' => now(),
+                'last_sync_run_id' => $syncRunId ?? $document->last_sync_run_id,
             ])->save();
 
             $embedding = $existingEmbedding ?? $document->embeddings()->make([
@@ -117,6 +103,31 @@ class RagDocumentService
             }
 
             return $document->refresh();
+        });
+    }
+
+    public function markInactive(string $documentKey): bool
+    {
+        return DB::connection(config('chatbot-rag.connection', 'pgsql_rag'))->transaction(function () use ($documentKey): bool {
+            $document = PublicKnowledgeDocument::query()->whereKey($documentKey)->lockForUpdate()->first();
+            if (! $document) {
+                return false;
+            }
+
+            $document->forceFill([
+                'is_eligible' => false,
+                'index_status' => 'inactive',
+                'last_synced_at' => now(),
+            ])->save();
+            $document->embeddings()->update([
+                'embedding' => null,
+                'status' => 'inactive',
+                'error_code' => null,
+                'generated_at' => null,
+                'updated_at' => now(),
+            ]);
+
+            return true;
         });
     }
 }
