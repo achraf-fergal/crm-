@@ -21,7 +21,7 @@ class RagRuntimeConnectionGuard
         ],
         'public_knowledge_documents' => [
             'document_key', 'document_type', 'source_type', 'source_id', 'current_profile_key',
-            'is_eligible', 'index_status', 'embedding_input_hash',
+            'is_eligible', 'index_status', 'embedding_input_hash', 'content_hash',
         ],
         'public_knowledge_embeddings' => [
             'document_key', 'profile_key', 'dimensions', 'embedding', 'embedding_input_hash', 'status',
@@ -168,30 +168,36 @@ class RagRuntimeConnectionGuard
             }
 
             $policies = $connection->select(<<<'SQL'
-                SELECT tablename, policyname, cmd,
-                       'rag_runtime' = ANY(roles) AS applies_to_runtime,
-                       'public' = ANY(roles) AS applies_to_public
+                SELECT tablename, policyname, permissive, cmd, qual, with_check,
+                       roles = ARRAY['rag_runtime'::name] AS exact_runtime_role
                 FROM pg_policies
                 WHERE schemaname = ?
                   AND tablename IN ('rag_embedding_profiles', 'public_knowledge_documents', 'public_knowledge_embeddings')
-                  AND (roles && ARRAY['rag_runtime'::name, 'public'::name])
                 ORDER BY tablename, policyname
             SQL, [$schema]);
             $expectedPolicies = [
-                'rag_embedding_profiles:rag_runtime_active_profiles_select',
-                'public_knowledge_documents:rag_runtime_eligible_documents_select',
-                'public_knowledge_embeddings:rag_runtime_indexed_embeddings_select',
+                'rag_embedding_profiles:rag_runtime_active_profiles_select' => "status = 'active' and profile_key = 'gemini-embedding-2-text-v1-1536' and provider = 'gemini' and model = 'gemini-embedding-2' and dimensions = 1536 and distance_metric = 'cosine' and query_format_version = 'gemini-embedding-2-query-v1'",
+                'public_knowledge_documents:rag_runtime_eligible_documents_select' => "is_eligible is true and index_status = 'indexed' and current_profile_key = 'gemini-embedding-2-text-v1-1536' and exists ( select 1 from chatbot.rag_embedding_profiles profile where profile.profile_key = public_knowledge_documents.current_profile_key and profile.status = 'active' and profile.dimensions = 1536 and profile.distance_metric = 'cosine' )",
+                'public_knowledge_embeddings:rag_runtime_indexed_embeddings_select' => "status = 'indexed' and embedding is not null and profile_key = 'gemini-embedding-2-text-v1-1536' and dimensions = 1536 and exists ( select 1 from chatbot.rag_embedding_profiles profile where profile.profile_key = public_knowledge_embeddings.profile_key and profile.status = 'active' and profile.dimensions = public_knowledge_embeddings.dimensions and profile.distance_metric = 'cosine' ) and exists ( select 1 from chatbot.public_knowledge_documents document where document.document_key = public_knowledge_embeddings.document_key and document.is_eligible is true and document.index_status = 'indexed' and document.current_profile_key = public_knowledge_embeddings.profile_key and document.embedding_input_hash = public_knowledge_embeddings.embedding_input_hash )",
             ];
             $actualPolicies = [];
             foreach ($policies as $policy) {
-                if ($policy->cmd !== 'SELECT' || ! $policy->applies_to_runtime || $policy->applies_to_public) {
+                $key = $policy->tablename.':'.$policy->policyname;
+                if (! array_key_exists($key, $expectedPolicies)
+                    || $policy->permissive !== 'PERMISSIVE'
+                    || $policy->cmd !== 'SELECT'
+                    || ! $policy->exact_runtime_role
+                    || $policy->with_check !== null
+                    || ! is_string($policy->qual)
+                    || $this->canonicalPolicyExpression($policy->qual) !== $this->canonicalPolicyExpression($expectedPolicies[$key])) {
                     throw new RagRuntimeAccessException('A RAG runtime row security policy is not restricted to the runtime role.');
                 }
-                $actualPolicies[] = $policy->tablename.':'.$policy->policyname;
+                $actualPolicies[] = $key;
             }
+            $expectedPolicyNames = array_keys($expectedPolicies);
             sort($actualPolicies);
-            sort($expectedPolicies);
-            if ($actualPolicies !== $expectedPolicies) {
+            sort($expectedPolicyNames);
+            if ($actualPolicies !== $expectedPolicyNames) {
                 throw new RagRuntimeAccessException('RAG runtime row security policies are missing or unexpected.');
             }
         } catch (RagRuntimeAccessException $exception) {
@@ -199,5 +205,17 @@ class RagRuntimeConnectionGuard
         } catch (Throwable) {
             throw new RagRuntimeAccessException('RAG runtime security verification failed. Details are omitted.');
         }
+    }
+
+    /** PostgreSQL deparses pg_policies.qual into a stable expression; normalize case and whitespace outside literals. */
+    private function canonicalPolicyExpression(string $expression): string
+    {
+        $expression = strtolower(trim($expression));
+        $expression = str_replace('"', '', $expression);
+        $expression = preg_replace('/\s+/', '', $expression) ?? $expression;
+        $expression = preg_replace('/::(character varying|varchar|text)(\([0-9]+\))?/', '', $expression) ?? $expression;
+        $expression = str_replace(['(', ')'], '', $expression);
+
+        return $expression;
     }
 }

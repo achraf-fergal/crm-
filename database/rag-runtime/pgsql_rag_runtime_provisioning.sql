@@ -35,6 +35,9 @@ BEGIN
     IF has_database_privilege('rag_runtime', current_database(), 'CREATE') THEN
         RAISE EXCEPTION 'rag_runtime must not have CREATE privilege on the database.';
     END IF;
+    IF has_schema_privilege('rag_runtime', 'chatbot', 'CREATE') THEN
+        RAISE EXCEPTION 'rag_runtime must not have CREATE privilege in the chatbot schema.';
+    END IF;
     IF EXISTS (
         SELECT 1 FROM pg_class
         WHERE relnamespace = 'chatbot'::regnamespace
@@ -48,6 +51,38 @@ BEGIN
           AND relname IN ('rag_embedding_profiles', 'public_knowledge_documents', 'public_knowledge_embeddings')
           AND relrowsecurity) <> 3 THEN
         RAISE EXCEPTION 'All three existing chatbot RAG tables must already have RLS enabled.';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM pg_class relation
+        WHERE relation.relnamespace = 'chatbot'::regnamespace
+          AND relation.relname IN ('rag_embedding_profiles', 'public_knowledge_documents', 'public_knowledge_embeddings')
+          AND relation.relkind IN ('r', 'p')
+          AND (
+              has_table_privilege('rag_runtime', relation.oid, 'SELECT')
+              OR has_any_column_privilege('rag_runtime', relation.oid, 'SELECT')
+              OR has_table_privilege('rag_runtime', relation.oid, 'INSERT')
+              OR has_any_column_privilege('rag_runtime', relation.oid, 'INSERT')
+              OR has_table_privilege('rag_runtime', relation.oid, 'UPDATE')
+              OR has_any_column_privilege('rag_runtime', relation.oid, 'UPDATE')
+              OR has_table_privilege('rag_runtime', relation.oid, 'DELETE')
+              OR has_table_privilege('rag_runtime', relation.oid, 'TRUNCATE')
+          )
+    ) THEN
+        RAISE EXCEPTION 'Unexpected PUBLIC privileges already reach rag_runtime; audit grants before provisioning.';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM pg_roles grantee
+        CROSS JOIN pg_class relation
+        WHERE grantee.rolname IN ('anon', 'authenticated')
+          AND relation.relnamespace = 'chatbot'::regnamespace
+          AND relation.relname IN ('rag_embedding_profiles', 'public_knowledge_documents', 'public_knowledge_embeddings')
+          AND relation.relkind IN ('r', 'p')
+          AND (
+              has_table_privilege(grantee.oid, relation.oid, 'SELECT')
+              OR has_any_column_privilege(grantee.oid, relation.oid, 'SELECT')
+          )
+    ) THEN
+        RAISE EXCEPTION 'anon and authenticated must not have SELECT privileges on chatbot RAG tables.';
     END IF;
     IF EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'chatbot' AND tablename IN (
         'rag_embedding_profiles', 'public_knowledge_documents', 'public_knowledge_embeddings'
@@ -78,7 +113,7 @@ GRANT SELECT (
 ) ON chatbot.rag_embedding_profiles TO rag_runtime;
 GRANT SELECT (
     document_key, document_type, source_type, source_id, current_profile_key,
-    is_eligible, index_status, embedding_input_hash
+    is_eligible, index_status, embedding_input_hash, content_hash
 ) ON chatbot.public_knowledge_documents TO rag_runtime;
 GRANT SELECT (
     document_key, profile_key, dimensions, embedding, embedding_input_hash, status

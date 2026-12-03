@@ -18,7 +18,7 @@ class RagSemanticVectorSearchService
     /**
      * Retrieve untrusted semantic candidates. Call the SQLite revalidator before using any result.
      *
-     * @return array<int, array{document_key: string, document_type: string, source_type: string, source_id: int, similarity: float}>
+     * @return array<int, array{document_key: string, document_type: string, source_type: string, source_id: int, similarity: float, content_hash: string}>
      */
     public function search(string $question, ?int $topK = null): array
     {
@@ -89,6 +89,7 @@ class RagSemanticVectorSearchService
                    document.document_type,
                    document.source_type,
                    document.source_id,
+                   document.content_hash,
                    1 - ({$distance}) AS similarity
             FROM {$storedEmbeddings} AS embedding
             INNER JOIN {$documents} AS document ON document.document_key = embedding.document_key
@@ -119,6 +120,7 @@ class RagSemanticVectorSearchService
                 'source_type' => (string) $row->source_type,
                 'source_id' => (int) $row->source_id,
                 'similarity' => (float) $row->similarity,
+                'content_hash' => (string) $row->content_hash,
             ];
         }, $rows);
     }

@@ -8,6 +8,7 @@ use App\Models\Project;
 use App\Models\Property;
 use App\Models\PropertyStatus;
 use App\Models\PropertyType;
+use App\Services\Chatbot\PublicKnowledgeDocumentBuilder;
 use App\Services\Chatbot\Rag\GeminiEmbeddingClient;
 use App\Services\Chatbot\Rag\RagCandidateRevalidationService;
 use App\Services\Chatbot\Rag\RagRuntimeAccessException;
@@ -41,8 +42,8 @@ class RagSemanticVectorSearchTest extends TestCase
                 && $bindings === ['gemini-embedding-2-text-v1-1536', 'active'];
         })->andReturn($this->activeProfile());
         $rows = [
-            (object) ['document_key' => 'project:4', 'document_type' => 'project', 'source_type' => 'project', 'source_id' => 4, 'similarity' => 0.91],
-            (object) ['document_key' => 'phase:7', 'document_type' => 'phase', 'source_type' => 'phase', 'source_id' => 7, 'similarity' => 0.83],
+            (object) ['document_key' => 'project:4', 'document_type' => 'project', 'source_type' => 'project', 'source_id' => 4, 'similarity' => 0.91, 'content_hash' => str_repeat('a', 64)],
+            (object) ['document_key' => 'phase:7', 'document_type' => 'phase', 'source_type' => 'phase', 'source_id' => 7, 'similarity' => 0.83, 'content_hash' => str_repeat('b', 64)],
         ];
         $connection->shouldReceive('select')->once()->withArgs(function (string $query, array $bindings): bool {
             return str_contains($query, 'OPERATOR(extensions.<=>)')
@@ -50,7 +51,7 @@ class RagSemanticVectorSearchTest extends TestCase
                 && str_contains($query, 'LIMIT CAST(? AS integer)')
                 && str_contains($query, 'document.is_eligible IS TRUE')
                 && str_contains($query, 'embedding.embedding_input_hash = document.embedding_input_hash')
-                && ! str_contains($query, 'document.content')
+                && ! preg_match('/document\.content\s*,/', $query)
                 && $bindings[1] === 'gemini-embedding-2-text-v1-1536'
                 && $bindings[0] === $bindings[2]
                 && end($bindings) === 2;
@@ -68,6 +69,7 @@ class RagSemanticVectorSearchTest extends TestCase
 
         $this->assertSame(['project:4', 'phase:7'], array_column($results, 'document_key'));
         $this->assertSame([0.91, 0.83], array_column($results, 'similarity'));
+        $this->assertSame([str_repeat('a', 64), str_repeat('b', 64)], array_column($results, 'content_hash'));
     }
 
     public function test_wrong_query_vector_dimensions_are_rejected_before_vector_search(): void
@@ -174,6 +176,15 @@ class RagSemanticVectorSearchTest extends TestCase
         ]));
     }
 
+    public function test_changed_but_still_published_sqlite_document_rejects_stale_candidate(): void
+    {
+        $property = $this->publicProperty();
+        $candidate = $this->candidate('property', $property->id);
+        $property->update(['description' => 'A changed public description']);
+
+        $this->assertSame([], app(RagCandidateRevalidationService::class)->filterEligible([$candidate]));
+    }
+
     public function test_published_project_and_phase_candidates_are_accepted_from_sqlite(): void
     {
         $property = $this->publicProperty();
@@ -234,12 +245,15 @@ class RagSemanticVectorSearchTest extends TestCase
     /** @return array<string, mixed> */
     private function candidate(string $type, int $id): array
     {
+        $document = app(PublicKnowledgeDocumentBuilder::class)->buildForCandidate($type.':'.$id);
+
         return [
             'document_key' => $type.':'.$id,
             'document_type' => $type,
             'source_type' => $type,
             'source_id' => $id,
             'similarity' => 0.8,
+            'content_hash' => $document['content_hash'] ?? str_repeat('c', 64),
         ];
     }
 
