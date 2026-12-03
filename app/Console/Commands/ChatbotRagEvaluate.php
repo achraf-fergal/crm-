@@ -15,6 +15,7 @@ class ChatbotRagEvaluate extends Command
 {
     protected $signature = 'chatbot:rag:evaluate
         {--vectors= : JSON file containing precomputed query/document vectors}
+        {--dataset=dataset-v1.json : Versioned dataset filename in docs/chatbot/rag-evaluation}
         {--output= : Simple .json filename only; no directory path is allowed}';
 
     protected $description = 'Evaluate the versioned public RAG retrieval dataset offline.';
@@ -29,8 +30,23 @@ class ChatbotRagEvaluate extends Command
         }
 
         try {
-            $datasetPath = base_path('docs/chatbot/rag-evaluation/dataset-v1.json');
-            $dataset = json_decode(File::get($datasetPath), true, flags: JSON_THROW_ON_ERROR);
+            $datasetFilename = $this->option('dataset');
+            if (! is_string($datasetFilename) || ! preg_match('/\Adataset-v([1-9][0-9]*)\.json\z/', $datasetFilename, $datasetVersionMatch)) {
+                throw new InvalidArgumentException('Dataset must be a versioned JSON filename in docs/chatbot/rag-evaluation.');
+            }
+
+            $datasetDirectory = base_path('docs/chatbot/rag-evaluation');
+            $datasetPath = $datasetDirectory.DIRECTORY_SEPARATOR.$datasetFilename;
+            $realDatasetDirectory = realpath($datasetDirectory);
+            $realDatasetPath = realpath($datasetPath);
+            if ($realDatasetDirectory === false || $realDatasetPath === false
+                || dirname($realDatasetPath) !== $realDatasetDirectory || ! is_file($realDatasetPath)) {
+                throw new InvalidArgumentException('Selected evaluation dataset does not exist inside the approved dataset directory.');
+            }
+
+            $datasetJson = File::get($realDatasetPath);
+            $dataset = json_decode($datasetJson, true, flags: JSON_THROW_ON_ERROR);
+            $this->validateDataset($dataset, (int) $datasetVersionMatch[1]);
             $vectorsJson = File::get($vectorsPath);
             $input = json_decode($vectorsJson, true, flags: JSON_THROW_ON_ERROR);
             if (! is_array($input) || array_is_list($input)) {
@@ -165,6 +181,9 @@ class ChatbotRagEvaluate extends Command
                 'vectors_sha256' => hash('sha256', $vectorsJson),
                 'minimum_similarity' => $minimumSimilarity === null ? null : (float) $minimumSimilarity,
             ]);
+            $report['dataset_filename'] = $datasetFilename;
+            $report['dataset_version'] = $dataset['dataset_version'];
+            $report['dataset_sha256'] = hash('sha256', $datasetJson);
 
             $filename = $this->option('output') ?: now()->format('Ymd-His-u').'.json';
             if (! is_string($filename) || ! preg_match('/\A[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.json\z/', $filename)
@@ -215,10 +234,118 @@ class ChatbotRagEvaluate extends Command
             $this->error('Evaluation input is invalid: '.$exception->getMessage());
 
             return self::FAILURE;
-        } catch (Throwable) {
+        } catch (Throwable $exception) {
+            $this->line(get_class($exception).': '.$exception->getMessage());
             $this->error('Evaluation failed. Details masked.');
 
             return self::FAILURE;
+        }
+    }
+
+    private function validateDataset(mixed $dataset, int $filenameVersion): void
+    {
+        if (! is_array($dataset) || array_is_list($dataset)) {
+            throw new InvalidArgumentException('Dataset must be a JSON object.');
+        }
+
+        $expectedKeys = [
+            'dataset_version', 'corpus_version', 'corpus_kind',
+            'embedding_input_format', 'documents', 'questions',
+        ];
+        if (array_diff(array_keys($dataset), $expectedKeys) !== []
+            || array_diff($expectedKeys, array_keys($dataset)) !== []) {
+            throw new InvalidArgumentException('Dataset has missing or unsupported top-level fields.');
+        }
+
+        $expectedVersion = 'public-rag-golden-v'.$filenameVersion;
+        if (($dataset['dataset_version'] ?? null) !== $expectedVersion
+            || ! is_string($dataset['corpus_version'] ?? null) || trim($dataset['corpus_version']) === ''
+            || ! is_string($dataset['corpus_kind'] ?? null) || ! str_starts_with($dataset['corpus_kind'], 'synthetic_fixture_')
+            || ! is_string($dataset['embedding_input_format'] ?? null) || trim($dataset['embedding_input_format']) === '') {
+            throw new InvalidArgumentException('Dataset version or synthetic corpus metadata is invalid.');
+        }
+
+        $documents = $dataset['documents'] ?? null;
+        $questions = $dataset['questions'] ?? null;
+        if (! is_array($documents) || ! array_is_list($documents) || $documents === []
+            || ! is_array($questions) || ! array_is_list($questions) || $questions === []) {
+            throw new InvalidArgumentException('Dataset documents and questions must be nonempty lists.');
+        }
+
+        $seenDocumentIds = [];
+        foreach ($documents as $document) {
+            if (! is_array($document)) {
+                throw new InvalidArgumentException('Dataset document records must be JSON objects.');
+            }
+
+            $documentId = $document['document_id'] ?? null;
+            $documentType = $document['document_type'] ?? null;
+            $content = $document['content'] ?? null;
+            if (! is_string($documentId) || ! preg_match('/\A(project|phase|property):[1-9][0-9]*\z/', $documentId, $idMatch)
+                || isset($seenDocumentIds[$documentId]) || $documentType !== $idMatch[1]
+                || ! is_string($content) || trim($content) === '') {
+                throw new InvalidArgumentException('Dataset contains a malformed, duplicate, or empty document.');
+            }
+            $seenDocumentIds[$documentId] = true;
+
+            if ($filenameVersion === 1) {
+                $legacyKeys = ['document_id', 'document_type', 'content'];
+                if (array_diff(array_keys($document), $legacyKeys) !== []
+                    || array_diff($legacyKeys, array_keys($document)) !== []) {
+                    throw new InvalidArgumentException('Dataset v1 document structure is invalid.');
+                }
+
+                continue;
+            }
+
+            $builderKeys = [
+                'document_id', 'document_key', 'document_type', 'source_type', 'source_id',
+                'source_reference', 'title', 'content', 'metadata', 'document_version', 'content_hash',
+            ];
+            if (array_diff(array_keys($document), $builderKeys) !== []
+                || array_diff($builderKeys, array_keys($document)) !== []
+                || $document['document_key'] !== $documentId
+                || $document['source_type'] !== $documentType
+                || $document['source_id'] !== (int) $idMatch[2]
+                || $document['document_version'] !== $filenameVersion
+                || ! is_string($document['source_reference']) || $document['source_reference'] === ''
+                || ! is_string($document['title']) || $document['title'] === ''
+                || ! is_array($document['metadata']) || array_is_list($document['metadata'])
+                || ! is_string($document['content_hash']) || ! preg_match('/\A[a-f0-9]{64}\z/', $document['content_hash'])) {
+                throw new InvalidArgumentException('Dataset document does not match the declared builder format.');
+            }
+
+            $hashPayload = json_encode([
+                'document_version' => $document['document_version'],
+                'document_type' => $documentType,
+                'content' => $content,
+                'metadata' => $document['metadata'],
+            ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+            if (! hash_equals($document['content_hash'], hash('sha256', $hashPayload))) {
+                throw new InvalidArgumentException('Dataset document content hash does not match its builder payload.');
+            }
+        }
+
+        $seenQuestionIds = [];
+        foreach ($questions as $question) {
+            if (! is_array($question)) {
+                throw new InvalidArgumentException('Dataset question records must be JSON objects.');
+            }
+            $questionKeys = [
+                'id', 'language', 'question', 'expected_search_type', 'retrieval_mode',
+                'relevant_document_ids', 'is_negative', 'expected_answer_facts', 'negative_reason',
+            ];
+            $questionId = $question['id'] ?? null;
+            if (array_diff(array_keys($question), $questionKeys) !== []
+                || array_diff($questionKeys, array_keys($question)) !== []
+                || ! is_string($questionId) || $questionId === '' || isset($seenQuestionIds[$questionId])
+                || ! in_array($question['language'], ['fr', 'ar', 'en'], true)
+                || ! is_string($question['question']) || trim($question['question']) === ''
+                || ! in_array($question['expected_search_type'], ['project', 'phase', 'property', 'mixed', 'sql'], true)
+                || ! in_array($question['retrieval_mode'], ['semantic', 'sql', 'abstain'], true)) {
+                throw new InvalidArgumentException('Dataset contains a malformed or duplicate question.');
+            }
+            $seenQuestionIds[$questionId] = true;
         }
     }
 }

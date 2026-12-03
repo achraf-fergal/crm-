@@ -89,6 +89,86 @@ class ChatbotRagEvaluateTest extends TestCase
         $this->runInput($this->validInput(), '../escape.json', 'simple .json filename');
     }
 
+    public function test_preserves_the_original_v1_dataset_fingerprint(): void
+    {
+        $datasetPath = base_path('docs/chatbot/rag-evaluation/dataset-v1.json');
+
+        $this->assertSame(
+            'f972d3a046dba959cddd7100f110f5e5ab98438ead8507bb5c34bbca8c5b4c30',
+            hash_file('sha256', $datasetPath),
+        );
+    }
+
+    public function test_v2_has_builder_v2_documents_multilingual_phase_qrels_and_valid_negative_routes(): void
+    {
+        $dataset = json_decode(File::get(base_path('docs/chatbot/rag-evaluation/dataset-v2.json')), true, flags: JSON_THROW_ON_ERROR);
+        $documentIds = array_column($dataset['documents'], 'document_id');
+        $phaseQuestions = array_values(array_filter($dataset['questions'], fn (array $question): bool => $question['expected_search_type'] === 'phase' && $question['retrieval_mode'] === 'semantic'));
+        $phaseLanguages = array_values(array_unique(array_column($phaseQuestions, 'language')));
+        sort($phaseLanguages);
+
+        $this->assertSame('public-rag-golden-v2', $dataset['dataset_version']);
+        $this->assertSame('synthetic_fixture_from_existing_public-builder_test_values', $dataset['corpus_kind']);
+        $this->assertSame(['project:1', 'phase:1', 'property:1'], $documentIds);
+        $this->assertCount(16, $dataset['questions']);
+        $this->assertCount(3, $phaseQuestions);
+        $this->assertSame(['ar', 'en', 'fr'], $phaseLanguages);
+
+        foreach ($dataset['documents'] as $document) {
+            $this->assertSame(2, $document['document_version']);
+            $this->assertSame($document['document_id'], $document['document_key']);
+            $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $document['content_hash']);
+        }
+        foreach ($phaseQuestions as $question) {
+            $this->assertSame(['phase:1'], $question['relevant_document_ids']);
+        }
+
+        $abstentions = array_values(array_filter($dataset['questions'], fn (array $question): bool => $question['retrieval_mode'] === 'abstain'));
+        $sqlQuestions = array_values(array_filter($dataset['questions'], fn (array $question): bool => $question['retrieval_mode'] === 'sql'));
+        $this->assertCount(3, $abstentions);
+        $this->assertCount(3, $sqlQuestions);
+        $this->assertSame([[], [], []], array_column($abstentions, 'relevant_document_ids'));
+        $this->assertSame([[], [], []], array_column($sqlQuestions, 'relevant_document_ids'));
+        $this->assertTrue(collect($sqlQuestions)->every(fn (array $question): bool => $question['expected_search_type'] === 'sql'));
+        $this->assertContains('phase:1', collect($dataset['questions'])->firstWhere('id', 'fr-project-and-property')['relevant_document_ids']);
+    }
+
+    public function test_evaluates_v2_independently_and_reports_exact_dataset_identity(): void
+    {
+        Storage::fake('local');
+        $datasetPath = base_path('docs/chatbot/rag-evaluation/dataset-v2.json');
+        $dataset = json_decode(File::get($datasetPath), true, flags: JSON_THROW_ON_ERROR);
+        $input = $this->validInput('dataset-v2.json');
+
+        $this->runInput($input, 'v2-report.json', 'Offline evaluation report saved', 0, 'dataset-v2.json');
+
+        $report = json_decode(Storage::disk('local')->get('chatbot-rag-evaluations/v2-report.json'), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame('dataset-v2.json', $report['dataset_filename']);
+        $this->assertSame($dataset['dataset_version'], $report['dataset_version']);
+        $this->assertSame(hash_file('sha256', $datasetPath), $report['dataset_sha256']);
+        $this->assertSame(16, $report['question_count']);
+        $this->assertSame(13, $report['retrieval_question_count']);
+        $this->assertSame(3, $report['sql_routed_question_count']);
+        $this->assertSame([], array_intersect($report['sql_routed_question_ids'], array_keys($report['results'])));
+        $this->assertSame(10, $report['positive_question_count']);
+        $this->assertSame(3, $report['negative_question_count']);
+    }
+
+    public function test_rejects_dataset_paths_unknown_files_and_invalid_dataset_structures(): void
+    {
+        $input = $this->validInput();
+        $this->runInput($input, 'outside-dataset.json', 'versioned JSON filename', 1, '../dataset-v2.json');
+        $this->runInput($input, 'unknown-dataset.json', 'does not exist inside the approved dataset directory', 1, 'dataset-v99.json');
+
+        $invalidPath = base_path('docs/chatbot/rag-evaluation/dataset-v3.json');
+        File::put($invalidPath, json_encode(['unexpected' => true], JSON_THROW_ON_ERROR));
+        try {
+            $this->runInput($input, 'malformed-dataset.json', 'missing or unsupported top-level fields', 1, 'dataset-v3.json');
+        } finally {
+            File::delete($invalidPath);
+        }
+    }
+
     public function test_does_not_replace_an_existing_report(): void
     {
         Storage::fake('local');
@@ -136,7 +216,9 @@ class ChatbotRagEvaluateTest extends TestCase
         $this->runRaw($inputJson, 'integrity.json', 'Offline evaluation report saved', 0);
 
         $report = json_decode(Storage::disk('local')->get('chatbot-rag-evaluations/integrity.json'), true, flags: JSON_THROW_ON_ERROR);
-        $this->assertSame(hash('sha256', json_encode($dataset, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR)), $report['dataset_sha256']);
+        $this->assertSame(hash_file('sha256', base_path('docs/chatbot/rag-evaluation/dataset-v1.json')), $report['dataset_sha256']);
+        $this->assertSame('dataset-v1.json', $report['dataset_filename']);
+        $this->assertSame($dataset['dataset_version'], $report['dataset_version']);
         $this->assertSame(hash('sha256', json_encode($dataset['documents'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR)), $report['corpus_sha256']);
         $this->assertSame(hash('sha256', $inputJson), $report['vector_input_sha256']);
         $this->assertSame('simulated-model-v1', $report['embedding_model']);
@@ -152,18 +234,22 @@ class ChatbotRagEvaluateTest extends TestCase
         $this->assertSame(['status' => 'unknown', 'amount' => null, 'currency' => null], $report['actual_cost']);
     }
 
-    private function runInput(array $input, string $outputName, string $expectedText, int $exitCode = 1): void
+    private function runInput(array $input, string $outputName, string $expectedText, int $exitCode = 1, ?string $datasetFilename = null): void
     {
-        $this->runRaw(json_encode($input, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), $outputName, $expectedText, $exitCode);
+        $this->runRaw(json_encode($input, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), $outputName, $expectedText, $exitCode, $datasetFilename);
     }
 
-    private function runRaw(string $json, string $outputName, string $expectedText, int $exitCode = 1): void
+    private function runRaw(string $json, string $outputName, string $expectedText, int $exitCode = 1, ?string $datasetFilename = null): void
     {
         $path = tempnam(sys_get_temp_dir(), 'rag-evaluation-');
         file_put_contents($path, $json);
 
         try {
-            $this->artisan('chatbot:rag:evaluate', ['--vectors' => $path, '--output' => $outputName])
+            $options = ['--vectors' => $path, '--output' => $outputName];
+            if ($datasetFilename !== null) {
+                $options['--dataset'] = $datasetFilename;
+            }
+            $this->artisan('chatbot:rag:evaluate', $options)
                 ->expectsOutputToContain($expectedText)
                 ->assertExitCode($exitCode);
         } finally {
@@ -171,9 +257,9 @@ class ChatbotRagEvaluateTest extends TestCase
         }
     }
 
-    private function validInput(): array
+    private function validInput(string $datasetFilename = 'dataset-v1.json'): array
     {
-        $dataset = json_decode(File::get(base_path('docs/chatbot/rag-evaluation/dataset-v1.json')), true, flags: JSON_THROW_ON_ERROR);
+        $dataset = json_decode(File::get(base_path('docs/chatbot/rag-evaluation/'.$datasetFilename)), true, flags: JSON_THROW_ON_ERROR);
         $vectors = [];
         foreach ($dataset['questions'] as $question) {
             if ($question['retrieval_mode'] === 'sql') {

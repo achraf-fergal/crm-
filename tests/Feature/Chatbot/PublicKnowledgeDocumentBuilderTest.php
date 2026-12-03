@@ -159,6 +159,49 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
         $this->assertNull($builder->buildForCandidate('property:'.$property->id));
     }
 
+    public function test_dataset_v2_documents_match_the_version_two_builder_output(): void
+    {
+        $project = $this->project([
+            'reference' => 'PRJ-CONTEXT',
+            'label' => 'Résidence des Jardins',
+            'city' => 'Rabat',
+            'address' => '10 avenue publique',
+            'description' => 'Description publique du projet.',
+        ]);
+        $phase = $this->phase($project, [
+            'reference' => 'PH-CONTEXT',
+            'name' => 'Tranche Nord',
+            'description' => 'Description publique de la tranche.',
+        ]);
+        $propertyType = PropertyType::factory()->create([
+            'name' => 'Appartement',
+            'fields' => ['Balcon' => 'boolean'],
+            'status' => true,
+        ]);
+        Property::factory()->create([
+            'phase_id' => $phase->id,
+            'property_type_id' => $propertyType->id,
+            'property_status_id' => $this->available->id,
+            'reference' => 'PROP-CONTEXT',
+            'title' => 'Appartement témoin',
+            'description' => 'Appartement proche des jardins.',
+            'dynamic_fields' => ['Balcon' => true],
+            'is_published' => true,
+            'published_at' => null,
+        ]);
+
+        $dataset = json_decode(file_get_contents(base_path('docs/chatbot/rag-evaluation/dataset-v2.json')), true, flags: JSON_THROW_ON_ERROR);
+        $datasetDocuments = collect($dataset['documents'])->keyBy('document_id');
+        $actualDocuments = app(PublicKnowledgeDocumentBuilder::class)->build();
+
+        $this->assertSame(['project:1', 'phase:1', 'property:1'], array_column($actualDocuments, 'document_key'));
+        foreach ($actualDocuments as $actualDocument) {
+            $fixtureDocument = $datasetDocuments[$actualDocument['document_key']];
+            unset($fixtureDocument['document_id']);
+            $this->assertSame($actualDocument, $fixtureDocument, $actualDocument['document_key']);
+        }
+    }
+
     public function test_builds_property_documents_only_for_published_available_properties(): void
     {
         $available = $this->property();
