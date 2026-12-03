@@ -181,6 +181,50 @@ class ChatbotRagEvaluateTest extends TestCase
         }
     }
 
+    public function test_accepts_builder_nullable_fields_and_empty_metadata_but_rejects_nonempty_lists(): void
+    {
+        $datasetPath = base_path('docs/chatbot/rag-evaluation/dataset-v3.json');
+        $this->assertFileDoesNotExist($datasetPath);
+        $dataset = $this->versionThreeDataset();
+        $phaseDocument = &$dataset['documents'][1];
+        $phaseDocument['source_reference'] = null;
+        $phaseDocument['title'] = null;
+        $phaseDocument['metadata'] = [];
+        $this->refreshDocumentHash($phaseDocument);
+
+        Storage::fake('local');
+
+        try {
+            File::put($datasetPath, json_encode($dataset, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR));
+            $this->runInput($this->validInput('dataset-v3.json'), 'empty-metadata.json', 'Offline evaluation report saved', 0, 'dataset-v3.json');
+
+            $dataset['documents'][1]['metadata'] = ['numeric list item'];
+            $this->refreshDocumentHash($dataset['documents'][1]);
+            File::put($datasetPath, json_encode($dataset, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR));
+            $this->runInput($this->validInput('dataset-v3.json'), 'list-metadata.json', 'does not match the declared builder format', 1, 'dataset-v3.json');
+        } finally {
+            File::delete($datasetPath);
+        }
+    }
+
+    public function test_rejects_source_ids_outside_the_php_integer_range(): void
+    {
+        $datasetPath = base_path('docs/chatbot/rag-evaluation/dataset-v3.json');
+        $this->assertFileDoesNotExist($datasetPath);
+        $dataset = $this->versionThreeDataset();
+        $documentId = 'project:'.((string) PHP_INT_MAX).'0';
+        $dataset['documents'][0]['document_id'] = $documentId;
+        $dataset['documents'][0]['document_key'] = $documentId;
+        $dataset['documents'][0]['source_id'] = substr($documentId, strlen('project:'));
+
+        try {
+            File::put($datasetPath, json_encode($dataset, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR));
+            $this->runInput($this->validInput('dataset-v3.json'), 'overflow-source-id.json', 'exceeds the supported PHP integer range', 1, 'dataset-v3.json');
+        } finally {
+            File::delete($datasetPath);
+        }
+    }
+
     public function test_does_not_replace_an_existing_report(): void
     {
         Storage::fake('local');
@@ -246,6 +290,32 @@ class ChatbotRagEvaluateTest extends TestCase
         $this->assertSame(1, $report['empty_search_result_count']);
         $this->assertSame([$abstentionId], $report['empty_search_result_question_ids']);
         $this->assertSame(['status' => 'unknown', 'amount' => null, 'currency' => null], $report['actual_cost']);
+    }
+
+    private function versionThreeDataset(): array
+    {
+        $dataset = json_decode(File::get(base_path('docs/chatbot/rag-evaluation/dataset-v2.json')), true, flags: JSON_THROW_ON_ERROR);
+        $dataset['dataset_version'] = 'public-rag-golden-v3';
+
+        foreach ($dataset['documents'] as &$document) {
+            $document['document_version'] = 3;
+            $this->refreshDocumentHash($document);
+        }
+        unset($document);
+
+        return $dataset;
+    }
+
+    private function refreshDocumentHash(array &$document): void
+    {
+        $hashPayload = json_encode([
+            'document_version' => $document['document_version'],
+            'document_type' => $document['document_type'],
+            'content' => $document['content'],
+            'metadata' => $document['metadata'],
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+
+        $document['content_hash'] = hash('sha256', $hashPayload);
     }
 
     private function runInput(array $input, string $outputName, string $expectedText, int $exitCode = 1, ?string $datasetFilename = null): void

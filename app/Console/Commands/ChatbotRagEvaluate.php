@@ -282,8 +282,19 @@ class ChatbotRagEvaluate extends Command
             $documentId = $document['document_id'] ?? null;
             $documentType = $document['document_type'] ?? null;
             $content = $document['content'] ?? null;
-            if (! is_string($documentId) || ! preg_match('/\A(project|phase|property):([1-9][0-9]*)\z/', $documentId, $idMatch)
-                || isset($seenDocumentIds[$documentId]) || $documentType !== $idMatch[1]
+            if (! is_string($documentId)
+                || ! preg_match('/\A(project|phase|property):([1-9][0-9]*)\z/', $documentId, $idMatch)) {
+                throw new InvalidArgumentException('Dataset contains a malformed document ID.');
+            }
+
+            $sourceId = filter_var($idMatch[2], FILTER_VALIDATE_INT, [
+                'options' => ['min_range' => 1],
+            ]);
+            if ($sourceId === false) {
+                throw new InvalidArgumentException('Dataset document ID exceeds the supported PHP integer range.');
+            }
+
+            if (isset($seenDocumentIds[$documentId]) || $documentType !== $idMatch[1]
                 || ! is_string($content) || trim($content) === '') {
                 throw new InvalidArgumentException('Dataset contains a malformed, duplicate, or empty document.');
             }
@@ -307,11 +318,14 @@ class ChatbotRagEvaluate extends Command
                 || array_diff($builderKeys, array_keys($document)) !== []
                 || $document['document_key'] !== $documentId
                 || $document['source_type'] !== $documentType
-                || $document['source_id'] !== (int) $idMatch[2]
+                || ! is_int($document['source_id']) || $document['source_id'] !== $sourceId
                 || $document['document_version'] !== $filenameVersion
-                || ! is_string($document['source_reference']) || $document['source_reference'] === ''
-                || ! is_string($document['title']) || $document['title'] === ''
-                || ! is_array($document['metadata']) || array_is_list($document['metadata'])
+                || (! is_null($document['source_reference'])
+                    && (! is_string($document['source_reference']) || trim($document['source_reference']) === ''))
+                || (! is_null($document['title'])
+                    && (! is_string($document['title']) || trim($document['title']) === ''))
+                || ! is_array($document['metadata'])
+                || ($document['metadata'] !== [] && array_is_list($document['metadata']))
                 || ! is_string($document['content_hash']) || ! preg_match('/\A[a-f0-9]{64}\z/', $document['content_hash'])) {
                 throw new InvalidArgumentException('Dataset document does not match the declared builder format.');
             }

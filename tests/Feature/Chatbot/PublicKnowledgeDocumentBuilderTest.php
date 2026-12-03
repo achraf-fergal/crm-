@@ -410,6 +410,31 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
         $this->assertSame($initialHash, $this->propertyDocument($property)['content_hash']);
     }
 
+    public function test_empty_metadata_and_nullable_display_fields_match_the_document_contract(): void
+    {
+        $project = $this->project([
+            'reference' => '',
+            'label' => '',
+            'city' => '',
+        ]);
+        $phase = $this->phase($project, [
+            'reference' => '',
+            'name' => '',
+        ]);
+
+        $document = collect(app(PublicKnowledgeDocumentBuilder::class)->build())
+            ->firstWhere('document_key', 'phase:'.$phase->id);
+
+        $this->assertSame([], $document['metadata']);
+        $this->assertNull($document['source_reference']);
+        $this->assertNull($document['title']);
+        $this->assertSame($phase->id, $document['source_id']);
+        $this->assertSame('phase', $document['document_type']);
+        $this->assertSame('phase:'.$phase->id, $document['document_key']);
+        $this->assertSame(2, $document['document_version']);
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $document['content_hash']);
+    }
+
     public function test_test_database_uses_isolated_sqlite_connection(): void
     {
         $this->assertSame('sqlite', config('database.default'));
