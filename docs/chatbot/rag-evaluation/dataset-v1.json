@@ -1,0 +1,36 @@
+{
+  "dataset_version": "public-rag-golden-v1",
+  "corpus_version": "public-knowledge-test-fixture-v1",
+  "corpus_kind": "synthetic_fixture_from_existing_public-builder_test_values",
+  "embedding_input_format": "Embed the UTF-8 query string verbatim; embed each public_knowledge_document_v1 content string verbatim (no title/metadata concatenation).",
+  "documents": [
+    {
+      "document_id": "project:1",
+      "document_type": "project",
+      "content": "Projet: Résidence des Jardins\nRéférence: PRJ-CONTEXT\nVille: Rabat\nAdresse: 10 avenue publique\nDescription: Description publique du projet.\n\nPhases publiées:\n- Tranche Nord\n  Référence: PH-CONTEXT\n  Description: Description publique de la tranche."
+    },
+    {
+      "document_id": "property:1",
+      "document_type": "property",
+      "content": "Bien immobilier: Appartement témoin\nRéférence: PROP-CONTEXT\nProjet: Résidence des Jardins\nVille: Rabat\nPhase: Tranche Nord\nDescription: Appartement proche des jardins.\n\nCaractéristiques:\n- Balcon"
+    }
+  ],
+  "questions": [
+    {"id":"fr-project-name","language":"fr","question":"Quel est le nom du projet situé à Rabat ?","expected_search_type":"project","relevant_document_ids":["project:1"],"expected_answer_facts":{"project_name":"Résidence des Jardins"},"negative_reason":null,"is_negative":false},
+    {"id":"ar-project-name","language":"ar","question":"ما اسم المشروع الموجود في الرباط؟","expected_search_type":"project","relevant_document_ids":["project:1"],"expected_answer_facts":{"project_name":"Résidence des Jardins"},"negative_reason":null,"is_negative":false},
+    {"id":"en-project-name","language":"en","question":"What is the name of the project in Rabat?","expected_search_type":"project","relevant_document_ids":["project:1"],"expected_answer_facts":{"project_name":"Résidence des Jardins"},"negative_reason":null,"is_negative":false},
+    {"id":"fr-phase-reference","language":"fr","question":"Quelle est la référence de la tranche Nord ?","expected_search_type":"phase","relevant_document_ids":["project:1"],"expected_answer_facts":{"phase_name":"Tranche Nord","phase_reference":"PH-CONTEXT"},"negative_reason":null,"is_negative":false},
+    {"id":"ar-phase-reference","language":"ar","question":"ما مرجع الشطر الشمالي؟","expected_search_type":"phase","relevant_document_ids":["project:1"],"expected_answer_facts":{"phase_name":"Tranche Nord","phase_reference":"PH-CONTEXT"},"negative_reason":null,"is_negative":false},
+    {"id":"en-phase-reference","language":"en","question":"What is the reference for the North phase?","expected_search_type":"phase","relevant_document_ids":["project:1"],"expected_answer_facts":{"phase_name":"Tranche Nord","phase_reference":"PH-CONTEXT"},"negative_reason":null,"is_negative":false},
+    {"id":"fr-property-balcony","language":"fr","question":"L’appartement témoin dispose-t-il d’un balcon ?","expected_search_type":"property","relevant_document_ids":["property:1"],"expected_answer_facts":{"property_title":"Appartement témoin","balcony":true},"negative_reason":null,"is_negative":false},
+    {"id":"ar-property-balcony","language":"ar","question":"هل تحتوي الشقة النموذجية على شرفة؟","expected_search_type":"property","relevant_document_ids":["property:1"],"expected_answer_facts":{"property_title":"Appartement témoin","balcony":true},"negative_reason":null,"is_negative":false},
+    {"id":"en-property-balcony","language":"en","question":"Does the sample apartment have a balcony?","expected_search_type":"property","relevant_document_ids":["property:1"],"expected_answer_facts":{"property_title":"Appartement témoin","balcony":true},"negative_reason":null,"is_negative":false},
+    {"id":"fr-project-and-property","language":"fr","question":"Quel logement est lié à la Résidence des Jardins et dans quelle tranche se trouve-t-il ?","expected_search_type":"mixed","relevant_document_ids":["project:1","property:1"],"expected_answer_facts":{"property_title":"Appartement témoin","project_name":"Résidence des Jardins","phase_name":"Tranche Nord"},"negative_reason":null,"is_negative":false},
+    {"id":"ar-balcony-scope","language":"ar","question":"هل الشرفة خاصة بالشقة أم مشتركة بين السكان؟","expected_search_type":"property","relevant_document_ids":[],"expected_answer_facts":null,"negative_reason":"public corpus records balcony presence but not whether it is private or shared","is_negative":true},
+    {"id":"en-balcony-scope","language":"en","question":"Is the balcony private to the apartment or shared by residents?","expected_search_type":"property","relevant_document_ids":[],"expected_answer_facts":null,"negative_reason":"public corpus records balcony presence but not whether it is private or shared","is_negative":true},
+    {"id":"fr-balcony-scope","language":"fr","question":"Le balcon est-il privatif ou commun aux résidents ?","expected_search_type":"property","relevant_document_ids":[],"expected_answer_facts":null,"negative_reason":"public corpus records balcony presence but not whether it is private or shared","is_negative":true},
+    {"id":"fr-unknown-price","language":"fr","question":"Quel est le prix exact de l’appartement témoin ?","expected_search_type":"property","relevant_document_ids":[],"expected_answer_facts":null,"negative_reason":"price is omitted from the public knowledge document content","is_negative":true},
+    {"id":"ar-unknown-price","language":"ar","question":"ما السعر الدقيق للشقة النموذجية؟","expected_search_type":"property","relevant_document_ids":[],"expected_answer_facts":null,"negative_reason":"price is omitted from the public knowledge document content","is_negative":true},
+    {"id":"en-unknown-price","language":"en","question":"What is the exact price of the sample apartment?","expected_search_type":"property","relevant_document_ids":[],"expected_answer_facts":null,"negative_reason":"price is omitted from the public knowledge document content","is_negative":true}
+  ]
+}
