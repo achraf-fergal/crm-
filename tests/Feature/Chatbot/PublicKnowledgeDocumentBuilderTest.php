@@ -61,6 +61,104 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
         $this->assertSame([], $projectDocument['metadata']['phase_references'] ?? []);
     }
 
+    public function test_builds_independent_phase_documents_and_keeps_project_phase_summary_compact(): void
+    {
+        $project = $this->project([
+            'reference' => 'PRJ-PHASE-CONTEXT',
+            'label' => 'Résidence Centrale',
+            'city' => 'Rabat',
+        ]);
+        $phase = $this->phase($project, [
+            'reference' => 'PH-CENTRE',
+            'name' => 'Tranche Centre',
+            'description' => 'Description réservée au document de phase.',
+        ]);
+        $this->phase($project, [
+            'reference' => 'PH-NON-PUBLISHED',
+            'name' => 'Phase non publiée',
+            'is_published' => false,
+        ]);
+        $privateProject = $this->project(['is_published' => false]);
+        $privatePhase = $this->phase($privateProject);
+
+        $documents = app(PublicKnowledgeDocumentBuilder::class)->build();
+        $projectDocument = collect($documents)->firstWhere('document_key', 'project:'.$project->id);
+        $phaseDocument = collect($documents)->firstWhere('document_key', 'phase:'.$phase->id);
+
+        $this->assertNotNull($phaseDocument);
+        $this->assertSame(2, $phaseDocument['document_version']);
+        $this->assertStringContainsString('Tranche Centre', $phaseDocument['content']);
+        $this->assertStringContainsString('PH-CENTRE', $phaseDocument['content']);
+        $this->assertStringContainsString('Résidence Centrale', $phaseDocument['content']);
+        $this->assertStringContainsString('PRJ-PHASE-CONTEXT', $phaseDocument['content']);
+        $this->assertStringContainsString('Rabat', $phaseDocument['content']);
+        $this->assertStringContainsString('Description réservée au document de phase.', $phaseDocument['content']);
+        $this->assertSame([
+            'city' => 'Rabat',
+            'project_reference' => 'PRJ-PHASE-CONTEXT',
+        ], $phaseDocument['metadata']);
+        $this->assertStringContainsString('Tranche Centre', $projectDocument['content']);
+        $this->assertStringContainsString('PH-CENTRE', $projectDocument['content']);
+        $this->assertStringNotContainsString('Description réservée au document de phase.', $projectDocument['content']);
+        $this->assertStringNotContainsString('Phase non publiée', $projectDocument['content']);
+        $this->assertNull(collect($documents)->firstWhere('document_key', 'phase:'.$privatePhase->id));
+        $this->assertSame(['project', 'phase'], array_values(array_unique(array_column($documents, 'document_type'))));
+    }
+
+    public function test_candidate_reconstruction_matches_build_documents_exactly_for_all_types(): void
+    {
+        $project = $this->project();
+        $phase = $this->phase($project);
+        $property = $this->property([], ['Balcon' => 'boolean'], ['Balcon' => true]);
+        $builder = app(PublicKnowledgeDocumentBuilder::class);
+        $documents = collect($builder->build())->keyBy('document_key');
+
+        foreach (["project:{$project->id}", "phase:{$phase->id}", "property:{$property->id}"] as $key) {
+            $this->assertSame($documents[$key], $builder->buildForCandidate($key));
+            $this->assertSame($documents[$key]['content_hash'], $builder->buildForCandidate($key)['content_hash']);
+        }
+    }
+
+    public function test_candidate_reconstruction_rejects_invalid_missing_and_ineligible_sources(): void
+    {
+        $project = $this->project();
+        $phase = $this->phase($project);
+        $property = Property::factory()->create([
+            'phase_id' => $phase->id,
+            'property_status_id' => $this->available->id,
+            'is_published' => true,
+            'published_at' => null,
+        ]);
+        $builder = app(PublicKnowledgeDocumentBuilder::class);
+
+        foreach (['', 'property:0', 'project:01', 'phase:-1', 'unknown:1', 'phase:1x', 'project:999999999999999999999999'] as $key) {
+            $this->assertNull($builder->buildForCandidate($key));
+        }
+
+        $this->assertNull($builder->buildForCandidate('project:999999'));
+        $this->assertNull($builder->buildForCandidate('phase:999999'));
+        $this->assertNull($builder->buildForCandidate('property:999999'));
+
+        $project->update(['is_published' => false]);
+        $this->assertNull($builder->buildForCandidate('project:'.$project->id));
+        $this->assertNull($builder->buildForCandidate('phase:'.$phase->id));
+        $this->assertNull($builder->buildForCandidate('property:'.$property->id));
+    }
+
+    public function test_candidate_reconstruction_rejects_unpublished_phase_and_unavailable_property(): void
+    {
+        $project = $this->project();
+        $phase = $this->phase($project);
+        $property = $this->property();
+        $builder = app(PublicKnowledgeDocumentBuilder::class);
+
+        $phase->update(['is_published' => false]);
+        $this->assertNull($builder->buildForCandidate('phase:'.$phase->id));
+
+        $property->update(['property_status_id' => $this->reserved->id]);
+        $this->assertNull($builder->buildForCandidate('property:'.$property->id));
+    }
+
     public function test_builds_property_documents_only_for_published_available_properties(): void
     {
         $available = $this->property();

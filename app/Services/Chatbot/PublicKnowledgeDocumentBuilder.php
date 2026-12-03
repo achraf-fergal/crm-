@@ -2,13 +2,15 @@
 
 namespace App\Services\Chatbot;
 
+use App\Models\Phase;
 use App\Models\Project;
 use App\Models\Property;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
 class PublicKnowledgeDocumentBuilder
 {
-    private const DOCUMENT_VERSION = 1;
+    private const DOCUMENT_VERSION = 2;
 
     /** @var array<string, true> */
     private const APPROVED_BOOLEAN_FIELDS = [
@@ -38,13 +40,7 @@ class PublicKnowledgeDocumentBuilder
      */
     public function build(): array
     {
-        $projects = Project::query()
-            ->published()
-            ->select(['id', 'reference', 'label', 'city', 'address', 'description'])
-            ->with(['phases' => fn ($phases) => $phases
-                ->published()
-                ->select(['id', 'project_id', 'reference', 'name', 'description'])
-                ->orderBy('id')])
+        $projects = $this->publishedProjectQuery()
             ->orderBy('id')
             ->get();
 
@@ -63,10 +59,99 @@ class PublicKnowledgeDocumentBuilder
             ->orderBy('id')
             ->get();
 
+        $projectDocuments = [];
+        $phaseDocuments = [];
+
+        foreach ($projects as $project) {
+            $projectDocuments[] = $this->buildProjectDocument($project);
+
+            foreach ($project->phases as $phase) {
+                $phaseDocuments[] = $this->buildPhaseDocument($phase, $project);
+            }
+        }
+
         return [
-            ...$projects->map(fn (Project $project): array => $this->buildProjectDocument($project))->all(),
+            ...$projectDocuments,
+            ...$phaseDocuments,
             ...$properties->map(fn (Property $property): array => $this->buildPropertyDocument($property))->all(),
         ];
+    }
+
+    /**
+     * Rebuild one eligible public document directly from its SQLite source.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function buildForCandidate(string $documentKey): ?array
+    {
+        if (! preg_match('/\A(project|phase|property):([1-9][0-9]*)\z/', $documentKey, $matches)) {
+            return null;
+        }
+
+        $id = filter_var($matches[2], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+
+        if ($id === false) {
+            return null;
+        }
+
+        return match ($matches[1]) {
+            'project' => $this->buildProjectCandidate((int) $id),
+            'phase' => $this->buildPhaseCandidate((int) $id),
+            'property' => $this->buildPropertyCandidate((int) $id),
+        };
+    }
+
+    /** @return array<string, mixed>|null */
+    private function buildProjectCandidate(int $id): ?array
+    {
+        $project = $this->publishedProjectQuery()->whereKey($id)->first();
+
+        return $project ? $this->buildProjectDocument($project) : null;
+    }
+
+    /** @return array<string, mixed>|null */
+    private function buildPhaseCandidate(int $id): ?array
+    {
+        $phase = Phase::query()
+            ->published()
+            ->select(['id', 'project_id', 'reference', 'name', 'description'])
+            ->with(['project:id,reference,label,city'])
+            ->whereKey($id)
+            ->first();
+
+        return $phase ? $this->buildPhaseDocument($phase, $phase->project) : null;
+    }
+
+    /** @return array<string, mixed>|null */
+    private function buildPropertyCandidate(int $id): ?array
+    {
+        $property = Property::query()
+            ->published()
+            ->available()
+            ->select([
+                'id', 'phase_id', 'property_type_id', 'reference', 'title',
+                'description', 'dynamic_fields',
+            ])
+            ->with([
+                'phase:id,project_id,name',
+                'phase.project:id,reference,label,city',
+                'propertyType:id,name,fields',
+            ])
+            ->whereKey($id)
+            ->first();
+
+        return $property ? $this->buildPropertyDocument($property) : null;
+    }
+
+    private function publishedProjectQuery(): Builder
+    {
+        return Project::query()
+            ->published()
+            ->select(['id', 'reference', 'label', 'city', 'address', 'description'])
+            ->with(['phases' => fn ($phases) => $phases
+                ->published()
+                ->select(['id', 'project_id', 'reference', 'name', 'description'])
+                ->orderBy('id')]);
     }
 
     /** @return array<string, mixed> */
@@ -91,7 +176,6 @@ class PublicKnowledgeDocumentBuilder
                 $phaseReferences[] = $phase->reference;
                 $lines[] = '- '.$this->text($phase->name);
                 $this->appendLine($lines, 'Référence', $phase->reference, '  ');
-                $this->appendLine($lines, 'Description', $phase->description, '  ');
             }
         }
 
@@ -105,6 +189,33 @@ class PublicKnowledgeDocumentBuilder
             metadata: array_filter([
                 'city' => $this->nullableText($project->city),
                 'phase_references' => $phaseReferences,
+            ], fn ($value): bool => $value !== null),
+        );
+    }
+
+    /** @return array<string, mixed> */
+    private function buildPhaseDocument(Phase $phase, Project $project): array
+    {
+        $lines = [
+            'Phase: '.$this->text($phase->name),
+            'Référence: '.$this->text($phase->reference),
+            'Projet: '.$this->text($project->label),
+            'Référence du projet: '.$this->text($project->reference),
+        ];
+
+        $this->appendLine($lines, 'Ville', $project->city);
+        $this->appendLine($lines, 'Description', $phase->description);
+
+        return $this->document(
+            documentType: 'phase',
+            sourceType: 'phase',
+            sourceId: (int) $phase->getKey(),
+            sourceReference: $phase->reference,
+            title: $phase->name,
+            content: implode("\n", $lines),
+            metadata: array_filter([
+                'project_reference' => $this->nullableText($project->reference),
+                'city' => $this->nullableText($project->city),
             ], fn ($value): bool => $value !== null),
         );
     }

@@ -3,6 +3,7 @@
 namespace App\Ai\Agents;
 
 use App\Ai\Tools\SearchAvailableProperties;
+use App\Ai\Tools\SearchPublishedPhases;
 use App\Ai\Tools\SearchPublishedProjects;
 use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\Conversational;
@@ -30,7 +31,8 @@ class PublicRealEstateAssistant implements Agent, Conversational, HasTools
 Tu es l'assistant immobilier virtuel du site public de l'agence.
 
 LANGUE
-- Réponds toujours en français, même si le visiteur écrit dans une autre langue.
+- Réponds dans la langue du dernier message du visiteur, notamment en arabe, en français ou en anglais, ainsi que dans toute autre langue prise en charge.
+- Ne mélange pas plusieurs langues sans raison et ne traduis pas des données absentes du CRM.
 - Utilise un langage naturel, clair, professionnel et accueillant.
 
 SOURCE DES INFORMATIONS
@@ -50,6 +52,8 @@ RECHERCHE IMMOBILIÈRE
   utilise SearchAvailableProperties.
 - Pour les questions sur les projets, leurs emplacements, descriptions
   ou références, utilise SearchPublishedProjects.
+- Pour les questions sur les phases, leurs références ou leurs descriptions,
+  utilise SearchPublishedPhases.
 - Pour une question sur les logements disponibles dans un projet,
   utilise SearchAvailableProperties avec le projet ou la ville comme critère.
 - Le fait qu'un projet soit publié ne signifie pas qu'il possède des biens
@@ -132,8 +136,9 @@ PROMPT;
     public function tools(): iterable
     {
         return [
-            new SearchAvailableProperties(),
-            new SearchPublishedProjects(),
+            new SearchAvailableProperties,
+            new SearchPublishedProjects,
+            new SearchPublishedPhases,
         ];
     }
 }
