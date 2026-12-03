@@ -15,6 +15,7 @@ class SemanticRetrievalEvaluatorTest extends TestCase
 
         $this->assertEqualsWithDelta(0.0, $evaluator->cosineSimilarity([1, 0], [0, 1]), 0.000001);
         $this->assertEqualsWithDelta(1.0, $evaluator->cosineSimilarity([1, 1], [2, 2]), 0.000001);
+        $this->assertEqualsWithDelta(1.0, $evaluator->cosineSimilarity([1.0e308], [1.0e-308]), 0.000001);
         $this->assertSame([
             ['document_id' => 'a-doc', 'cosine_similarity' => 1.0],
             ['document_id' => 'z-doc', 'cosine_similarity' => 1.0],
@@ -37,7 +38,6 @@ class SemanticRetrievalEvaluatorTest extends TestCase
             fn () => $evaluator->cosineSimilarity([1, 0], [1]),
             fn () => $evaluator->cosineSimilarity([INF], [1]),
             fn () => $evaluator->cosineSimilarity(['1'], [1]),
-            fn () => $evaluator->cosineSimilarity([1.0e308], [1.0e308]),
         ] as $invalidCall) {
             try {
                 $invalidCall();
@@ -53,14 +53,23 @@ class SemanticRetrievalEvaluatorTest extends TestCase
         $dataset = [
             'dataset_version' => 'test-v1',
             'corpus_version' => 'test-corpus-v1',
+            'documents' => [
+                ['document_id' => 'a'], ['document_id' => 'b'], ['document_id' => 'c'], ['document_id' => 'x'],
+            ],
             'questions' => [
-                ['id' => 'multi', 'relevant_document_ids' => ['a', 'b'], 'is_negative' => false],
-                ['id' => 'empty-positive', 'relevant_document_ids' => ['c'], 'is_negative' => false],
-                ['id' => 'negative', 'relevant_document_ids' => [], 'is_negative' => true],
+                ['id' => 'multi', 'retrieval_mode' => 'semantic', 'relevant_document_ids' => ['a', 'b'], 'is_negative' => false],
+                ['id' => 'empty-positive', 'retrieval_mode' => 'semantic', 'relevant_document_ids' => ['c'], 'is_negative' => false],
+                ['id' => 'negative', 'retrieval_mode' => 'abstain', 'relevant_document_ids' => [], 'is_negative' => true],
+                ['id' => 'sql', 'retrieval_mode' => 'sql', 'relevant_document_ids' => [], 'is_negative' => false],
             ],
         ];
         $rankings = [
-            'multi' => ['a', 'x', 'b'],
+            'multi' => [
+                ['document_id' => 'a', 'cosine_similarity' => 0.9],
+                ['document_id' => 'x', 'cosine_similarity' => 0.8],
+                ['document_id' => 'b', 'cosine_similarity' => 0.7],
+            ],
+            'empty-positive' => [],
             'negative' => [],
         ];
 
@@ -70,7 +79,10 @@ class SemanticRetrievalEvaluatorTest extends TestCase
             'input_format' => 'UTF-8 query and document content, verbatim',
         ]);
 
-        $this->assertSame(3, $report['question_count']);
+        $this->assertSame(4, $report['question_count']);
+        $this->assertSame(3, $report['retrieval_question_count']);
+        $this->assertSame(1, $report['sql_routed_question_count']);
+        $this->assertSame(['sql'], $report['sql_routed_question_ids']);
         $this->assertSame(2, $report['positive_question_count']);
         $this->assertSame(1, $report['negative_question_count']);
         $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $report['dataset_sha256']);
@@ -85,13 +97,14 @@ class SemanticRetrievalEvaluatorTest extends TestCase
         $this->assertSame(['status' => 'unknown', 'amount' => null, 'currency' => null], $report['actual_cost']);
     }
 
-    public function test_allows_incomplete_results_and_returns_zero_for_empty_positive_set(): void
+    public function test_treats_explicit_empty_results_separately_from_missing_rankings(): void
     {
         $report = (new SemanticRetrievalEvaluator)->evaluate([
+            'documents' => [['document_id' => 'doc:1']],
             'questions' => [
-                ['id' => 'negative', 'relevant_document_ids' => [], 'is_negative' => true],
+                ['id' => 'negative', 'retrieval_mode' => 'abstain', 'relevant_document_ids' => [], 'is_negative' => true],
             ],
-        ], [], [
+        ], ['negative' => []], [
             'model' => 'simulated',
             'dimension' => 2,
             'input_format' => 'UTF-8 verbatim',
@@ -105,6 +118,32 @@ class SemanticRetrievalEvaluatorTest extends TestCase
         $this->assertEqualsWithDelta(1.0, $report['metrics']['negative_empty_result_accuracy'], 0.000001);
     }
 
+    public function test_requires_explicit_empty_results_and_rejects_invalid_scores_or_unknown_documents(): void
+    {
+        $evaluator = new SemanticRetrievalEvaluator;
+        $dataset = [
+            'documents' => [['document_id' => 'doc:1']],
+            'questions' => [['id' => 'q1', 'retrieval_mode' => 'semantic', 'relevant_document_ids' => ['doc:1'], 'is_negative' => false]],
+        ];
+        $embedding = ['model' => 'test', 'dimension' => 1, 'input_format' => 'verbatim'];
+
+        foreach ([
+            [],
+            ['q1' => [['document_id' => 'unknown:1', 'cosine_similarity' => 0.5]]],
+            ['q1' => [['document_id' => 'doc:1', 'cosine_similarity' => 1.01]]],
+            ['q1' => [['document_id' => 'doc:1', 'cosine_similarity' => NAN]]],
+            ['q1' => [['document_id' => 'doc:1', 'cosine_similarity' => '0.5']]],
+            ['q1' => [['document_id' => 'doc:1', 'cosine_similarity' => 0.5], ['document_id' => 'doc:1', 'cosine_similarity' => 0.5]]],
+        ] as $rankings) {
+            try {
+                $evaluator->evaluate($dataset, $rankings, $embedding);
+                $this->fail('Expected incomplete or invalid rankings to throw.');
+            } catch (InvalidArgumentException) {
+                $this->assertTrue(true);
+            }
+        }
+    }
+
     public function test_rejects_inconsistent_negative_question_labels(): void
     {
         $evaluator = new SemanticRetrievalEvaluator;
@@ -112,7 +151,8 @@ class SemanticRetrievalEvaluatorTest extends TestCase
 
         $this->expectException(InvalidArgumentException::class);
         $evaluator->evaluate([
-            'questions' => [['id' => 'bad', 'relevant_document_ids' => ['doc:1'], 'is_negative' => true]],
+            'documents' => [['document_id' => 'doc:1']],
+            'questions' => [['id' => 'bad', 'retrieval_mode' => 'semantic', 'relevant_document_ids' => ['doc:1'], 'is_negative' => true]],
         ], [], $embedding);
     }
 
@@ -131,13 +171,34 @@ class SemanticRetrievalEvaluatorTest extends TestCase
         $this->assertContains('property', $searchTypes);
         $this->assertContains('mixed', $searchTypes);
         $this->assertContains(true, array_column($dataset['questions'], 'is_negative'));
+        $retrievalModes = array_unique(array_column($dataset['questions'], 'retrieval_mode'));
+        $this->assertContains('semantic', $retrievalModes);
+        $this->assertContains('sql', $retrievalModes);
+        $this->assertContains('abstain', $retrievalModes);
+
+        foreach ($dataset['questions'] as $question) {
+            if (str_contains($question['id'], 'unknown-price')) {
+                $this->assertSame('sql', $question['retrieval_mode']);
+                $this->assertSame('SQLite', $question['expected_answer_facts']['source_of_truth']);
+            }
+        }
 
         foreach ($dataset['questions'] as $question) {
             $this->assertArrayHasKey('expected_answer_facts', $question);
             foreach ($question['relevant_document_ids'] as $documentId) {
                 $this->assertContains($documentId, $documentIds);
             }
-            $this->assertSame($question['is_negative'], $question['relevant_document_ids'] === []);
+            if ($question['retrieval_mode'] === 'semantic') {
+                $this->assertFalse($question['is_negative']);
+                $this->assertNotEmpty($question['relevant_document_ids']);
+            } elseif ($question['retrieval_mode'] === 'abstain') {
+                $this->assertTrue($question['is_negative']);
+                $this->assertSame([], $question['relevant_document_ids']);
+            } else {
+                $this->assertSame('sql', $question['retrieval_mode']);
+                $this->assertFalse($question['is_negative']);
+                $this->assertSame([], $question['relevant_document_ids']);
+            }
         }
     }
 }

@@ -20,20 +20,22 @@ class SemanticRetrievalEvaluator
             throw new InvalidArgumentException('Vectors must have the same dimension.');
         }
 
+        $leftScale = max(array_map(static fn (int|float $value): float => abs((float) $value), $left));
+        $rightScale = max(array_map(static fn (int|float $value): float => abs((float) $value), $right));
+        if ($leftScale === 0.0 || $rightScale === 0.0) {
+            throw new InvalidArgumentException('Zero vectors do not have a cosine similarity.');
+        }
+
         $dotProduct = 0.0;
         $leftNorm = 0.0;
         $rightNorm = 0.0;
 
         foreach ($left as $index => $value) {
-            $leftValue = (float) $value;
-            $rightValue = (float) $right[$index];
+            $leftValue = (float) $value / $leftScale;
+            $rightValue = (float) $right[$index] / $rightScale;
             $dotProduct += $leftValue * $rightValue;
             $leftNorm += $leftValue ** 2;
             $rightNorm += $rightValue ** 2;
-        }
-
-        if ($leftNorm === 0.0 || $rightNorm === 0.0) {
-            throw new InvalidArgumentException('Zero vectors do not have a cosine similarity.');
         }
 
         $denominator = sqrt($leftNorm) * sqrt($rightNorm);
@@ -88,16 +90,30 @@ class SemanticRetrievalEvaluator
     }
 
     /**
-     * Evaluate precomputed rankings. Missing question rankings mean no results;
-     * lists shorter than k are valid and are padded conceptually for Precision@k.
+     * Evaluate explicit precomputed rankings. Every semantic/abstention query
+     * must be present; an empty list means retrieval ran and returned no results.
      *
      * @param  array<string, mixed>  $dataset
-     * @param  array<string, array<int, string|array{document_id: string, cosine_similarity?: int|float}>>  $rankings
+     * @param  array<string, array<int, array{document_id: string, cosine_similarity: int|float}>>  $rankings
      * @param  array{model: string, dimension: int, input_format: string, usage_metadata?: array<string, mixed>|null, vectors_sha256?: string|null, minimum_similarity?: float|null}  $embedding
      * @return array<string, mixed>
      */
     public function evaluate(array $dataset, array $rankings, array $embedding): array
     {
+        $documents = $dataset['documents'] ?? null;
+        if (! is_array($documents) || ! array_is_list($documents) || $documents === []) {
+            throw new InvalidArgumentException('Dataset must contain a nonempty documents list.');
+        }
+
+        $corpusDocumentIds = [];
+        foreach ($documents as $document) {
+            $documentId = is_array($document) ? ($document['document_id'] ?? null) : null;
+            if (! is_string($documentId) || $documentId === '' || isset($corpusDocumentIds[$documentId])) {
+                throw new InvalidArgumentException('Corpus document IDs must be unique nonempty strings.');
+            }
+            $corpusDocumentIds[$documentId] = true;
+        }
+
         $questions = $dataset['questions'] ?? null;
         if (! is_array($questions) || ! array_is_list($questions) || $questions === []) {
             throw new InvalidArgumentException('Dataset must contain a nonempty questions list.');
@@ -117,6 +133,8 @@ class SemanticRetrievalEvaluator
         }
 
         $questionIds = [];
+        $retrievalQuestionIds = [];
+        $questionById = [];
         foreach ($questions as $question) {
             if (! is_array($question) || ! is_string($question['id'] ?? null) || $question['id'] === '') {
                 throw new InvalidArgumentException('Every question must have a nonempty stable ID.');
@@ -127,26 +145,45 @@ class SemanticRetrievalEvaluator
                 throw new InvalidArgumentException("Duplicate question ID: {$id}.");
             }
             $questionIds[$id] = true;
+            $questionById[$id] = $question;
+
+            $mode = $question['retrieval_mode'] ?? null;
+            if (! in_array($mode, ['semantic', 'sql', 'abstain'], true)) {
+                throw new InvalidArgumentException("Question {$id} has an invalid retrieval mode.");
+            }
 
             $relevantIds = $question['relevant_document_ids'] ?? null;
             if (! is_array($relevantIds) || ! array_is_list($relevantIds)) {
                 throw new InvalidArgumentException("Question {$id} must define relevant_document_ids as a list.");
             }
             foreach ($relevantIds as $documentId) {
-                if (! is_string($documentId) || $documentId === '') {
+                if (! is_string($documentId) || $documentId === '' || ! isset($corpusDocumentIds[$documentId])) {
                     throw new InvalidArgumentException("Question {$id} has an invalid relevant document ID.");
                 }
             }
+            if (count(array_unique($relevantIds)) !== count($relevantIds)) {
+                throw new InvalidArgumentException("Question {$id} contains duplicate relevant document IDs.");
+            }
 
-            if (($question['is_negative'] ?? null) !== ($relevantIds === [])) {
-                throw new InvalidArgumentException("Question {$id} has inconsistent negative-question labeling.");
+            $isNegative = $question['is_negative'] ?? null;
+            $validMode = match ($mode) {
+                'semantic' => $relevantIds !== [] && $isNegative === false,
+                'abstain' => $relevantIds === [] && $isNegative === true,
+                'sql' => $relevantIds === [] && $isNegative === false,
+            };
+            if (! $validMode) {
+                throw new InvalidArgumentException("Question {$id} has inconsistent retrieval mode, relevance, or negative label.");
+            }
+            if ($mode !== 'sql') {
+                $retrievalQuestionIds[$id] = true;
             }
         }
 
+        if (array_diff_key($retrievalQuestionIds, $rankings) !== [] || array_diff_key($rankings, $retrievalQuestionIds) !== []) {
+            throw new InvalidArgumentException('Rankings must explicitly include every semantic/abstention question and no SQL-routed question.');
+        }
+
         foreach ($rankings as $questionId => $ranking) {
-            if (! isset($questionIds[$questionId])) {
-                throw new InvalidArgumentException("Ranking references unknown question ID: {$questionId}.");
-            }
             if (! is_array($ranking) || ! array_is_list($ranking)) {
                 throw new InvalidArgumentException("Ranking for {$questionId} must be a list.");
             }
@@ -161,14 +198,18 @@ class SemanticRetrievalEvaluator
         $reciprocalRank5 = 0.0;
         $negativeEmptyHits = 0;
         $resultRecords = [];
+        $emptySearchResultQuestionIds = [];
 
-        foreach ($questions as $question) {
-            $id = $question['id'];
+        foreach ($retrievalQuestionIds as $id => $_) {
+            $question = $questionById[$id];
             $relevant = array_fill_keys($question['relevant_document_ids'], true);
-            $ranked = $this->normalizeRanking($rankings[$id] ?? [], $id);
+            $ranked = $this->normalizeRanking($rankings[$id], $id, $corpusDocumentIds);
             $rankedIds = array_column($ranked, 'document_id');
+            if ($rankedIds === []) {
+                $emptySearchResultQuestionIds[] = $id;
+            }
 
-            if ($relevant !== []) {
+            if ($question['retrieval_mode'] === 'semantic') {
                 $positiveCount++;
                 if (isset($relevant[$rankedIds[0] ?? ''])) {
                     $top1Hits++;
@@ -189,7 +230,9 @@ class SemanticRetrievalEvaluator
         }
 
         $questionCount = count($questions);
+        $retrievalQuestionCount = count($retrievalQuestionIds);
         $usage = $embedding['usage_metadata'] ?? null;
+        $sqlRoutedQuestionIds = array_values(array_keys(array_filter($questionById, static fn (array $question): bool => $question['retrieval_mode'] === 'sql')));
 
         return [
             'dataset_version' => $dataset['dataset_version'] ?? 'unspecified',
@@ -203,13 +246,20 @@ class SemanticRetrievalEvaluator
             'minimum_similarity' => $minimumSimilarity,
             'evaluated_at' => now()->toIso8601String(),
             'question_count' => $questionCount,
+            'retrieval_question_count' => count($retrievalQuestionIds),
+            'sql_routed_question_count' => count($sqlRoutedQuestionIds),
+            'sql_routed_question_ids' => $sqlRoutedQuestionIds,
             'positive_question_count' => $positiveCount,
             'negative_question_count' => $negativeCount,
+            'missing_query_vector_question_ids' => [],
+            'missing_document_vector_ids' => [],
+            'empty_search_result_count' => count($emptySearchResultQuestionIds),
+            'empty_search_result_question_ids' => $emptySearchResultQuestionIds,
             'metrics' => [
                 'top1_accuracy' => $positiveCount === 0 ? 0.0 : $top1Hits / $positiveCount,
                 'recall_at_3' => $positiveCount === 0 ? 0.0 : $recall3 / $positiveCount,
                 'recall_at_5' => $positiveCount === 0 ? 0.0 : $recall5 / $positiveCount,
-                'precision_at_5' => $precision5 / $questionCount,
+                'precision_at_5' => $retrievalQuestionCount === 0 ? 0.0 : $precision5 / $retrievalQuestionCount,
                 'mrr_at_5' => $positiveCount === 0 ? 0.0 : $reciprocalRank5 / $positiveCount,
                 'negative_empty_result_accuracy' => $negativeCount === 0 ? 0.0 : $negativeEmptyHits / $negativeCount,
             ],
@@ -233,28 +283,33 @@ class SemanticRetrievalEvaluator
         }
     }
 
-    /** @param array<int, string|array<string, mixed>> $ranking
-     * @return array<int, array{document_id: string, cosine_similarity?: float}>
+    /** @param array<int, array<string, mixed>> $ranking
+     * @param  array<string, true>  $corpusDocumentIds
+     * @return array<int, array{document_id: string, cosine_similarity: float}>
      */
-    private function normalizeRanking(array $ranking, string $questionId): array
+    private function normalizeRanking(array $ranking, string $questionId, array $corpusDocumentIds): array
     {
         $normalized = [];
         $seen = [];
+        $previousScore = null;
+        $previousId = null;
         foreach ($ranking as $item) {
-            $documentId = is_string($item) ? $item : ($item['document_id'] ?? null);
-            if (! is_string($documentId) || $documentId === '' || isset($seen[$documentId])) {
+            $documentId = is_array($item) ? ($item['document_id'] ?? null) : null;
+            if (! is_string($documentId) || $documentId === '' || ! isset($corpusDocumentIds[$documentId]) || isset($seen[$documentId])) {
                 throw new InvalidArgumentException("Ranking for {$questionId} has an invalid or duplicate document ID.");
             }
             $seen[$documentId] = true;
-            $record = ['document_id' => $documentId];
-            if (is_array($item) && array_key_exists('cosine_similarity', $item)) {
-                $score = $item['cosine_similarity'];
-                if ((! is_int($score) && ! is_float($score)) || ! is_finite((float) $score)) {
-                    throw new InvalidArgumentException("Ranking for {$questionId} has an invalid cosine score.");
-                }
-                $record['cosine_similarity'] = (float) $score;
+            $score = $item['cosine_similarity'] ?? null;
+            if ((! is_int($score) && ! is_float($score)) || ! is_finite((float) $score) || $score < -1 || $score > 1) {
+                throw new InvalidArgumentException("Ranking for {$questionId} has an invalid cosine score.");
             }
-            $normalized[] = $record;
+            $score = (float) $score;
+            if ($previousScore !== null && ($score > $previousScore || ($score === $previousScore && strcmp($documentId, $previousId) < 0))) {
+                throw new InvalidArgumentException("Ranking for {$questionId} is not in deterministic cosine order.");
+            }
+            $previousScore = $score;
+            $previousId = $documentId;
+            $normalized[] = ['document_id' => $documentId, 'cosine_similarity' => $score];
         }
 
         return $normalized;

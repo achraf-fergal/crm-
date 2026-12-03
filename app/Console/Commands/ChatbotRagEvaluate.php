@@ -5,8 +5,10 @@ namespace App\Console\Commands;
 use App\Services\Chatbot\RagEvaluation\SemanticRetrievalEvaluator;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
 use JsonException;
+use RuntimeException;
 use Throwable;
 
 class ChatbotRagEvaluate extends Command
@@ -31,11 +33,17 @@ class ChatbotRagEvaluate extends Command
             $dataset = json_decode(File::get($datasetPath), true, flags: JSON_THROW_ON_ERROR);
             $vectorsJson = File::get($vectorsPath);
             $input = json_decode($vectorsJson, true, flags: JSON_THROW_ON_ERROR);
-            $vectors = $input['vectors'] ?? null;
-            if (! is_array($vectors) || $vectors === []) {
-                throw new InvalidArgumentException('Vector input must contain a nonempty vectors object.');
+            if (! is_array($input) || array_is_list($input)) {
+                throw new InvalidArgumentException('Vector input must be a JSON object.');
             }
-            if (($input['input_format'] ?? null) !== ($dataset['embedding_input_format'] ?? null)) {
+            $allowedKeys = ['model', 'dimension', 'input_format', 'minimum_similarity', 'usage_metadata', 'vectors'];
+            if (array_diff(array_keys($input), $allowedKeys) !== []) {
+                throw new InvalidArgumentException('Vector input contains unsupported fields.');
+            }
+            if (! is_string($input['model'] ?? null) || trim($input['model']) === '') {
+                throw new InvalidArgumentException('Vector input must declare a nonempty model.');
+            }
+            if (! is_string($input['input_format'] ?? null) || $input['input_format'] !== ($dataset['embedding_input_format'] ?? null)) {
                 throw new InvalidArgumentException('Vector input format must exactly match the versioned dataset declaration.');
             }
             $dimension = $input['dimension'] ?? null;
@@ -46,29 +54,102 @@ class ChatbotRagEvaluate extends Command
             if ($minimumSimilarity !== null && ! is_int($minimumSimilarity) && ! is_float($minimumSimilarity)) {
                 throw new InvalidArgumentException('minimum_similarity must be a number between -1 and 1.');
             }
+            if (($input['usage_metadata'] ?? null) !== null && ! is_array($input['usage_metadata'])) {
+                throw new InvalidArgumentException('usage_metadata must be an object or null.');
+            }
 
-            $corpusDocumentIds = array_fill_keys(array_column($dataset['documents'], 'document_id'), true);
+            $questions = $dataset['questions'] ?? null;
+            $documents = $dataset['documents'] ?? null;
+            if (! is_array($questions) || ! array_is_list($questions) || ! is_array($documents) || ! array_is_list($documents)) {
+                throw new InvalidArgumentException('Versioned dataset has an invalid questions or documents list.');
+            }
+            $corpusDocumentIds = [];
+            foreach ($documents as $document) {
+                $documentId = is_array($document) ? ($document['document_id'] ?? null) : null;
+                if (! is_string($documentId) || $documentId === '' || isset($corpusDocumentIds[$documentId])) {
+                    throw new InvalidArgumentException('Dataset document IDs must be unique nonempty strings.');
+                }
+                $corpusDocumentIds[$documentId] = true;
+            }
+            $questionById = [];
+            $expectedVectorQuestionIds = [];
+            foreach ($questions as $question) {
+                $questionId = is_array($question) ? ($question['id'] ?? null) : null;
+                if (! is_string($questionId) || $questionId === '' || isset($questionById[$questionId])) {
+                    throw new InvalidArgumentException('Dataset question IDs must be unique nonempty strings.');
+                }
+                $questionById[$questionId] = $question;
+                if (in_array($question['retrieval_mode'] ?? null, ['semantic', 'abstain'], true)) {
+                    $expectedVectorQuestionIds[$questionId] = true;
+                } elseif (($question['retrieval_mode'] ?? null) !== 'sql') {
+                    throw new InvalidArgumentException("Question {$questionId} has an invalid retrieval mode.");
+                }
+            }
+
+            $vectorRows = $input['vectors'] ?? null;
+            if (! is_array($vectorRows) || ! array_is_list($vectorRows)) {
+                throw new InvalidArgumentException('vectors must be a list of question vector records.');
+            }
+            $vectorsByQuestion = [];
+            foreach ($vectorRows as $row) {
+                if (! is_array($row) || array_diff(array_keys($row), ['question_id', 'query', 'documents']) !== []) {
+                    throw new InvalidArgumentException('Each vector record must contain only question_id, query, and documents.');
+                }
+                $questionId = $row['question_id'] ?? null;
+                if (! is_string($questionId) || ! isset($expectedVectorQuestionIds[$questionId])) {
+                    throw new InvalidArgumentException('Vector record references an unknown or SQL-routed question.');
+                }
+                if (isset($vectorsByQuestion[$questionId])) {
+                    throw new InvalidArgumentException("Duplicate vector record for question {$questionId}.");
+                }
+                $queryVector = $row['query'] ?? null;
+                if (! is_array($queryVector) || ! array_is_list($queryVector) || count($queryVector) !== $dimension) {
+                    throw new InvalidArgumentException("Query vector for {$questionId} must match dimension {$dimension}.");
+                }
+                $documentRows = $row['documents'] ?? null;
+                if (! is_array($documentRows) || ! array_is_list($documentRows)) {
+                    throw new InvalidArgumentException("Document vectors for {$questionId} must be a list.");
+                }
+                $documentVectors = [];
+                foreach ($documentRows as $documentRow) {
+                    if (! is_array($documentRow) || array_diff(array_keys($documentRow), ['document_id', 'vector']) !== []) {
+                        throw new InvalidArgumentException("Document vector record for {$questionId} is malformed.");
+                    }
+                    $documentId = $documentRow['document_id'] ?? null;
+                    $vector = $documentRow['vector'] ?? null;
+                    if (! is_string($documentId) || ! isset($corpusDocumentIds[$documentId])) {
+                        throw new InvalidArgumentException("Unknown document ID in vectors for {$questionId}.");
+                    }
+                    if (array_key_exists($documentId, $documentVectors)) {
+                        throw new InvalidArgumentException("Duplicate document vector {$documentId} for {$questionId}.");
+                    }
+                    if (! is_array($vector) || ! array_is_list($vector) || count($vector) !== $dimension) {
+                        throw new InvalidArgumentException("Document vector {$documentId} for {$questionId} must match dimension {$dimension}.");
+                    }
+                    $evaluator->cosineSimilarity($queryVector, $vector);
+                    $documentVectors[$documentId] = $vector;
+                }
+                $missingDocumentIds = array_values(array_diff(array_keys($corpusDocumentIds), array_keys($documentVectors)));
+                if ($missingDocumentIds !== []) {
+                    throw new InvalidArgumentException("Missing document vectors for {$questionId}: ".implode(', ', $missingDocumentIds).'.');
+                }
+                if (count($documentVectors) !== count($corpusDocumentIds)) {
+                    throw new InvalidArgumentException("Document vectors for {$questionId} do not match the complete corpus.");
+                }
+                $vectorsByQuestion[$questionId] = ['query' => $queryVector, 'documents' => $documentVectors];
+            }
+
+            $missingQuestionIds = array_values(array_diff(array_keys($expectedVectorQuestionIds), array_keys($vectorsByQuestion)));
+            if ($missingQuestionIds !== []) {
+                throw new InvalidArgumentException('Missing query vectors for: '.implode(', ', $missingQuestionIds).'.');
+            }
             $rankings = [];
             foreach ($dataset['questions'] as $question) {
                 $questionId = $question['id'];
-                $questionVectors = $vectors[$questionId] ?? null;
-                if (! is_array($questionVectors) || ! isset($questionVectors['query'], $questionVectors['documents'])
-                    || ! is_array($questionVectors['documents'])) {
-                    $rankings[$questionId] = [];
-
+                if (($question['retrieval_mode'] ?? null) === 'sql') {
                     continue;
                 }
-                if (! is_array($questionVectors['query']) || count($questionVectors['query']) !== $dimension) {
-                    throw new InvalidArgumentException("Query vector for {$questionId} does not match the declared dimension.");
-                }
-                foreach ($questionVectors['documents'] as $documentId => $documentVector) {
-                    if (! is_string($documentId) || ! isset($corpusDocumentIds[$documentId])) {
-                        throw new InvalidArgumentException('Document vector references an ID outside the versioned corpus.');
-                    }
-                    if (! is_array($documentVector) || count($documentVector) !== $dimension) {
-                        throw new InvalidArgumentException("Document vector {$documentId} for {$questionId} does not match the declared dimension.");
-                    }
-                }
+                $questionVectors = $vectorsByQuestion[$questionId];
                 $rankings[$questionId] = $evaluator->rankDocuments(
                     $questionVectors['query'],
                     $questionVectors['documents'],
@@ -85,23 +166,34 @@ class ChatbotRagEvaluate extends Command
                 'minimum_similarity' => $minimumSimilarity === null ? null : (float) $minimumSimilarity,
             ]);
 
-            $relativeOutput = $this->option('output') ?: now()->format('Ymd-His-u').'.json';
-            if (! is_string($relativeOutput) || $relativeOutput === '' || str_contains($relativeOutput, '..')
-                || str_starts_with($relativeOutput, '/') || str_starts_with($relativeOutput, '\\')) {
-                throw new InvalidArgumentException('Output must be a safe relative file path.');
+            $filename = $this->option('output') ?: now()->format('Ymd-His-u').'.json';
+            if (! is_string($filename) || ! preg_match('/\A[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.json\z/', $filename)
+                || str_contains($filename, '..')) {
+                throw new InvalidArgumentException('Output must be a simple .json filename without path segments.');
             }
 
-            $outputDirectory = storage_path('app/private/chatbot-rag-evaluations');
-            File::ensureDirectoryExists($outputDirectory);
-            $outputPath = $outputDirectory.DIRECTORY_SEPARATOR.$relativeOutput;
-            File::ensureDirectoryExists(dirname($outputPath));
-            if (File::exists($outputPath)) {
-                throw new InvalidArgumentException('Report path already exists; choose a new path to preserve previous reports.');
+            $disk = Storage::disk('local');
+            $disk->makeDirectory('chatbot-rag-evaluations');
+            $outputPath = 'chatbot-rag-evaluations/'.$filename;
+            if ($disk->exists($outputPath)) {
+                throw new InvalidArgumentException('Report path already exists; choose a new filename to preserve previous reports.');
             }
-            File::put($outputPath, json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+            $reportJson = json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+            $written = $disk->put($outputPath, $reportJson);
+            if ($written !== true && $written !== strlen($reportJson)) {
+                throw new RuntimeException('Report write did not complete.');
+            }
+            $savedReport = $disk->get($outputPath);
+            $decodedReport = json_decode($savedReport, true, flags: JSON_THROW_ON_ERROR);
+            if ($savedReport !== $reportJson || $decodedReport !== $report
+                || ! hash_equals($report['dataset_sha256'], $decodedReport['dataset_sha256'] ?? '')
+                || ! hash_equals($report['corpus_sha256'], $decodedReport['corpus_sha256'] ?? '')) {
+                throw new RuntimeException('Saved report integrity check failed.');
+            }
 
             $this->info('Offline evaluation report saved: '.$outputPath);
-            $this->line('Questions: '.$report['question_count'].' (positive: '.$report['positive_question_count'].', negative: '.$report['negative_question_count'].')');
+            $this->line('Questions: '.$report['question_count'].' total; '.$report['retrieval_question_count'].' semantic/abstention; '.$report['sql_routed_question_count'].' SQL-routed.');
+            $this->line('Positive: '.$report['positive_question_count'].'; negative: '.$report['negative_question_count'].'; empty search results: '.$report['empty_search_result_count'].'.');
             foreach ($report['metrics'] as $metric => $value) {
                 $this->line($metric.': '.number_format($value, 4, '.', ''));
             }

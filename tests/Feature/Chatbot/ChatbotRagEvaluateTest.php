@@ -1,0 +1,192 @@
+<?php
+
+namespace Tests\Feature\Chatbot;
+
+use Illuminate\Contracts\Filesystem\Filesystem;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Storage;
+use Mockery;
+use Tests\TestCase;
+
+class ChatbotRagEvaluateTest extends TestCase
+{
+    public function test_rejects_a_missing_query_vector_instead_of_treating_it_as_an_empty_search(): void
+    {
+        $input = $this->validInput();
+        array_shift($input['vectors']);
+
+        $this->runInput($input, 'missing-query.json', 'Missing query vectors for: fr-project-name.');
+    }
+
+    public function test_rejects_a_missing_document_vector(): void
+    {
+        $input = $this->validInput();
+        array_pop($input['vectors'][0]['documents']);
+
+        $this->runInput($input, 'missing-document.json', 'Missing document vectors for fr-project-name: property:1.');
+    }
+
+    public function test_rejects_unknown_and_duplicate_document_ids(): void
+    {
+        $unknown = $this->validInput();
+        $unknown['vectors'][0]['documents'][0]['document_id'] = 'property:unknown';
+        $this->runInput($unknown, 'unknown-document.json', 'Unknown document ID');
+
+        $duplicate = $this->validInput();
+        $duplicate['vectors'][0]['documents'][1]['document_id'] = $duplicate['vectors'][0]['documents'][0]['document_id'];
+        $this->runInput($duplicate, 'duplicate-document.json', 'Duplicate document vector');
+    }
+
+    public function test_rejects_duplicate_question_records_and_sql_routed_vectors(): void
+    {
+        $duplicate = $this->validInput();
+        $duplicate['vectors'][] = $duplicate['vectors'][0];
+        $this->runInput($duplicate, 'duplicate-question.json', 'Duplicate vector record');
+
+        $sql = $this->validInput();
+        $sql['vectors'][] = [
+            'question_id' => 'fr-unknown-price',
+            'query' => [1, 0, 0],
+            'documents' => $sql['vectors'][0]['documents'],
+        ];
+        $this->runInput($sql, 'sql-question-vector.json', 'unknown or SQL-routed question');
+    }
+
+    public function test_rejects_wrong_dimension_empty_zero_and_non_numeric_vectors(): void
+    {
+        $wrongDimension = $this->validInput();
+        $wrongDimension['vectors'][0]['query'] = [1, 0];
+        $this->runInput($wrongDimension, 'wrong-dimension.json', 'must match dimension');
+
+        $empty = $this->validInput();
+        $empty['vectors'][0]['query'] = [];
+        $this->runInput($empty, 'empty-vector.json', 'must match dimension');
+
+        $zero = $this->validInput();
+        $zero['vectors'][0]['query'] = [0, 0, 0];
+        $this->runInput($zero, 'zero-vector.json', 'Zero vectors');
+
+        $nonNumeric = $this->validInput();
+        $nonNumeric['vectors'][0]['query'][0] = 'one';
+        $this->runInput($nonNumeric, 'non-numeric-vector.json', 'invalid value');
+    }
+
+    public function test_rejects_malformed_json_and_missing_model(): void
+    {
+        $this->runRaw('{invalid json', 'malformed.json', 'Evaluation input is invalid');
+
+        $input = $this->validInput();
+        unset($input['model']);
+        $this->runInput($input, 'missing-model.json', 'nonempty model');
+
+        $input = $this->validInput();
+        unset($input['input_format']);
+        $this->runInput($input, 'missing-input-format.json', 'input format');
+    }
+
+    public function test_rejects_invalid_output_paths(): void
+    {
+        $this->runInput($this->validInput(), '../escape.json', 'simple .json filename');
+    }
+
+    public function test_does_not_replace_an_existing_report(): void
+    {
+        Storage::fake('local');
+        Storage::disk('local')->put('chatbot-rag-evaluations/preserved.json', 'keep this report');
+
+        $this->runInput($this->validInput(), 'preserved.json', 'already exists');
+
+        $this->assertSame('keep this report', Storage::disk('local')->get('chatbot-rag-evaluations/preserved.json'));
+    }
+
+    public function test_reports_a_failed_save(): void
+    {
+        $disk = Mockery::mock(Filesystem::class);
+        $disk->shouldReceive('makeDirectory')->once()->with('chatbot-rag-evaluations');
+        $disk->shouldReceive('exists')->once()->with('chatbot-rag-evaluations/fail-save.json')->andReturn(false);
+        $disk->shouldReceive('put')->once()->withArgs(fn (string $path, string $contents): bool => $path === 'chatbot-rag-evaluations/fail-save.json' && $contents !== '')->andReturn(false);
+        Storage::shouldReceive('disk')->once()->with('local')->andReturn($disk);
+
+        $this->runInput($this->validInput(), 'fail-save.json', 'Evaluation failed. Details masked.');
+    }
+
+    public function test_saves_a_report_and_verifies_its_integrity_hashes(): void
+    {
+        Storage::fake('local');
+        $dataset = json_decode(File::get(base_path('docs/chatbot/rag-evaluation/dataset-v1.json')), true, flags: JSON_THROW_ON_ERROR);
+        $input = $this->validInput();
+        $abstentionId = collect($dataset['questions'])->firstWhere('retrieval_mode', 'abstain')['id'];
+        foreach ($input['vectors'] as &$row) {
+            if ($row['question_id'] === $abstentionId) {
+                foreach ($row['documents'] as &$document) {
+                    $document['vector'] = [0, 1, 0];
+                }
+                unset($document);
+            }
+        }
+        unset($row);
+        $inputJson = json_encode($input, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+
+        $this->runRaw($inputJson, 'integrity.json', 'Offline evaluation report saved', 0);
+
+        $report = json_decode(Storage::disk('local')->get('chatbot-rag-evaluations/integrity.json'), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame(hash('sha256', json_encode($dataset, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR)), $report['dataset_sha256']);
+        $this->assertSame(hash('sha256', json_encode($dataset['documents'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR)), $report['corpus_sha256']);
+        $this->assertSame(hash('sha256', $inputJson), $report['vector_input_sha256']);
+        $this->assertSame('simulated-model-v1', $report['embedding_model']);
+        $this->assertSame(3, $report['embedding_dimension']);
+        $this->assertSame($dataset['embedding_input_format'], $report['input_format']);
+        $this->assertSame(3, $report['sql_routed_question_count']);
+        $this->assertSame(10, $report['positive_question_count']);
+        $this->assertSame(3, $report['negative_question_count']);
+        $this->assertSame([], $report['missing_query_vector_question_ids']);
+        $this->assertSame([], $report['missing_document_vector_ids']);
+        $this->assertSame(1, $report['empty_search_result_count']);
+        $this->assertSame([$abstentionId], $report['empty_search_result_question_ids']);
+        $this->assertSame(['status' => 'unknown', 'amount' => null, 'currency' => null], $report['actual_cost']);
+    }
+
+    private function runInput(array $input, string $outputName, string $expectedText, int $exitCode = 1): void
+    {
+        $this->runRaw(json_encode($input, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), $outputName, $expectedText, $exitCode);
+    }
+
+    private function runRaw(string $json, string $outputName, string $expectedText, int $exitCode = 1): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'rag-evaluation-');
+        file_put_contents($path, $json);
+
+        try {
+            $this->artisan('chatbot:rag:evaluate', ['--vectors' => $path, '--output' => $outputName])
+                ->expectsOutputToContain($expectedText)
+                ->assertExitCode($exitCode);
+        } finally {
+            unlink($path);
+        }
+    }
+
+    private function validInput(): array
+    {
+        $dataset = json_decode(File::get(base_path('docs/chatbot/rag-evaluation/dataset-v1.json')), true, flags: JSON_THROW_ON_ERROR);
+        $vectors = [];
+        foreach ($dataset['questions'] as $question) {
+            if ($question['retrieval_mode'] === 'sql') {
+                continue;
+            }
+            $documents = [];
+            foreach ($dataset['documents'] as $document) {
+                $documents[] = ['document_id' => $document['document_id'], 'vector' => [1, 0, 0]];
+            }
+            $vectors[] = ['question_id' => $question['id'], 'query' => [1, 0, 0], 'documents' => $documents];
+        }
+
+        return [
+            'model' => 'simulated-model-v1',
+            'dimension' => 3,
+            'input_format' => $dataset['embedding_input_format'],
+            'minimum_similarity' => 0.72,
+            'usage_metadata' => null,
+            'vectors' => $vectors,
+        ];
+    }
+}
