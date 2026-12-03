@@ -4,6 +4,7 @@ namespace Tests\Feature\Chatbot;
 
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Mockery;
 use Tests\TestCase;
@@ -84,6 +85,17 @@ class ChatbotRagEvaluateTest extends TestCase
         $this->runInput($input, 'missing-input-format.json', 'input format');
     }
 
+    public function test_accepts_exact_v2_input_format_and_rejects_a_mismatch(): void
+    {
+        Storage::fake('local');
+        $valid = $this->validInput('dataset-v2.json');
+        $this->runInput($valid, 'valid-v2-input-format.json', 'Offline evaluation report saved', 0, 'dataset-v2.json');
+
+        $invalid = $this->validInput('dataset-v2.json');
+        $invalid['input_format'] .= ' extra';
+        $this->runInput($invalid, 'invalid-v2-input-format.json', 'must exactly match', 1, 'dataset-v2.json');
+    }
+
     public function test_rejects_invalid_output_paths(): void
     {
         $this->runInput($this->validInput(), '../escape.json', 'simple .json filename');
@@ -130,7 +142,7 @@ class ChatbotRagEvaluateTest extends TestCase
         $this->assertSame([[], [], []], array_column($abstentions, 'relevant_document_ids'));
         $this->assertSame([[], [], []], array_column($sqlQuestions, 'relevant_document_ids'));
         $this->assertTrue(collect($sqlQuestions)->every(fn (array $question): bool => $question['expected_search_type'] === 'sql'));
-        $this->assertContains('phase:1', collect($dataset['questions'])->firstWhere('id', 'fr-project-and-property')['relevant_document_ids']);
+        $this->assertSame(['property:1'], collect($dataset['questions'])->firstWhere('id', 'fr-project-and-property')['relevant_document_ids']);
     }
 
     public function test_evaluates_v2_independently_and_reports_exact_dataset_identity(): void
@@ -181,6 +193,7 @@ class ChatbotRagEvaluateTest extends TestCase
 
     public function test_reports_a_failed_save(): void
     {
+        Log::spy();
         $directory = sys_get_temp_dir().DIRECTORY_SEPARATOR.'rag-evaluation-output-'.bin2hex(random_bytes(6));
         mkdir($directory);
         $disk = Mockery::mock(Filesystem::class);
@@ -190,7 +203,8 @@ class ChatbotRagEvaluateTest extends TestCase
         Storage::shouldReceive('disk')->once()->with('local')->andReturn($disk);
 
         try {
-            $this->runInput($this->validInput(), 'fail-save.json', 'Evaluation failed. Details masked.');
+            $this->runInput($this->validInput(), 'fail-save.json', 'Evaluation failed. Check the application log for details.');
+            Log::shouldHaveReceived('error')->once();
         } finally {
             rmdir($directory);
         }

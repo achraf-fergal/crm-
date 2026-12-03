@@ -144,6 +144,38 @@ class SemanticRetrievalEvaluatorTest extends TestCase
         }
     }
 
+    public function test_rejects_invalid_duplicate_and_non_vector_relevance_labels(): void
+    {
+        $evaluator = new SemanticRetrievalEvaluator;
+        $embedding = ['model' => 'test', 'dimension' => 1, 'input_format' => 'verbatim'];
+        $cases = [
+            ['semantic', ['unknown:1'], false],
+            ['semantic', ['doc:1', 'doc:1'], false],
+            ['abstain', ['doc:1'], true],
+            ['sql', ['doc:1'], false],
+        ];
+
+        foreach ($cases as [$mode, $relevantIds, $isNegative]) {
+            $dataset = [
+                'documents' => [['document_id' => 'doc:1']],
+                'questions' => [[
+                    'id' => 'q1',
+                    'retrieval_mode' => $mode,
+                    'relevant_document_ids' => $relevantIds,
+                    'is_negative' => $isNegative,
+                ]],
+            ];
+            $rankings = $mode === 'sql' ? [] : ['q1' => []];
+
+            try {
+                $evaluator->evaluate($dataset, $rankings, $embedding);
+                $this->fail('Expected invalid relevance labels to be rejected.');
+            } catch (InvalidArgumentException) {
+                $this->assertTrue(true);
+            }
+        }
+    }
+
     public function test_rejects_inconsistent_negative_question_labels(): void
     {
         $evaluator = new SemanticRetrievalEvaluator;

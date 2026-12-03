@@ -235,8 +235,9 @@ class ChatbotRagEvaluate extends Command
 
             return self::FAILURE;
         } catch (Throwable $exception) {
-            $this->line(get_class($exception).': '.$exception->getMessage());
-            $this->error('Evaluation failed. Details masked.');
+            report($exception);
+
+            $this->error('Evaluation failed. Check the application log for details.');
 
             return self::FAILURE;
         }
@@ -281,7 +282,7 @@ class ChatbotRagEvaluate extends Command
             $documentId = $document['document_id'] ?? null;
             $documentType = $document['document_type'] ?? null;
             $content = $document['content'] ?? null;
-            if (! is_string($documentId) || ! preg_match('/\A(project|phase|property):[1-9][0-9]*\z/', $documentId, $idMatch)
+            if (! is_string($documentId) || ! preg_match('/\A(project|phase|property):([1-9][0-9]*)\z/', $documentId, $idMatch)
                 || isset($seenDocumentIds[$documentId]) || $documentType !== $idMatch[1]
                 || ! is_string($content) || trim($content) === '') {
                 throw new InvalidArgumentException('Dataset contains a malformed, duplicate, or empty document.');

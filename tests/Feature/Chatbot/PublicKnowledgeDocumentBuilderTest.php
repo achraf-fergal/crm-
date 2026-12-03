@@ -8,6 +8,7 @@ use App\Models\Property;
 use App\Models\PropertyStatus;
 use App\Models\PropertyType;
 use App\Services\Chatbot\PublicKnowledgeDocumentBuilder;
+use App\Services\Chatbot\PublicPropertySearchService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -414,6 +415,30 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
         $this->assertSame('sqlite', config('database.default'));
         $this->assertSame('sqlite', \DB::connection()->getDriverName());
         $this->assertSame(':memory:', config('database.connections.sqlite.database'));
+    }
+
+    public function test_boolean_spellings_are_consistent_in_builder_metadata_and_sql_search(): void
+    {
+        $cases = [
+            [true, true], [false, false], [1, true], [0, false],
+            ['1', true], ['0', false], ['true', true], ['false', false],
+            ['TRUE', true], ['False', false], ['oui', true], ['non', false],
+            ['OUI', true], ['NON', false], ['yes', true], ['no', false],
+            ['YES', true], ['No', false],
+        ];
+
+        foreach ($cases as [$storedValue, $expected]) {
+            $property = $this->property([], ['Balcon' => 'boolean'], ['Balcon' => $storedValue]);
+            $document = $this->propertyDocument($property);
+
+            $this->assertSame($expected, $document['metadata']['boolean_characteristics']['Balcon']);
+
+            $result = collect(app(PublicPropertySearchService::class)->search(['search' => $property->reference, 'balcony' => $expected]))
+                ->firstWhere('reference', $property->reference);
+
+            $this->assertNotNull($result, 'Stored boolean '.var_export($storedValue, true).' was not returned by SQL search.');
+            $this->assertSame($expected, $result['balcony']);
+        }
     }
 
     /** @return array<string, mixed> */

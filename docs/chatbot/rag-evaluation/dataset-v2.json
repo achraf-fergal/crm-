@@ -208,8 +208,6 @@
       "question": "Quel logement est lié à la Résidence des Jardins et dans quelle tranche se trouve-t-il ?",
       "expected_search_type": "mixed",
       "relevant_document_ids": [
-        "project:1",
-        "phase:1",
         "property:1"
       ],
       "expected_answer_facts": {

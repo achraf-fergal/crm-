@@ -3,9 +3,10 @@
 namespace App\Services\Chatbot;
 
 use App\Models\Property;
+use App\Support\BooleanValueParser;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class PublicPropertySearchService
@@ -51,14 +52,12 @@ class PublicPropertySearchService
 
         if (filled($criteria['city'] ?? null)) {
             $city = trim($criteria['city']);
-            $query->whereHas('phase.project', fn (Builder $project) =>
-                $project->where('city', 'like', '%'.$city.'%'));
+            $query->whereHas('phase.project', fn (Builder $project) => $project->where('city', 'like', '%'.$city.'%'));
         }
 
         if (filled($criteria['property_type'] ?? null)) {
             $type = trim($criteria['property_type']);
-            $query->whereHas('propertyType', fn (Builder $propertyType) =>
-                $propertyType->where('name', 'like', '%'.$type.'%'));
+            $query->whereHas('propertyType', fn (Builder $propertyType) => $propertyType->where('name', 'like', '%'.$type.'%'));
         }
 
         if (filled($criteria['search'] ?? null)) {
@@ -93,9 +92,9 @@ class PublicPropertySearchService
             if (! isset($criteria[$key])) {
                 continue;
             }
-        
+
             $surface = $criteria[$key];
-        
+
             $query->where(
                 function (Builder $surfaceQuery) use (
                     $operator,
@@ -116,7 +115,7 @@ class PublicPropertySearchService
                                     $surface
                                 );
                         });
-        
+
                     // Otherwise use the main property surface.
                     $surfaceQuery->orWhere(
                         function (Builder $main) use (
@@ -144,15 +143,14 @@ class PublicPropertySearchService
             'balcony',
             'min_terrace_surface',
         ];
-        
+
         $requiresDynamicFiltering = collect($dynamicCriteria)->contains(
-            fn (string $key): bool =>
-                array_key_exists($key, $criteria)
+            fn (string $key): bool => array_key_exists($key, $criteria)
                 && $criteria[$key] !== null
         );
-        
+
         $matches = collect();
-        
+
         if (! $requiresDynamicFiltering) {
             // SQL can handle the complete search without scanning extra records.
             $matches = $query
@@ -169,9 +167,9 @@ class PublicPropertySearchService
                     (int) config('chatbot.property_search.batch_size', 200)
                 )
             );
-        
+
             $offset = 0;
-        
+
             while ($matches->count() < $limit) {
                 $batch = (clone $query)
                     ->orderBy('price')
@@ -179,42 +177,41 @@ class PublicPropertySearchService
                     ->offset($offset)
                     ->limit($batchSize)
                     ->get();
-        
+
                 if ($batch->isEmpty()) {
                     break;
                 }
-        
+
                 $offset += $batch->count();
-        
+
                 $remaining = $limit - $matches->count();
-        
+
                 $batchMatches = $batch
                     ->filter(
-                        fn (Property $property): bool =>
-                            $this->matchesDynamicCriteria($property, $criteria)
+                        fn (Property $property): bool => $this->matchesDynamicCriteria($property, $criteria)
                     )
                     ->take($remaining);
-        
+
                 $matches = $matches->concat($batchMatches);
-        
+
                 if ($batch->count() < $batchSize) {
                     break;
                 }
             }
         }
-        
+
         $matches = $matches
             ->take($limit)
             ->values();
 
         // Recheck publication and availability immediately before exposing details.
         $publicIds = Property::query()
-        ->published()
-        ->available()
-        ->whereKey($matches->pluck('id')->all())
-        ->pluck('id')
-        ->map(fn ($id): int => (int) $id)
-        ->all();
+            ->published()
+            ->available()
+            ->whereKey($matches->pluck('id')->all())
+            ->pluck('id')
+            ->map(fn ($id): int => (int) $id)
+            ->all();
 
         $matches = $matches->whereIn('id', $publicIds)->values();
         $urls = $this->publicUrlsFor($matches->all());
@@ -225,7 +222,7 @@ class PublicPropertySearchService
     }
 
     /** @param array<string, mixed> $criteria
-     *  @return array<string, mixed>
+     * @return array<string, mixed>
      */
     public function validateCriteria(array $criteria): array
     {
@@ -322,18 +319,20 @@ class PublicPropertySearchService
 
         return true;
     }
+
     private function effectiveSurface(Property $property): ?float
     {
         $habitableSurface = $this->numericValue(
             $property->surface_habitable
         );
-    
+
         if ($habitableSurface !== null && $habitableSurface > 0) {
             return $habitableSurface;
         }
-    
+
         return $this->numericValue($property->surface);
     }
+
     private function dynamicValue(Property $property, string $key): mixed
     {
         $fields = $property->dynamic_fields;
@@ -363,32 +362,17 @@ class PublicPropertySearchService
         }
 
         $number = (float) $value;
+
         return is_finite($number) ? $number : null;
     }
 
     private function booleanValue(mixed $value): ?bool
     {
-        if (is_bool($value)) {
-            return $value;
-        }
-
-        if ($value === 1 || $value === 0) {
-            return (bool) $value;
-        }
-
-        if (is_string($value)) {
-            return match (Str::lower(trim($value))) {
-                'true', '1', 'oui', 'yes' => true,
-                'false', '0', 'non', 'no' => false,
-                default => null,
-            };
-        }
-
-        return null;
+        return BooleanValueParser::parse($value);
     }
 
     /** @param array<int, Property> $properties
-     *  @return array<int, string|null>
+     * @return array<int, string|null>
      */
     private function publicUrlsFor(array $properties): array
     {
@@ -412,15 +396,13 @@ class PublicPropertySearchService
             $sameReference = $published->where('reference', $property->reference);
 
             if ($connection?->public_id) {
-                $sameContextCount = $published->filter(fn (Property $candidate): bool =>
-                    (int) $candidate->maquette_api_connection_id === (int) $connection->id
+                $sameContextCount = $published->filter(fn (Property $candidate): bool => (int) $candidate->maquette_api_connection_id === (int) $connection->id
                     && ($candidate->reference === $property->reference
                         || $candidate->maquette_reference === $property->reference))->count();
                 $params = ['reference' => $property->reference, 'connection' => $connection->public_id];
                 $safe = $sameContextCount === 1;
             } elseif ($projectReference) {
-                $sameContextCount = $sameReference->filter(fn (Property $candidate): bool =>
-                    $candidate->phase?->project?->reference === $projectReference)->count();
+                $sameContextCount = $sameReference->filter(fn (Property $candidate): bool => $candidate->phase?->project?->reference === $projectReference)->count();
                 $params = ['reference' => $property->reference, 'project' => $projectReference];
                 $safe = $sameContextCount === 1;
             } else {
@@ -466,5 +448,4 @@ class PublicPropertySearchService
             'url' => $url,
         ];
     }
-
 }

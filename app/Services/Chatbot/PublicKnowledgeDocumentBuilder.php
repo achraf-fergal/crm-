@@ -5,6 +5,7 @@ namespace App\Services\Chatbot;
 use App\Models\Phase;
 use App\Models\Project;
 use App\Models\Property;
+use App\Support\BooleanValueParser;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
@@ -331,19 +332,7 @@ class PublicKnowledgeDocumentBuilder
 
     private function booleanValue(mixed $value): ?bool
     {
-        if (is_bool($value)) {
-            return $value;
-        }
-
-        if ($value === 1 || $value === '1' || $value === 'true') {
-            return true;
-        }
-
-        if ($value === 0 || $value === '0' || $value === 'false') {
-            return false;
-        }
-
-        return null;
+        return BooleanValueParser::parse($value);
     }
 
     /** @param array<int, string> $lines */
