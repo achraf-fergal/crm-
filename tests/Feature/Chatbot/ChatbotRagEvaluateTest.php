@@ -101,13 +101,19 @@ class ChatbotRagEvaluateTest extends TestCase
 
     public function test_reports_a_failed_save(): void
     {
+        $directory = sys_get_temp_dir().DIRECTORY_SEPARATOR.'rag-evaluation-output-'.bin2hex(random_bytes(6));
+        mkdir($directory);
         $disk = Mockery::mock(Filesystem::class);
         $disk->shouldReceive('makeDirectory')->once()->with('chatbot-rag-evaluations');
         $disk->shouldReceive('exists')->once()->with('chatbot-rag-evaluations/fail-save.json')->andReturn(false);
-        $disk->shouldReceive('put')->once()->withArgs(fn (string $path, string $contents): bool => $path === 'chatbot-rag-evaluations/fail-save.json' && $contents !== '')->andReturn(false);
+        $disk->shouldReceive('path')->once()->with('chatbot-rag-evaluations/fail-save.json')->andReturn($directory);
         Storage::shouldReceive('disk')->once()->with('local')->andReturn($disk);
 
-        $this->runInput($this->validInput(), 'fail-save.json', 'Evaluation failed. Details masked.');
+        try {
+            $this->runInput($this->validInput(), 'fail-save.json', 'Evaluation failed. Details masked.');
+        } finally {
+            rmdir($directory);
+        }
     }
 
     public function test_saves_a_report_and_verifies_its_integrity_hashes(): void

@@ -15,7 +15,7 @@ class ChatbotRagEvaluate extends Command
 {
     protected $signature = 'chatbot:rag:evaluate
         {--vectors= : JSON file containing precomputed query/document vectors}
-        {--output= : Report path relative to storage/app/private/chatbot-rag-evaluations}';
+        {--output= : Simple .json filename only; no directory path is allowed}';
 
     protected $description = 'Evaluate the versioned public RAG retrieval dataset offline.';
 
@@ -179,8 +179,19 @@ class ChatbotRagEvaluate extends Command
                 throw new InvalidArgumentException('Report path already exists; choose a new filename to preserve previous reports.');
             }
             $reportJson = json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
-            $written = $disk->put($outputPath, $reportJson);
-            if ($written !== true && $written !== strlen($reportJson)) {
+            $absoluteOutputPath = $disk->path($outputPath);
+            $stream = @fopen($absoluteOutputPath, 'xb');
+            if (! is_resource($stream)) {
+                throw new RuntimeException('Report write did not complete.');
+            }
+            try {
+                $written = @fwrite($stream, $reportJson);
+                $flushed = @fflush($stream);
+            } finally {
+                fclose($stream);
+            }
+            if ($written !== strlen($reportJson) || ! $flushed) {
+                @unlink($absoluteOutputPath);
                 throw new RuntimeException('Report write did not complete.');
             }
             $savedReport = $disk->get($outputPath);

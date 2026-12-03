@@ -1,4 +1,4 @@
-# Offline public RAG evaluation (Phase 3A.1)
+# Offline public RAG evaluation (Phase 3A.2)
 
 This framework measures semantic ranking only. It does not call an embedding provider, read or write SQLite, connect to PostgreSQL/Supabase, or change production retrieval. The current database remains the source of truth.
 
@@ -35,8 +35,10 @@ Prepare a local JSON file (no provider call is made by the command):
 Include exactly one vector record for every `semantic` or `abstain` question, and exactly one vector for every corpus document in each record. SQL-routed questions must not have vector records. Missing and duplicate IDs, unknown questions/documents, incomplete document vectors, malformed/non-finite/zero vectors, and dimension mismatches fail the run; none are converted into empty search results. A completed vector ranking with no documents over the optional inclusive `minimum_similarity` threshold is an actual empty search result. Vectors may be simulated in tests. The threshold must be between -1 and 1 and is recorded in the report. Run:
 
 ```sh
-php artisan chatbot:rag:evaluate --vectors=path/to/local-vectors.json
+php artisan chatbot:rag:evaluate --vectors=path/to/local-vectors.json --output=run-20261203.json
 ```
+
+`--output` accepts a simple `.json` filename only; directory paths are rejected. Without it, the command chooses a timestamped filename.
 
 The JSON report is written under `storage/app/private/chatbot-rag-evaluations/`. Reports include dataset/corpus versions and SHA-256 fingerprints, the vector-input fingerprint, model, dimension, verbatim input-format declaration, evaluation timestamp, total/semantic/SQL/positive/negative query counts, explicit missing-vector lists (empty for a successful strict run), empty retrieval result IDs, metrics, cosine scores/rankings, usage metadata and an explicit `actual_cost.status: unknown`. Existing report names are never replaced; stored JSON is read back and integrity-checked. No cost estimate is represented as a real charge.
 
