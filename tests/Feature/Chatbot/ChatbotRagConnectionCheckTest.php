@@ -17,8 +17,11 @@ class ChatbotRagConnectionCheckTest extends TestCase
         $this->assertSame('sqlite', config('database.default'));
         $this->assertSame('pgsql', config('database.connections.pgsql_rag.driver'));
         $this->assertSame('require', config('database.connections.pgsql_rag.sslmode'));
-        $this->assertSame('chatbot,public,extensions', config('database.connections.pgsql_rag.search_path'));
+        $this->assertSame('public,chatbot,extensions', config('database.connections.pgsql_rag.search_path'));
         $this->assertNull(config('database.connections.pgsql_rag.url'));
+        $this->assertSame('pgsql_rag_runtime', config('chatbot-rag.runtime_connection'));
+        $this->assertSame('pgsql', config('database.connections.pgsql_rag_runtime.driver'));
+        $this->assertNull(config('database.connections.pgsql_rag_runtime.url'));
     }
 
     public function test_missing_rag_configuration_fails_without_connecting(): void

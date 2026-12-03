@@ -115,6 +115,21 @@ return [
             'sslmode' => env('RAG_DB_SSLMODE', 'require'),
         ],
 
+        'pgsql_rag_runtime' => [
+            'driver' => 'pgsql',
+            'url' => null,
+            'host' => env('RAG_RUNTIME_DB_HOST'),
+            'port' => env('RAG_RUNTIME_DB_PORT', '5432'),
+            'database' => env('RAG_RUNTIME_DB_DATABASE'),
+            'username' => env('RAG_RUNTIME_DB_USERNAME'),
+            'password' => env('RAG_RUNTIME_DB_PASSWORD'),
+            'charset' => 'utf8',
+            'prefix' => '',
+            'prefix_indexes' => true,
+            'schema' => env('RAG_DB_SCHEMA', 'chatbot'),
+            'search_path' => 'public,'.env('RAG_DB_SCHEMA', 'chatbot').',extensions',
+            'sslmode' => env('RAG_RUNTIME_DB_SSLMODE', 'require'),
+        ],
         'sqlsrv' => [
             'driver' => 'sqlsrv',
             'url' => env('DB_URL'),
