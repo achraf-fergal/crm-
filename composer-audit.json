@@ -1,0 +1,1457 @@
+{
+    "advisories": {
+        "guzzlehttp/guzzle": {
+            "0": {
+                "advisoryId": "PKSA-gcrk-3vtt-1r14",
+                "packageName": "guzzlehttp/guzzle",
+                "affectedVersions": ">=8.0.0,<8.0.1|<7.15.2",
+                "title": "Guzzle: Noncanonical host can bypass host-based checks",
+                "cve": "CVE-2026-69246",
+                "link": "https://github.com/advisories/GHSA-v5mv-p594-2x33",
+                "reportedAt": "2026-08-03T21:07:26+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-v5mv-p594-2x33"
+                    }
+                ],
+                "severity": "high"
+            },
+            "1": {
+                "advisoryId": "PKSA-cnw1-2ytm-cgr8",
+                "packageName": "guzzlehttp/guzzle",
+                "affectedVersions": ">=8.0.0,<8.0.1|<7.15.2",
+                "title": "Guzzle: Noncanonical cookie domain keeps subdomain scope",
+                "cve": "CVE-2026-69245",
+                "link": "https://github.com/advisories/GHSA-f7vp-7xgx-4w4r",
+                "reportedAt": "2026-08-03T21:05:26+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-f7vp-7xgx-4w4r"
+                    }
+                ],
+                "severity": "medium"
+            },
+            "2": {
+                "advisoryId": "PKSA-fy2t-3c5f-827y",
+                "packageName": "guzzlehttp/guzzle",
+                "affectedVersions": "<7.15.1",
+                "title": "Guzzle: URI fragments disclosed in redirect Referer headers",
+                "cve": "CVE-2026-67354",
+                "link": "https://github.com/advisories/GHSA-h95v-h523-3mw8",
+                "reportedAt": "2026-07-20T23:28:36+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-h95v-h523-3mw8"
+                    }
+                ],
+                "severity": "medium"
+            },
+            "3": {
+                "advisoryId": "PKSA-qxvb-2bpp-dnk6",
+                "packageName": "guzzlehttp/guzzle",
+                "affectedVersions": "<7.15.1",
+                "title": "Guzzle: Host-only cookie scope is not preserved",
+                "cve": "CVE-2026-67355",
+                "link": "https://github.com/advisories/GHSA-wm3w-8rrp-j577",
+                "reportedAt": "2026-07-20T23:27:49+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-wm3w-8rrp-j577"
+                    }
+                ],
+                "severity": "medium"
+            },
+            "4": {
+                "advisoryId": "PKSA-bbs6-q5q9-f3t4",
+                "packageName": "guzzlehttp/guzzle",
+                "affectedVersions": "<7.15.1",
+                "title": "Guzzle: Unbounded response cookies risk denial of service",
+                "cve": "CVE-2026-67353",
+                "link": "https://github.com/advisories/GHSA-f283-ghqc-fg79",
+                "reportedAt": "2026-07-20T23:27:02+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-f283-ghqc-fg79"
+                    }
+                ],
+                "severity": "medium"
+            },
+            "6": {
+                "advisoryId": "PKSA-pwsk-hy21-4gby",
+                "packageName": "guzzlehttp/guzzle",
+                "affectedVersions": "<7.14.2",
+                "title": "Guzzle: Proxy-Authorization headers can be sent to origin servers",
+                "cve": "CVE-2026-67339",
+                "link": "https://github.com/advisories/GHSA-94pj-82f3-465w",
+                "reportedAt": "2026-07-20T21:46:02+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-94pj-82f3-465w"
+                    }
+                ],
+                "severity": "medium"
+            }
+        },
+        "laravel/framework": [
+            {
+                "advisoryId": "PKSA-yxbx-3c9s-cjt9",
+                "packageName": "laravel/framework",
+                "affectedVersions": ">=13.0.0,<13.40.0|<12.71.0",
+                "title": "Laravel: Task Output Injection - Concurrency Process",
+                "cve": "CVE-2026-128083",
+                "link": "https://github.com/advisories/GHSA-63hm-g96r-2m2q",
+                "reportedAt": "2026-11-13T18:54:31+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-63hm-g96r-2m2q"
+                    }
+                ],
+                "severity": "low"
+            },
+            {
+                "advisoryId": "PKSA-b41t-wbzk-9q51",
+                "packageName": "laravel/framework",
+                "affectedVersions": "<10.50.4|>=11.0.0,<11.56.1|>=12.0.0,<12.68.0|>=13.0.0,<13.27.0",
+                "title": "Laravel TokenGuard authentication bypass through non-string API credentials",
+                "cve": "CVE-2026-114509",
+                "link": "https://github.com/advisories/GHSA-f9x3-7vq9-cph6",
+                "reportedAt": "2026-10-23T21:50:27+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-f9x3-7vq9-cph6"
+                    }
+                ],
+                "severity": "critical"
+            },
+            {
+                "advisoryId": "PKSA-4hy6-m98j-dz9f",
+                "packageName": "laravel/framework",
+                "affectedVersions": ">=13.0.0,<13.27.0|>=12.45.0,<12.68.0",
+                "title": "Laravel relationship inclusion can trigger unauthorized data destruction",
+                "cve": "CVE-2026-114508",
+                "link": "https://github.com/advisories/GHSA-5wcm-3v2w-8362",
+                "reportedAt": "2026-10-23T21:47:48+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-5wcm-3v2w-8362"
+                    }
+                ],
+                "severity": "medium"
+            },
+            {
+                "advisoryId": "PKSA-d5tc-s1qs-h781",
+                "packageName": "laravel/framework",
+                "affectedVersions": ">=13.0.0,<13.30.0|<12.69.0",
+                "title": "Laravel: XSS in Debug Page Information",
+                "cve": "CVE-2026-102279",
+                "link": "https://github.com/advisories/GHSA-jh5r-qr3c-85q8",
+                "reportedAt": "2026-09-29T18:24:25+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-jh5r-qr3c-85q8"
+                    }
+                ],
+                "severity": "low"
+            }
+        ],
+        "league/commonmark": [
+            {
+                "advisoryId": "PKSA-m2dq-1fhr-29b1",
+                "packageName": "league/commonmark",
+                "affectedVersions": ">=1.3.0,<=2.10.1",
+                "title": "league/commonmark: DisallowedRawHtml bypassed when a disallowed tag name ends the raw-HTML literal",
+                "cve": null,
+                "link": "https://github.com/advisories/GHSA-97jj-33gv-5xf9",
+                "reportedAt": "2026-09-30T15:36:33+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-97jj-33gv-5xf9"
+                    }
+                ],
+                "severity": "medium"
+            },
+            {
+                "advisoryId": "PKSA-m4t9-vsgq-8khn",
+                "packageName": "league/commonmark",
+                "affectedVersions": ">=2.0.0,<=2.10.1",
+                "title": "league/commonmark: Quadratic-time denial of service in the GitHub Flavored Markdown Table extension block-start scan",
+                "cve": null,
+                "link": "https://github.com/advisories/GHSA-3q6v-r5mr-hxv8",
+                "reportedAt": "2026-09-30T15:36:13+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-3q6v-r5mr-hxv8"
+                    }
+                ],
+                "severity": "high"
+            },
+            {
+                "advisoryId": "PKSA-zyf5-hrxv-hrd7",
+                "packageName": "league/commonmark",
+                "affectedVersions": ">=1.5.0,<2.10.0",
+                "title": "league/commonmark: Denial of service via distinctly-named attributes in the Attributes extension",
+                "cve": null,
+                "link": "https://github.com/advisories/GHSA-8rr7-cvq3-gmfh",
+                "reportedAt": "2026-09-01T20:28:40+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-8rr7-cvq3-gmfh"
+                    }
+                ],
+                "severity": "high"
+            },
+            {
+                "advisoryId": "PKSA-nv44-1b4d-6gjg",
+                "packageName": "league/commonmark",
+                "affectedVersions": ">=1.5.0,<2.9.1",
+                "title": "league/commonmark: Denial of service in the SmartPunct and Attributes extensions",
+                "cve": null,
+                "link": "https://github.com/advisories/GHSA-jjv6-8j6v-6j52",
+                "reportedAt": "2026-09-01T20:21:45+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-jjv6-8j6v-6j52"
+                    }
+                ],
+                "severity": "high"
+            },
+            {
+                "advisoryId": "PKSA-kr3s-894t-g5w2",
+                "packageName": "league/commonmark",
+                "affectedVersions": ">=2.7.0,<2.9.1",
+                "title": "league/commonmark XSS: `on*` event-handler filter in `AttributesExtension` bypassed with a U+000C form feed",
+                "cve": null,
+                "link": "https://github.com/advisories/GHSA-f8fg-pg57-v4j8",
+                "reportedAt": "2026-09-01T20:18:29+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-f8fg-pg57-v4j8"
+                    }
+                ],
+                "severity": "high"
+            },
+            {
+                "advisoryId": "PKSA-9q1p-3s19-bp1q",
+                "packageName": "league/commonmark",
+                "affectedVersions": ">=0.6.0,<2.9.1",
+                "title": "league/commonmark: Denial of service via crafted code fences, reference links, and emphasis delimiters",
+                "cve": null,
+                "link": "https://github.com/advisories/GHSA-j8pm-gj4c-rq4x",
+                "reportedAt": "2026-09-01T20:17:59+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-j8pm-gj4c-rq4x"
+                    }
+                ],
+                "severity": "high"
+            },
+            {
+                "advisoryId": "PKSA-5mzr-szzf-z6cn",
+                "packageName": "league/commonmark",
+                "affectedVersions": ">=2.0.0,<2.9.0",
+                "title": "league/commonmark: Denial of service via deeply nested XML output",
+                "cve": null,
+                "link": "https://github.com/advisories/GHSA-mj63-m3rc-8ppr",
+                "reportedAt": "2026-08-06T20:42:54+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-mj63-m3rc-8ppr"
+                    }
+                ],
+                "severity": "medium"
+            },
+            {
+                "advisoryId": "PKSA-cqd6-fg4n-nxpf",
+                "packageName": "league/commonmark",
+                "affectedVersions": ">=2.0.0,<2.9.0",
+                "title": "league/commonmark: Denial of service via colliding heading slugs",
+                "cve": null,
+                "link": "https://github.com/advisories/GHSA-mh25-x5hq-wrqp",
+                "reportedAt": "2026-08-06T20:41:45+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-mh25-x5hq-wrqp"
+                    }
+                ],
+                "severity": "high"
+            },
+            {
+                "advisoryId": "PKSA-1q6p-sqkj-8mmj",
+                "packageName": "league/commonmark",
+                "affectedVersions": ">=1.5.0,<2.9.0",
+                "title": "league/commonmark:  Denial of service via duplicate footnote definitions",
+                "cve": null,
+                "link": "https://github.com/advisories/GHSA-jfm3-95jq-q3rf",
+                "reportedAt": "2026-08-06T20:40:53+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-jfm3-95jq-q3rf"
+                    }
+                ],
+                "severity": "high"
+            },
+            {
+                "advisoryId": "PKSA-mc58-w91n-f5gv",
+                "packageName": "league/commonmark",
+                "affectedVersions": ">=1.5.0,<2.9.0",
+                "title": "league/commonmark: Denial of service via adjacent inline attribute blocks",
+                "cve": null,
+                "link": "https://github.com/advisories/GHSA-g2gp-3wwq-f4ph",
+                "reportedAt": "2026-08-06T20:39:52+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-g2gp-3wwq-f4ph"
+                    }
+                ],
+                "severity": "high"
+            },
+            {
+                "advisoryId": "PKSA-t21r-vtr5-3mdz",
+                "packageName": "league/commonmark",
+                "affectedVersions": ">=0.6.0,<2.9.0",
+                "title": "league/commonmark: Quadratic-time denial of service when parsing crafted Markdown",
+                "cve": "CVE-2026-71488",
+                "link": "https://github.com/advisories/GHSA-2q4p-g7hv-5rgv",
+                "reportedAt": "2026-08-06T20:37:20+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-2q4p-g7hv-5rgv"
+                    }
+                ],
+                "severity": "high"
+            },
+            {
+                "advisoryId": "PKSA-scnn-p8mm-jbft",
+                "packageName": "league/commonmark",
+                "affectedVersions": ">=1.5.0,<=2.8.3",
+                "title": "league/commonmark: AttributesExtension href/src unsafe-link filter bypass via embedded control bytes",
+                "cve": "CVE-2026-71478",
+                "link": "https://github.com/advisories/GHSA-29pj-957v-52mc",
+                "reportedAt": "2026-08-06T20:30:39+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-29pj-957v-52mc"
+                    }
+                ],
+                "severity": "medium"
+            }
+        ],
+        "league/flysystem": [
+            {
+                "advisoryId": "PKSA-w9tt-7782-78jx",
+                "packageName": "league/flysystem",
+                "affectedVersions": "<=3.35.2",
+                "title": "Flysystem: WhitespacePathNormalizer's control-character (CorruptedPathDetected) check is bypassed by malformed UTF-8 in the path, affecting every adapter",
+                "cve": "CVE-2026-102601",
+                "link": "https://github.com/advisories/GHSA-cxf4-7mrp-vvpr",
+                "reportedAt": "2026-09-29T18:10:14+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-cxf4-7mrp-vvpr"
+                    }
+                ],
+                "severity": "low"
+            }
+        ],
+        "phpoffice/phpspreadsheet": [
+            {
+                "advisoryId": "PKSA-r15m-kszr-8n8q",
+                "packageName": "phpoffice/phpspreadsheet",
+                "affectedVersions": "<=1.30.6|>=2.0.0,<=2.1.18|>=2.2.0,<=2.4.7|>=3.3.0,<=3.10.7|>=4.0.0,<=5.9.0",
+                "title": "PhpSpreadsheet: SSRF whitelist bypass via unre-validated HTTP redirect in Drawing::setPath external image loading",
+                "cve": "CVE-2026-108360",
+                "link": "https://github.com/advisories/GHSA-2phh-27fw-q4gc",
+                "reportedAt": "2026-10-27T15:38:39+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-2phh-27fw-q4gc"
+                    }
+                ],
+                "severity": "medium"
+            },
+            {
+                "advisoryId": "PKSA-dxd5-wy68-pq29",
+                "packageName": "phpoffice/phpspreadsheet",
+                "affectedVersions": "<=1.30.6|>=2.0.0,<=2.1.18|>=2.2.0,<=2.4.7|>=3.3.0,<=3.10.7|>=4.0.0,<=5.9.0",
+                "title": "PhpSpreadsheet ODS Reader: Unbounded number-rows-repeated → CPU & Memory Exhaustion (DoS)",
+                "cve": "CVE-2026-108359",
+                "link": "https://github.com/advisories/GHSA-j2w7-387v-m2rq",
+                "reportedAt": "2026-10-27T15:38:33+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-j2w7-387v-m2rq"
+                    }
+                ],
+                "severity": "high"
+            },
+            {
+                "advisoryId": "PKSA-96jv-mtjg-g2v8",
+                "packageName": "phpoffice/phpspreadsheet",
+                "affectedVersions": "<=1.30.6|>=2.0.0,<=2.1.18|>=2.2.0,<=2.4.7|>=3.3.0,<=3.10.7|>=4.0.0,<=5.9.0",
+                "title": "PhpSpreadsheet: XmlScanner Bypass via ISO-2022 Escape Sequences Allows XXE and Denial of Service",
+                "cve": "CVE-2026-108358",
+                "link": "https://github.com/advisories/GHSA-3x94-m842-937c",
+                "reportedAt": "2026-10-27T15:38:28+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-3x94-m842-937c"
+                    }
+                ],
+                "severity": "high"
+            },
+            {
+                "advisoryId": "PKSA-zb3c-6qhx-m249",
+                "packageName": "phpoffice/phpspreadsheet",
+                "affectedVersions": ">=3.3.0,<=3.10.7|>=4.0.0,<=5.9.0",
+                "title": "PhpSpreadsheet: XmlScanner Bypass via Double-Encoded unentity() TOCTOU Allows XXE and Denial of Service",
+                "cve": "CVE-2026-108357",
+                "link": "https://github.com/advisories/GHSA-rxj4-h86g-25gc",
+                "reportedAt": "2026-10-27T15:38:22+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-rxj4-h86g-25gc"
+                    }
+                ],
+                "severity": "high"
+            }
+        ],
+        "spomky-labs/cbor-php": [
+            {
+                "advisoryId": "PKSA-jy43-r7wq-rrvj",
+                "packageName": "spomky-labs/cbor-php",
+                "affectedVersions": "<3.3.5",
+                "title": "Denial of service and error-contract escapes when decoding hostile CBOR (quadratic map normalize, tag 4/5 key memory exhaustion, bignum base conversion, ValueError/RuntimeException from decode)",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/cbor-php/security/advisories/GHSA-jfrf-557c-963v",
+                "reportedAt": "2026-09-10T08:30:21+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/cbor-php/GHSA-jfrf-557c-963v.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-nf11-tzdy-csc5",
+                "packageName": "spomky-labs/cbor-php",
+                "affectedVersions": "<3.3.4",
+                "title": "Hostile input raises exceptions outside the documented error contract (64-bit headers, assert() used as validation)",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/cbor-php/security/advisories/GHSA-pjwm-422x-vvh5",
+                "reportedAt": "2026-08-31T18:59:25+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/cbor-php/GHSA-pjwm-422x-vvh5.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-92zd-2szp-yd79",
+                "packageName": "spomky-labs/cbor-php",
+                "affectedVersions": "<3.3.4",
+                "title": "Map keys are stored as native PHP array offsets, causing an uncaught TypeError and silent key collisions",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/cbor-php/security/advisories/GHSA-388j-mw2g-rx5f",
+                "reportedAt": "2026-08-31T18:59:12+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/cbor-php/GHSA-388j-mw2g-rx5f.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-cqwb-x2mv-br99",
+                "packageName": "spomky-labs/cbor-php",
+                "affectedVersions": "<3.3.4",
+                "title": "Unbounded exponent in BigFloat and DecimalFraction tags allows uncatchable memory exhaustion",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/cbor-php/security/advisories/GHSA-pf28-pvhp-7mm5",
+                "reportedAt": "2026-08-31T18:59:08+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/cbor-php/GHSA-pf28-pvhp-7mm5.yaml"
+                    }
+                ],
+                "severity": null
+            }
+        ],
+        "spomky-labs/pki-framework": [
+            {
+                "advisoryId": "PKSA-qz4d-2sqn-xnx1",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "Comparing a multi-valued RDN re-encodes and re-parses both names, so a 14 KB certificate costs 0.3 s per name comparison",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-894f-9q28-7w2x",
+                "reportedAt": "2026-09-08T05:58:45+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-894f-9q28-7w2x.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-j78x-bbgt-7dfv",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "PEM_REGEX backtracks cubically, so 4 KB of text costs more CPU than parsing thousands of real certificates",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-x673-qv99-7268",
+                "reportedAt": "2026-09-08T05:58:42+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-x673-qv99-7268.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-74bq-dbsv-yp32",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "An unsupported critical extension in an attribute certificate is ignored, so the issuer's restrictions are silently discarded",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-6pj8-5pjp-gj6w",
+                "reportedAt": "2026-09-08T05:58:33+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-6pj8-5pjp-gj6w.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-hh72-nt3p-hqck",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "The certificate policy tree grows multiplicatively per certificate, so a signed chain from a delegated sub-CA exhausts memory",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-34rx-vp5j-q2wr",
+                "reportedAt": "2026-09-08T05:46:49+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-34rx-vp5j-q2wr.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-bj3k-h5z5-tvfw",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "ECDSA signature values are re-encoded before verification, so one certificate has an unlimited supply of accepted byte encodings",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-mx53-vr97-rxr2",
+                "reportedAt": "2026-09-08T05:46:40+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-mx53-vr97-rxr2.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-ncw3-rqxv-cmqp",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "Attribute certificate signatures are exempt from the configured signature algorithm and RSA key size policy",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-85g4-f9rx-c6ww",
+                "reportedAt": "2026-09-08T05:46:17+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-85g4-f9rx-c6ww.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-hz9x-zf4z-41zg",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "A few kilobytes of crafted DER cost minutes of CPU: unbounded quadratic accumulation in tag numbers, OID sub-identifiers and REAL mantissas",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-v473-mx2x-xqpv",
+                "reportedAt": "2026-09-08T05:36:24+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-v473-mx2x-xqpv.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-3k36-7sgf-2j1h",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "The MAX_PATHS bound never fires when no path reaches a trust anchor, so 7 KB of certificates costs minutes of CPU",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-rfxw-c9pp-xvfw",
+                "reportedAt": "2026-09-08T05:31:02+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-rfxw-c9pp-xvfw.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-k38w-253z-y23x",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "iPAddress GeneralNames silently encode a different address, turning an IPv6 name constraint into a wildcard IPv4 constraint",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-6chf-2x6r-fjhg",
+                "reportedAt": "2026-09-08T05:30:53+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-6chf-2x6r-fjhg.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-cxq1-7yc3-35nm",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "Name constraints are evaded by names the matcher does not canonicalise: a trailing dot, and URIs PHP parses differently from browsers",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-mh5j-7xj5-9h45",
+                "reportedAt": "2026-09-08T05:30:44+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-mh5j-7xj5-9h45.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-7876-kkht-w93s",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "Distinguished name comparison is defeated by the ASN.1 string type and by invisible characters, and made to collide by lossy transcoding",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-2rhj-2r69-j232",
+                "reportedAt": "2026-09-08T05:30:19+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-2rhj-2r69-j232.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-cdnr-zkdb-szxk",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "A second [3] extensions element in tbsCertificate silently replaces the first, hiding basicConstraints and keyUsage",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-9hcj-84c7-2pj8",
+                "reportedAt": "2026-09-08T05:30:11+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-9hcj-84c7-2pj8.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-cn74-5mmr-kbwj",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "KeyUsage and reasonFlags bits are read from the wrong end of an over-long BIT STRING, so keyCertSign can be forged",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-gjx8-fvx6-qg7q",
+                "reportedAt": "2026-09-08T05:29:58+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-gjx8-fvx6-qg7q.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-sdtj-3ybs-8qds",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "No syntax validation on dNSName / rfc822Name allows embedded NUL bytes in subjectAltName",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-6q28-45jq-2628",
+                "reportedAt": "2026-09-07T21:25:24+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-6q28-45jq-2628.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-sh22-rchv-256h",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "Duplicate certificate extensions are silently merged, last occurrence wins",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-wc4q-rp39-hwpf",
+                "reportedAt": "2026-09-07T21:25:21+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-wc4q-rp39-hwpf.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-vkcf-kt71-r3mr",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "UTCTime two-digit years 50-69 are decoded with the wrong century, so expired certificates can be seen as valid",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-j49g-8r6c-p7w2",
+                "reportedAt": "2026-09-07T21:25:15+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-j49g-8r6c-p7w2.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-371z-bxbd-7k8g",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "Certificate serial numbers default to 0 and withRandomSerialNumber() yields under 64 bits of entropy",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-8qrh-8g3j-pxvv",
+                "reportedAt": "2026-09-07T21:17:22+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-8qrh-8g3j-pxvv.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-fbxf-rqk7-hwmk",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "MD4, MD5 and SHA-1 certificate signatures are accepted with no way to restrict the algorithm set",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-5gp6-jr6q-ffx7",
+                "reportedAt": "2026-09-07T21:06:44+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-5gp6-jr6q-ffx7.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-nf6j-vdvf-v8vb",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "Malformed ASN.1 input raises a TypeError that escapes catch(Exception), crashing the caller",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-jj8p-rwmj-6rjj",
+                "reportedAt": "2026-09-07T21:06:09+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-jj8p-rwmj-6rjj.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-jwdx-f1bs-4j5r",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "Signature is verified over a re-encoded TBSCertificate, making certificates malleable",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-f28f-xc9q-m482",
+                "reportedAt": "2026-09-07T20:48:23+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-f28f-xc9q-m482.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-f6p8-f4dm-swn4",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "Missing loop detection in CertificationPathBuilder allows memory exhaustion with two crafted certificates",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-c67f-8q64-6hxh",
+                "reportedAt": "2026-09-07T20:34:54+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-c67f-8q64-6hxh.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-rc8n-37yg-d17w",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "CertificationPath::validate() silently treats the first certificate of the chain as the trust anchor",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-mxjh-6r54-88x9",
+                "reportedAt": "2026-09-07T20:26:55+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-mxjh-6r54-88x9.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-vn5k-bk44-86fg",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "X.509 v1/v2 certificates are accepted as intermediate CAs without any basicConstraints check",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-vw7q-hxmh-m835",
+                "reportedAt": "2026-09-07T20:26:31+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-vw7q-hxmh-m835.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-1syt-87gb-gmwr",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "Name constraints are never enforced during certification path validation",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-3p3r-m556-g5px",
+                "reportedAt": "2026-09-07T20:09:59+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-3p3r-m556-g5px.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-z3d4-bmy9-h7cg",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "TBSCertificate::fromCSR() copies attacker-controlled extensions, allowing a requester to obtain a CA certificate",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-5474-45mw-c3xq",
+                "reportedAt": "2026-09-07T20:04:42+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-5474-45mw-c3xq.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-fv5q-2gfz-mq1n",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "Unrecognized critical certificate extensions are silently ignored during path validation",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-v76j-9ghr-85fr",
+                "reportedAt": "2026-09-07T20:03:46+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-v76j-9ghr-85fr.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-2pdq-p3wk-d4bg",
+                "packageName": "spomky-labs/pki-framework",
+                "affectedVersions": "<1.6.2",
+                "title": "Unbounded recursion in the ASN.1/DER decoder causes a stack-exhaustion crash (SIGSEGV)",
+                "cve": null,
+                "link": "https://github.com/Spomky-Labs/pki-framework/security/advisories/GHSA-xjj7-24gw-437v",
+                "reportedAt": "2026-09-07T19:53:44+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "spomky-labs/pki-framework/GHSA-xjj7-24gw-437v.yaml"
+                    }
+                ],
+                "severity": null
+            }
+        ],
+        "symfony/http-foundation": [
+            {
+                "advisoryId": "PKSA-nxjs-s6hn-vb6m",
+                "packageName": "symfony/http-foundation",
+                "affectedVersions": ">=7.2.0,<7.3.0|>=7.3.0,<7.4.0|>=7.4.0,<7.4.23|>=8.0.0,<8.1.0|>=8.1.0,<8.1.11",
+                "title": "The \"private_ranges\" Trusted Proxies Shortcut Trusts Clients Presenting an IPv4-Mapped, 6to4, Teredo or NAT64 Address as Reverse Proxies",
+                "cve": "CVE-2026-121619",
+                "link": "https://github.com/symfony/symfony/security/advisories/GHSA-xg2q-4rrq-657q",
+                "reportedAt": "2026-11-04T11:26:51+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "symfony/http-foundation/CVE-2026-121619.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-7b9s-mkdg-qfhs",
+                "packageName": "symfony/http-foundation",
+                "affectedVersions": ">=2.0.0,<3.0.0|>=3.0.0,<4.0.0|>=4.0.0,<5.0.0|>=5.0.0,<5.1.0|>=5.1.0,<5.2.0|>=5.2.0,<5.3.0|>=5.3.0,<5.4.0|>=5.4.0,<5.4.57|>=6.0.0,<6.1.0|>=6.1.0,<6.2.0|>=6.2.0,<6.3.0|>=6.3.0,<6.4.0|>=6.4.0,<6.4.50|>=7.0.0,<7.1.0|>=7.1.0,<7.2.0|>=7.2.0,<7.3.0|>=7.3.0,<7.4.0|>=7.4.0,<7.4.23|>=8.0.0,<8.1.0|>=8.1.0,<8.1.11",
+                "title": "CVE-2026-133748: NoPrivateNetworkHttpClient With Custom Subnets Lets IPv4-Mapped Addresses Through",
+                "cve": "CVE-2026-133748",
+                "link": "https://symfony.com/cve-2026-133748",
+                "reportedAt": "2026-11-04T11:23:22+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "symfony/http-foundation/CVE-2026-133748.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-qgp8-6q73-5w6n",
+                "packageName": "symfony/http-foundation",
+                "affectedVersions": ">=2.0.0,<2.1.0|>=2.1.0,<2.2.0|>=2.2.0,<2.3.0|>=2.3.0,<2.4.0|>=2.4.0,<2.5.0|>=2.5.0,<2.6.0|>=2.6.0,<2.7.0|>=2.7.0,<2.8.0|>=2.8.0,<3.0.0|>=3.0.0,<3.1.0|>=3.1.0,<3.2.0|>=3.2.0,<3.3.0|>=3.3.0,<3.4.0|>=3.4.0,<4.0.0|>=4.0.0,<4.1.0|>=4.1.0,<4.2.0|>=4.2.0,<4.3.0|>=4.3.0,<4.4.0|>=4.4.0,<5.0.0|>=5.0.0,<5.1.0|>=5.1.0,<5.2.0|>=5.2.0,<5.3.0|>=5.3.0,<5.4.0|>=5.4.0,<5.4.56|>=6.0.0,<6.1.0|>=6.1.0,<6.2.0|>=6.2.0,<6.3.0|>=6.3.0,<6.4.0|>=6.4.0,<6.4.50|>=7.0.0,<7.1.0|>=7.1.0,<7.2.0|>=7.2.0,<7.3.0|>=7.3.0,<7.4.0|>=7.4.0,<7.4.23|>=8.0.0,<8.1.0|>=8.1.0,<8.1.11",
+                "title": "CVE-2026-135802: Generated URLs Can Point to a Host Chosen by the Client",
+                "cve": "CVE-2026-135802",
+                "link": "https://symfony.com/cve-2026-135802",
+                "reportedAt": "2026-11-04T10:45:07+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "symfony/http-foundation/CVE-2026-135802.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-mfk7-7n9q-vfyt",
+                "packageName": "symfony/http-foundation",
+                "affectedVersions": ">=5.4.50,<5.4.56|>=6.4.29,<6.4.50|>=7.3.7,<7.4.0|>=7.4.0,<7.4.23|>=8.0.0,<8.1.0|>=8.1.0,<8.1.11",
+                "title": "CVE-2026-135801: Path Rules Enforced in Front of PHP Can Be Bypassed by Appending the Path to the Script Name",
+                "cve": "CVE-2026-135801",
+                "link": "https://symfony.com/cve-2026-135801",
+                "reportedAt": "2026-11-04T10:45:07+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "symfony/http-foundation/CVE-2026-135801.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-24ph-xkrh-y79j",
+                "packageName": "symfony/http-foundation",
+                "affectedVersions": ">=2.0.0,<3.0.0|>=3.0.0,<4.0.0|>=4.0.0,<5.0.0|>=5.0.0,<5.1.0|>=5.1.0,<5.2.0|>=5.2.0,<5.3.0|>=5.3.0,<5.4.0|>=5.4.0,<5.4.56|>=6.0.0,<6.1.0|>=6.1.0,<6.2.0|>=6.2.0,<6.3.0|>=6.3.0,<6.4.0|>=6.4.0,<6.4.50|>=7.0.0,<7.1.0|>=7.1.0,<7.2.0|>=7.2.0,<7.3.0|>=7.3.0,<7.4.0|>=7.4.0,<7.4.23|>=8.0.0,<8.1.0|>=8.1.0,<8.1.11",
+                "title": "CVE-2026-118514: HEAD Requests Bypass the methods Option of security.access_control Rules and Firewalls: Incomplete Fix for CVE-2026-45075",
+                "cve": "CVE-2026-118514",
+                "link": "https://symfony.com/cve-2026-118514",
+                "reportedAt": "2026-11-04T10:45:07+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "symfony/http-foundation/CVE-2026-118514.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-xmwy-rmx5-m7h4",
+                "packageName": "symfony/http-foundation",
+                "affectedVersions": ">=5.4.1,<5.4.54|>=6.0.1,<6.1.0|>=6.1.0,<6.2.0|>=6.2.0,<6.3.0|>=6.3.0,<6.4.0|>=6.4.0,<6.4.46|>=7.0.0,<7.1.0|>=7.1.0,<7.2.0|>=7.2.0,<7.3.0|>=7.3.0,<7.4.0|>=7.4.0,<7.4.19|>=8.0.0,<8.1.0|>=8.1.0,<8.1.7",
+                "title": "CVE-2026-108082: ReDoS in HeaderUtils::split() Reachable Through the Cache-Control Request Header",
+                "cve": "CVE-2026-108082",
+                "link": "https://symfony.com/cve-2026-108082",
+                "reportedAt": "2026-09-15T08:00:00+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-r925-mgvr-h9cc"
+                    },
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "symfony/http-foundation/CVE-2026-108082.yaml"
+                    }
+                ],
+                "severity": "high"
+            }
+        ],
+        "symfony/http-kernel": [
+            {
+                "advisoryId": "PKSA-k1tg-4k6j-w4xf",
+                "packageName": "symfony/http-kernel",
+                "affectedVersions": ">=2.0.0,<3.0.0|>=3.0.0,<4.0.0|>=4.0.0,<5.0.0|>=5.0.0,<5.1.0|>=5.1.0,<5.2.0|>=5.2.0,<5.3.0|>=5.3.0,<5.4.0|>=5.4.0,<5.4.57|>=6.0.0,<6.1.0|>=6.1.0,<6.2.0|>=6.2.0,<6.3.0|>=6.3.0,<6.4.0|>=6.4.0,<6.4.51|>=7.0.0,<7.1.0|>=7.1.0,<7.2.0|>=7.2.0,<7.3.0|>=7.3.0,<7.4.0|>=7.4.0,<7.4.24|>=8.0.0,<8.1.0|>=8.1.0,<8.1.12",
+                "title": "CVE-2026-133743: Inline Fragments Let Untrusted Forwarded Headers Change the URLs of asset() and absolute_url(): Incomplete Fix for CVE-2026-123339",
+                "cve": "CVE-2026-133743",
+                "link": "https://symfony.com/cve-2026-133743",
+                "reportedAt": "2026-11-25T09:12:09+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "symfony/http-kernel/CVE-2026-133743.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-3gxv-7xhq-mgmz",
+                "packageName": "symfony/http-kernel",
+                "affectedVersions": ">=2.8.44,<3.0.0|>=3.4.14,<4.0.0|>=4.0.14,<5.0.0|>=5.0.0,<5.1.0|>=5.1.0,<5.2.0|>=5.2.0,<5.3.0|>=5.3.0,<5.4.0|>=5.4.0,<5.4.56|>=6.0.0,<6.1.0|>=6.1.0,<6.2.0|>=6.2.0,<6.3.0|>=6.3.0,<6.4.0|>=6.4.0,<6.4.50|>=7.0.0,<7.1.0|>=7.1.0,<7.2.0|>=7.2.0,<7.3.0|>=7.3.0,<7.4.0|>=7.4.0,<7.4.23|>=8.0.0,<8.1.0|>=8.1.0,<8.1.11",
+                "title": "Inline Fragments Let Untrusted Forwarded Headers Set the Host, Scheme and Port of the URLs Generated for the Main Request",
+                "cve": "CVE-2026-123339",
+                "link": "https://github.com/symfony/symfony/security/advisories/GHSA-wg5q-m2ww-f3c9",
+                "reportedAt": "2026-11-04T10:45:07+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "symfony/http-kernel/CVE-2026-123339.yaml"
+                    }
+                ],
+                "severity": null
+            }
+        ],
+        "symfony/mailer": [
+            {
+                "advisoryId": "PKSA-vqxj-j8fm-1q3k",
+                "packageName": "symfony/mailer",
+                "affectedVersions": ">=7.3.0,<7.4.0|>=7.4.0,<7.4.24|>=8.0.0,<8.1.0|>=8.1.0,<8.1.12",
+                "title": "CVE-2026-133751: Mailer's require_tls Can Be Bypassed by a Man in the Middle",
+                "cve": "CVE-2026-133751",
+                "link": "https://symfony.com/cve-2026-133751",
+                "reportedAt": "2026-11-25T09:22:46+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "symfony/mailer/CVE-2026-133751.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-9r8k-3vgs-8f3v",
+                "packageName": "symfony/mailer",
+                "affectedVersions": ">=7.3.0,<7.4.0|>=7.4.0,<7.4.24|>=8.0.0,<8.1.0|>=8.1.0,<8.1.12",
+                "title": "CVE-2026-133755: Mailer Trusts Replies That a Man in the Middle Injects Right After STARTTLS",
+                "cve": "CVE-2026-133755",
+                "link": "https://symfony.com/cve-2026-133755",
+                "reportedAt": "2026-11-25T09:22:46+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "symfony/mailer/CVE-2026-133755.yaml"
+                    }
+                ],
+                "severity": null
+            }
+        ],
+        "symfony/mime": [
+            {
+                "advisoryId": "PKSA-wtxr-p26d-nn42",
+                "packageName": "symfony/mime",
+                "affectedVersions": ">=2.0.0,<3.0.0|>=3.0.0,<4.0.0|>=4.0.0,<5.0.0|>=5.0.0,<5.1.0|>=5.1.0,<5.2.0|>=5.2.0,<5.3.0|>=5.3.0,<5.4.0|>=5.4.0,<5.4.55|>=6.0.0,<6.1.0|>=6.1.0,<6.2.0|>=6.2.0,<6.3.0|>=6.3.0,<6.4.0|>=6.4.0,<6.4.49|>=7.0.0,<7.1.0|>=7.1.0,<7.2.0|>=7.2.0,<7.3.0|>=7.3.0,<7.4.0|>=7.4.0,<7.4.22|>=8.0.0,<8.1.0|>=8.1.0,<8.1.10",
+                "title": "CVE-2026-45070: Email Header Injection via Non-Token Characters in Mime Parameter Names",
+                "cve": "CVE-2026-45070",
+                "link": "https://symfony.com/cve-2026-45070",
+                "reportedAt": "2026-10-28T18:08:54+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-vqc8-7275-q272"
+                    },
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "symfony/mime/CVE-2026-45070.yaml"
+                    }
+                ],
+                "severity": "medium"
+            }
+        ],
+        "symfony/routing": [
+            {
+                "advisoryId": "PKSA-pbtx-4qgh-mmkh",
+                "packageName": "symfony/routing",
+                "affectedVersions": ">=2.0.0,<3.0.0|>=3.0.0,<4.0.0|>=4.0.0,<5.0.0|>=5.0.0,<5.1.0|>=5.1.0,<5.2.0|>=5.2.0,<5.3.0|>=5.3.0,<5.4.0|>=5.4.0,<5.4.57|>=6.0.0,<6.1.0|>=6.1.0,<6.2.0|>=6.2.0,<6.3.0|>=6.3.0,<6.4.0|>=6.4.0,<6.4.51|>=7.0.0,<7.1.0|>=7.1.0,<7.2.0|>=7.2.0,<7.3.0|>=7.3.0,<7.4.0|>=7.4.0,<7.4.24|>=8.0.0,<8.1.0|>=8.1.0,<8.1.12",
+                "title": "CVE-2026-133746: UrlGenerator Can Still Generate URLs to Another Host: Incomplete Fix for CVE-2026-45065",
+                "cve": "CVE-2026-133746",
+                "link": "https://symfony.com/cve-2026-133746",
+                "reportedAt": "2026-11-25T09:12:09+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "symfony/routing/CVE-2026-133746.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-2vy6-qchn-f13r",
+                "packageName": "symfony/routing",
+                "affectedVersions": ">=2.0.0,<3.0.0|>=3.0.0,<4.0.0|>=4.0.0,<5.0.0|>=5.0.0,<5.1.0|>=5.1.0,<5.2.0|>=5.2.0,<5.3.0|>=5.3.0,<5.4.0|>=5.4.0,<5.4.57|>=6.0.0,<6.1.0|>=6.1.0,<6.2.0|>=6.2.0,<6.3.0|>=6.3.0,<6.4.0|>=6.4.0,<6.4.51|>=7.0.0,<7.1.0|>=7.1.0,<7.2.0|>=7.2.0,<7.3.0|>=7.3.0,<7.4.0|>=7.4.0,<7.4.24|>=8.0.0,<8.1.0|>=8.1.0,<8.1.12",
+                "title": "CVE-2026-133754: UrlGenerator Lets Host Placeholder Values Send Generated URLs to Another Host",
+                "cve": "CVE-2026-133754",
+                "link": "https://symfony.com/cve-2026-133754",
+                "reportedAt": "2026-11-25T09:12:09+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "symfony/routing/CVE-2026-133754.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-y8c5-1b7f-r1gj",
+                "packageName": "symfony/routing",
+                "affectedVersions": ">=4.1.0,<4.2.0|>=4.2.0,<4.3.0|>=4.3.0,<4.4.0|>=4.4.0,<5.0.0|>=5.0.0,<5.1.0|>=5.1.0,<5.2.0|>=5.2.0,<5.3.0|>=5.3.0,<5.4.0|>=5.4.0,<5.4.56|>=6.0.0,<6.1.0|>=6.1.0,<6.2.0|>=6.2.0,<6.3.0|>=6.3.0,<6.4.0|>=6.4.0,<6.4.50|>=7.0.0,<7.1.0|>=7.1.0,<7.2.0|>=7.2.0,<7.3.0|>=7.3.0,<7.4.0|>=7.4.0,<7.4.23|>=8.0.0,<8.1.0|>=8.1.0,<8.1.11",
+                "title": "CVE-2026-118516: Host Placeholders Can Match the Start of the Path in Compiled URL Matchers, Bypassing Path-Based Access Control",
+                "cve": "CVE-2026-118516",
+                "link": "https://symfony.com/cve-2026-118516",
+                "reportedAt": "2026-11-04T10:45:07+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "symfony/routing/CVE-2026-118516.yaml"
+                    }
+                ],
+                "severity": null
+            }
+        ],
+        "symfony/serializer": [
+            {
+                "advisoryId": "PKSA-1b51-1qqv-synq",
+                "packageName": "symfony/serializer",
+                "affectedVersions": ">=2.0.0,<3.0.0|>=3.0.0,<4.0.0|>=4.0.0,<5.0.0|>=5.0.0,<5.1.0|>=5.1.0,<5.2.0|>=5.2.0,<5.3.0|>=5.3.0,<5.4.0|>=5.4.0,<5.4.57|>=6.0.0,<6.1.0|>=6.1.0,<6.2.0|>=6.2.0,<6.3.0|>=6.3.0,<6.4.0|>=6.4.0,<6.4.51|>=7.0.0,<7.1.0|>=7.1.0,<7.2.0|>=7.2.0,<7.3.0|>=7.3.0,<7.4.0|>=7.4.0,<7.4.24|>=8.0.0,<8.1.0|>=8.1.0,<8.1.12",
+                "title": "CVE-2026-133761: CsvEncoder Nests Rows Once per Key Separator of a Header, Letting a Small CSV Payload Crash PHP",
+                "cve": "CVE-2026-133761",
+                "link": "https://symfony.com/cve-2026-133761",
+                "reportedAt": "2026-11-25T09:12:09+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "symfony/serializer/CVE-2026-133761.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-8kyx-1yw4-pbyj",
+                "packageName": "symfony/serializer",
+                "affectedVersions": ">=5.1.0,<5.2.0|>=5.2.0,<5.3.0|>=5.3.0,<5.4.0|>=5.4.0,<5.4.57|>=6.0.0,<6.1.0|>=6.1.0,<6.2.0|>=6.2.0,<6.3.0|>=6.3.0,<6.4.0|>=6.4.0,<6.4.51|>=7.0.0,<7.1.0|>=7.1.0,<7.2.0|>=7.2.0,<7.3.0|>=7.3.0,<7.4.0|>=7.4.0,<7.4.24|>=8.0.0,<8.1.0|>=8.1.0,<8.1.12",
+                "title": "CVE-2026-133752: The Serializer Doesn't Enforce #[Ignore] on the Class Picked by a Discriminator Map or object_to_populate",
+                "cve": "CVE-2026-133752",
+                "link": "https://symfony.com/cve-2026-133752",
+                "reportedAt": "2026-11-25T09:12:09+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "symfony/serializer/CVE-2026-133752.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-nyd8-k74r-fsf2",
+                "packageName": "symfony/serializer",
+                "affectedVersions": ">=2.0.0,<3.0.0|>=3.0.0,<4.0.0|>=4.0.0,<5.0.0|>=5.0.0,<5.1.0|>=5.1.0,<5.2.0|>=5.2.0,<5.3.0|>=5.3.0,<5.4.0|>=5.4.0,<5.4.56|>=6.0.0,<6.1.0|>=6.1.0,<6.2.0|>=6.2.0,<6.3.0|>=6.3.0,<6.4.0|>=6.4.0,<6.4.50|>=7.0.0,<7.1.0|>=7.1.0,<7.2.0|>=7.2.0,<7.3.0|>=7.3.0,<7.4.0|>=7.4.0,<7.4.23|>=8.0.0,<8.1.0|>=8.1.0,<8.1.11",
+                "title": "DataUriNormalizer Opens Data URIs With a Non-Lowercase Scheme as Local Files, Letting a Client Read Any Server File",
+                "cve": "CVE-2026-121623",
+                "link": "https://github.com/symfony/symfony/security/advisories/GHSA-pxj9-jh84-vhm5",
+                "reportedAt": "2026-11-04T10:45:07+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "symfony/serializer/CVE-2026-121623.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-y18k-qjc6-knrv",
+                "packageName": "symfony/serializer",
+                "affectedVersions": ">=5.4.41,<5.4.56|>=6.4.9,<6.4.50|>=7.0.9,<7.1.0|>=7.1.2,<7.2.0|>=7.2.0,<7.3.0|>=7.3.0,<7.4.0|>=7.4.0,<7.4.23|>=8.0.0,<8.1.0|>=8.1.0,<8.1.11",
+                "title": "ObjectNormalizer Dotted-Key Property-Path Traversal Bypasses #[Ignore] on Nested Objects",
+                "cve": "CVE-2026-122053",
+                "link": "https://github.com/symfony/symfony/security/advisories/GHSA-hqp2-7rr8-hf26",
+                "reportedAt": "2026-11-04T10:45:07+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "symfony/serializer/CVE-2026-122053.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-grh8-hvfp-h9pf",
+                "packageName": "symfony/serializer",
+                "affectedVersions": ">=2.0.0,<3.0.0|>=3.0.0,<4.0.0|>=4.0.0,<5.0.0|>=5.0.0,<5.1.0|>=5.1.0,<5.2.0|>=5.2.0,<5.3.0|>=5.3.0,<5.4.0|>=5.4.0,<5.4.56|>=6.0.0,<6.1.0|>=6.1.0,<6.2.0|>=6.2.0,<6.3.0|>=6.3.0,<6.4.0|>=6.4.0,<6.4.50|>=7.0.0,<7.1.0|>=7.1.0,<7.2.0|>=7.2.0,<7.3.0|>=7.3.0,<7.4.0|>=7.4.0,<7.4.23|>=8.0.0,<8.1.0|>=8.1.0,<8.1.11",
+                "title": "CVE-2026-118515: The Serializer Builds UploadedFile Objects From Request Data, Letting a Client Point an Upload at Any Server File",
+                "cve": "CVE-2026-118515",
+                "link": "https://symfony.com/cve-2026-118515",
+                "reportedAt": "2026-11-04T10:45:07+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "symfony/serializer/CVE-2026-118515.yaml"
+                    }
+                ],
+                "severity": null
+            }
+        ],
+        "symfony/yaml": [
+            {
+                "advisoryId": "PKSA-nktx-f1n1-b4yd",
+                "packageName": "symfony/yaml",
+                "affectedVersions": ">=2.0.0,<3.0.0|>=3.0.0,<4.0.0|>=4.0.0,<5.0.0|>=5.0.0,<5.1.0|>=5.1.0,<5.2.0|>=5.2.0,<5.3.0|>=5.3.0,<5.4.0|>=5.4.0,<5.4.56|>=6.0.0,<6.1.0|>=6.1.0,<6.2.0|>=6.2.0,<6.3.0|>=6.3.0,<6.4.0|>=6.4.0,<6.4.50|>=7.0.0,<7.1.0|>=7.1.0,<7.2.0|>=7.2.0,<7.3.0|>=7.3.0,<7.4.0|>=7.4.0,<7.4.23|>=8.0.0,<8.1.0|>=8.1.0,<8.1.11",
+                "title": "Exponential and Quadratic Parse Times in the YAML Parser Let a Single Document Hold a Process",
+                "cve": "CVE-2026-123792",
+                "link": "https://github.com/symfony/symfony/security/advisories/GHSA-hwfg-qwvh-2wfx",
+                "reportedAt": "2026-11-04T10:45:07+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "symfony/yaml/CVE-2026-123792.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-xz3r-9gp4-4m1z",
+                "packageName": "symfony/yaml",
+                "affectedVersions": ">=2.0.0,<3.0.0|>=3.0.0,<4.0.0|>=4.0.0,<5.0.0|>=5.0.0,<5.1.0|>=5.1.0,<5.2.0|>=5.2.0,<5.3.0|>=5.3.0,<5.4.0|>=5.4.0,<5.4.54|>=6.0.0,<6.1.0|>=6.1.0,<6.2.0|>=6.2.0,<6.3.0|>=6.3.0,<6.4.0|>=6.4.0,<6.4.45|>=7.0.0,<7.1.0|>=7.1.0,<7.2.0|>=7.2.0,<7.3.0|>=7.3.0,<7.4.0|>=7.4.0,<7.4.18|>=8.0.0,<8.1.0|>=8.1.0,<8.1.6",
+                "title": "CVE-2026-109413: Unbounded Recursion in the YAML Inline Lexer Lets a Single Document Crash the Process",
+                "cve": "CVE-2026-109413",
+                "link": "https://symfony.com/cve-2026-109413",
+                "reportedAt": "2026-08-30T08:00:00+00:00",
+                "sources": [
+                    {
+                        "name": "GitHub",
+                        "remoteId": "GHSA-2v3c-qxhr-7vpv"
+                    },
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "symfony/yaml/CVE-2026-109413.yaml"
+                    }
+                ],
+                "severity": "high"
+            }
+        ],
+        "web-auth/cose-lib": [
+            {
+                "advisoryId": "PKSA-56hc-n44r-kn1v",
+                "packageName": "web-auth/cose-lib",
+                "affectedVersions": "<4.7.2",
+                "title": "CPU exhaustion through oversized attacker-supplied RSA keys in COSE signature verification",
+                "cve": null,
+                "link": "https://github.com/web-auth/cose-lib/security/advisories/GHSA-9v8c-2mgr-qvx3",
+                "reportedAt": "2026-09-10T16:46:32+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "web-auth/cose-lib/GHSA-9v8c-2mgr-qvx3.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-w7hg-g8g6-knnh",
+                "packageName": "web-auth/cose-lib",
+                "affectedVersions": "<4.7.2",
+                "title": "RSA signature verification accepts trivially forged signatures under keys with public exponent 1",
+                "cve": null,
+                "link": "https://github.com/web-auth/cose-lib/security/advisories/GHSA-rh56-4rc8-hj58",
+                "reportedAt": "2026-09-10T16:21:43+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "web-auth/cose-lib/GHSA-rh56-4rc8-hj58.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-p9yd-17ns-8fmj",
+                "packageName": "web-auth/cose-lib",
+                "affectedVersions": ">=2.1.0,<4.7.2",
+                "title": "Ed25519 private key recovery when EdDSA::sign() is given a public key inconsistent with the private seed",
+                "cve": null,
+                "link": "https://github.com/web-auth/cose-lib/security/advisories/GHSA-h7p4-6f74-7w4g",
+                "reportedAt": "2026-09-10T14:28:29+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "web-auth/cose-lib/GHSA-h7p4-6f74-7w4g.yaml"
+                    }
+                ],
+                "severity": null
+            }
+        ],
+        "web-auth/webauthn-lib": [
+            {
+                "advisoryId": "PKSA-mstn-ywch-n48d",
+                "packageName": "web-auth/webauthn-lib",
+                "affectedVersions": ">=2.1.0,<5.3.13",
+                "title": "StringStream::read() allocates the length declared by CBOR data before checking it (denial of service)",
+                "cve": null,
+                "link": "https://github.com/web-auth/webauthn-framework/security/advisories/GHSA-rxc4-cg58-jrpw",
+                "reportedAt": "2026-11-17T19:20:46+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "web-auth/webauthn-lib/GHSA-rxc4-cg58-jrpw.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-cc3j-tk8g-4j9v",
+                "packageName": "web-auth/webauthn-lib",
+                "affectedVersions": ">=4.9.0,<5.3.13",
+                "title": "SimpleFakeCredentialGenerator decoys can be told apart from real credentials, allowing username enumeration",
+                "cve": null,
+                "link": "https://github.com/web-auth/webauthn-framework/security/advisories/GHSA-8gvp-8vj9-p3q7",
+                "reportedAt": "2026-11-17T19:20:46+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "web-auth/webauthn-lib/GHSA-8gvp-8vj9-p3q7.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-2h5m-mtv3-857q",
+                "packageName": "web-auth/webauthn-lib",
+                "affectedVersions": ">=3.0.0,<5.3.13",
+                "title": "Metadata status report check reads a single report and ignores REVOKED",
+                "cve": null,
+                "link": "https://github.com/web-auth/webauthn-framework/security/advisories/GHSA-p8cj-mmjr-5c2m",
+                "reportedAt": "2026-11-17T19:20:46+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "web-auth/webauthn-lib/GHSA-p8cj-mmjr-5c2m.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-ktqk-pv7f-ynkv",
+                "packageName": "web-auth/webauthn-lib",
+                "affectedVersions": ">=4.0.0,<5.3.13",
+                "title": "Attestation certificates sent as PEM text allow forged packed/TPM attestations and an unauthenticated denial of service",
+                "cve": null,
+                "link": "https://github.com/web-auth/webauthn-framework/security/advisories/GHSA-c9p6-r72h-rp3x",
+                "reportedAt": "2026-11-17T19:20:45+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "web-auth/webauthn-lib/GHSA-c9p6-r72h-rp3x.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-f652-rtjq-ksry",
+                "packageName": "web-auth/webauthn-lib",
+                "affectedVersions": ">=3.0.0,<5.3.13",
+                "title": "CheckMetadataStatement skips the attestation trust path verification under the null AAGUID",
+                "cve": null,
+                "link": "https://github.com/web-auth/webauthn-framework/security/advisories/GHSA-2jv3-c2vg-rhc4",
+                "reportedAt": "2026-11-17T19:20:45+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "web-auth/webauthn-lib/GHSA-2jv3-c2vg-rhc4.yaml"
+                    }
+                ],
+                "severity": null
+            },
+            {
+                "advisoryId": "PKSA-3yvx-trwt-wx7f",
+                "packageName": "web-auth/webauthn-lib",
+                "affectedVersions": ">=4.9.0,<5.3.13",
+                "title": "FidoAllianceCompliantMetadataService accepts a metadata BLOB that does not chain to a trust anchor",
+                "cve": null,
+                "link": "https://github.com/web-auth/webauthn-framework/security/advisories/GHSA-p653-gg6c-rrjw",
+                "reportedAt": "2026-11-17T19:19:48+00:00",
+                "sources": [
+                    {
+                        "name": "FriendsOfPHP/security-advisories",
+                        "remoteId": "web-auth/webauthn-lib/GHSA-p653-gg6c-rrjw.yaml"
+                    }
+                ],
+                "severity": null
+            }
+        ]
+    },
+    "abandoned": []
+}

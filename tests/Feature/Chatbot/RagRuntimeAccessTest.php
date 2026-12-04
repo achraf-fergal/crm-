@@ -1,0 +1,332 @@
+<?php
+
+namespace Tests\Feature\Chatbot;
+
+use App\Services\Chatbot\Rag\RagRuntimeAccessException;
+use App\Services\Chatbot\Rag\RagRuntimeConnectionGuard;
+use Illuminate\Database\Connection;
+use Illuminate\Support\Facades\DB;
+use Mockery;
+use PDO;
+use Tests\TestCase;
+
+class RagRuntimeAccessTest extends TestCase
+{
+    public function test_sqlite_and_administrative_connection_remain_separate_from_runtime(): void
+    {
+        $this->assertSame('sqlite', config('database.default'));
+        $this->assertSame('pgsql', config('database.connections.pgsql_rag.driver'));
+        $this->assertSame('pgsql', config('database.connections.pgsql_rag_runtime.driver'));
+        $this->assertNotSame('pgsql_rag', config('chatbot-rag.runtime_connection'));
+        $this->assertSame('pgsql_rag_runtime', config('chatbot-rag.runtime_connection'));
+        $this->assertSame('pgsql_rag', config('chatbot-rag.connection'));
+    }
+
+    public function test_missing_runtime_credentials_fail_without_opening_admin_connection(): void
+    {
+        $this->setRuntimeConfiguration(host: '', database: '', username: 'rag_runtime', password: '');
+        DB::shouldReceive('connection')->never();
+
+        try {
+            app(RagRuntimeConnectionGuard::class)->connection();
+            $this->fail('Missing runtime credentials must fail closed.');
+        } catch (RagRuntimeAccessException $exception) {
+            $this->assertStringContainsString('RAG_RUNTIME_DB_HOST', $exception->getMessage());
+            $this->assertStringContainsString('RAG_RUNTIME_DB_PASSWORD', $exception->getMessage());
+            $this->assertStringNotContainsString('secret', strtolower($exception->getMessage()));
+        }
+    }
+
+    public function test_admin_username_is_never_accepted_for_runtime(): void
+    {
+        $this->setRuntimeConfiguration(host: 'runtime.example.test', database: 'postgres', username: 'postgres', password: 'test-secret');
+        config(['database.connections.pgsql_rag.username' => 'postgres']);
+        DB::shouldReceive('connection')->never();
+
+        $this->expectException(RagRuntimeAccessException::class);
+        app(RagRuntimeConnectionGuard::class)->connection();
+    }
+
+    public function test_runtime_connection_accepts_only_expected_select_columns_and_read_only_rls_role(): void
+    {
+        $this->setRuntimeConfiguration(host: 'runtime.example.test', database: 'postgres', username: 'rag_runtime', password: 'test-secret');
+        $connection = Mockery::mock(Connection::class);
+        $connection->shouldReceive('getPdo')->once()->andReturn(new PDO('sqlite::memory:'));
+        $connection->shouldReceive('getDriverName')->once()->andReturn('pgsql');
+        $connection->shouldReceive('selectOne')->once()->andReturn((object) [
+            'role_name' => 'rag_runtime',
+            'can_login' => true,
+            'is_superuser' => false,
+            'can_create_database' => false,
+            'can_create_roles' => false,
+            'inherits_roles' => false,
+            'can_replicate' => false,
+            'bypasses_rls' => false,
+            'can_create_in_database' => false,
+            'schema_usage' => true,
+            'can_create_in_schema' => false,
+            'has_role_memberships' => false,
+        ]);
+        $connection->shouldReceive('select')->once()->andReturn([
+            $this->relation('rag_embedding_profiles'),
+            $this->relation('public_knowledge_documents'),
+            $this->relation('public_knowledge_embeddings'),
+        ]);
+        $connection->shouldReceive('select')->once()->andReturn($this->selectableColumns());
+        $connection->shouldReceive('select')->once()->andReturn([
+            $this->policy('rag_embedding_profiles', 'rag_runtime_active_profiles_select', "status = 'active' AND profile_key = 'gemini-embedding-2-text-v1-1536' AND provider = 'gemini' AND model = 'gemini-embedding-2' AND dimensions = 1536 AND distance_metric = 'cosine' AND query_format_version = 'gemini-embedding-2-query-v1'"),
+            $this->policy('public_knowledge_documents', 'rag_runtime_eligible_documents_select', "is_eligible IS TRUE AND index_status = 'indexed' AND current_profile_key = 'gemini-embedding-2-text-v1-1536' AND EXISTS ( SELECT 1 FROM chatbot.rag_embedding_profiles profile WHERE profile.profile_key = public_knowledge_documents.current_profile_key AND profile.status = 'active' AND profile.dimensions = 1536 AND profile.distance_metric = 'cosine' )"),
+            $this->policy('public_knowledge_embeddings', 'rag_runtime_indexed_embeddings_select', "status = 'indexed' AND embedding IS NOT NULL AND profile_key = 'gemini-embedding-2-text-v1-1536' AND dimensions = 1536 AND EXISTS ( SELECT 1 FROM chatbot.rag_embedding_profiles profile WHERE profile.profile_key = public_knowledge_embeddings.profile_key AND profile.status = 'active' AND profile.dimensions = public_knowledge_embeddings.dimensions AND profile.distance_metric = 'cosine' ) AND EXISTS ( SELECT 1 FROM chatbot.public_knowledge_documents document WHERE document.document_key = public_knowledge_embeddings.document_key AND document.is_eligible IS TRUE AND document.index_status = 'indexed' AND document.current_profile_key = public_knowledge_embeddings.profile_key AND document.embedding_input_hash = public_knowledge_embeddings.embedding_input_hash )"),
+        ]);
+        DB::shouldReceive('connection')->once()->with('pgsql_rag_runtime')->andReturn($connection);
+
+        $this->assertSame($connection, app(RagRuntimeConnectionGuard::class)->connection());
+    }
+
+    public function test_policy_with_unrestricted_using_expression_is_rejected(): void
+    {
+        $policies = $this->validPolicies();
+        $policies[1]->qual = 'true';
+
+        $this->assertPoliciesRejected($policies);
+    }
+
+    public function test_policy_with_broader_or_expression_is_rejected(): void
+    {
+        $policies = $this->validPolicies();
+        $policies[1]->qual = "is_eligible IS TRUE OR index_status = 'indexed'";
+
+        $this->assertPoliciesRejected($policies);
+    }
+
+    public function test_unexpected_public_policy_is_rejected(): void
+    {
+        $policies = $this->validPolicies();
+        $policies[] = (object) [
+            'tablename' => 'public_knowledge_documents', 'policyname' => 'public_documents',
+            'permissive' => 'PERMISSIVE', 'cmd' => 'SELECT', 'qual' => 'true', 'with_check' => null,
+            'exact_runtime_role' => false,
+        ];
+
+        $this->assertPoliciesRejected($policies);
+    }
+
+    public function test_missing_runtime_policy_is_rejected(): void
+    {
+        $policies = $this->validPolicies();
+        array_pop($policies);
+
+        $this->assertPoliciesRejected($policies);
+    }
+
+    public function test_restrictive_or_write_check_policy_definition_is_rejected(): void
+    {
+        $policies = $this->validPolicies();
+        $policies[0]->permissive = 'RESTRICTIVE';
+        $policies[0]->with_check = 'true';
+
+        $this->assertPoliciesRejected($policies);
+    }
+
+    public function test_bypassrls_runtime_role_is_rejected(): void
+    {
+        $this->setRuntimeConfiguration(host: 'runtime.example.test', database: 'postgres', username: 'rag_runtime', password: 'test-secret');
+        $connection = Mockery::mock(Connection::class);
+        $connection->shouldReceive('getPdo')->once()->andReturn(new PDO('sqlite::memory:'));
+        $connection->shouldReceive('getDriverName')->once()->andReturn('pgsql');
+        $connection->shouldReceive('selectOne')->once()->andReturn((object) [
+            'role_name' => 'rag_runtime',
+            'can_login' => true,
+            'is_superuser' => false,
+            'can_create_database' => false,
+            'can_create_roles' => false,
+            'inherits_roles' => false,
+            'can_replicate' => false,
+            'bypasses_rls' => true,
+            'can_create_in_database' => false,
+            'schema_usage' => true,
+            'can_create_in_schema' => false,
+            'has_role_memberships' => false,
+        ]);
+        DB::shouldReceive('connection')->once()->with('pgsql_rag_runtime')->andReturn($connection);
+
+        $this->expectException(RagRuntimeAccessException::class);
+        app(RagRuntimeConnectionGuard::class)->connection();
+    }
+
+    public function test_runtime_role_with_any_write_privilege_is_rejected(): void
+    {
+        $this->setRuntimeConfiguration(host: 'runtime.example.test', database: 'postgres', username: 'rag_runtime', password: 'test-secret');
+        $connection = Mockery::mock(Connection::class);
+        $connection->shouldReceive('getPdo')->once()->andReturn(new PDO('sqlite::memory:'));
+        $connection->shouldReceive('getDriverName')->once()->andReturn('pgsql');
+        $connection->shouldReceive('selectOne')->once()->andReturn((object) [
+            'role_name' => 'rag_runtime',
+            'can_login' => true,
+            'is_superuser' => false,
+            'can_create_database' => false,
+            'can_create_roles' => false,
+            'inherits_roles' => false,
+            'can_replicate' => false,
+            'bypasses_rls' => false,
+            'can_create_in_database' => false,
+            'schema_usage' => true,
+            'can_create_in_schema' => false,
+            'has_role_memberships' => false,
+        ]);
+        $connection->shouldReceive('select')->once()->andReturn([
+            $this->relation('rag_embedding_profiles', canUpdate: true),
+            $this->relation('public_knowledge_documents'),
+            $this->relation('public_knowledge_embeddings'),
+        ]);
+        DB::shouldReceive('connection')->once()->with('pgsql_rag_runtime')->andReturn($connection);
+
+        $this->expectException(RagRuntimeAccessException::class);
+        app(RagRuntimeConnectionGuard::class)->connection();
+    }
+
+    public function test_runtime_connection_failure_is_sanitized(): void
+    {
+        $this->setRuntimeConfiguration(host: 'runtime.example.test', database: 'postgres', username: 'rag_runtime', password: 'test-secret');
+        $connection = Mockery::mock(Connection::class);
+        $connection->shouldReceive('getPdo')->once()->andThrow(new \RuntimeException('SECRET_RUNTIME_CONNECTION_DETAILS'));
+        DB::shouldReceive('connection')->once()->with('pgsql_rag_runtime')->andReturn($connection);
+
+        try {
+            app(RagRuntimeConnectionGuard::class)->connection();
+            $this->fail('A failed runtime connection must be rejected.');
+        } catch (RagRuntimeAccessException $exception) {
+            $this->assertStringNotContainsString('SECRET_RUNTIME_CONNECTION_DETAILS', $exception->getMessage());
+            $this->assertStringContainsString('Details are omitted', $exception->getMessage());
+        }
+    }
+
+    public function test_runtime_role_cannot_read_document_content(): void
+    {
+        $this->setRuntimeConfiguration(host: 'runtime.example.test', database: 'postgres', username: 'rag_runtime', password: 'test-secret');
+        $connection = Mockery::mock(Connection::class);
+        $connection->shouldReceive('getPdo')->once()->andReturn(new PDO('sqlite::memory:'));
+        $connection->shouldReceive('getDriverName')->once()->andReturn('pgsql');
+        $connection->shouldReceive('selectOne')->once()->andReturn((object) [
+            'role_name' => 'rag_runtime',
+            'can_login' => true,
+            'is_superuser' => false,
+            'can_create_database' => false,
+            'can_create_roles' => false,
+            'inherits_roles' => false,
+            'can_replicate' => false,
+            'bypasses_rls' => false,
+            'can_create_in_database' => false,
+            'schema_usage' => true,
+            'can_create_in_schema' => false,
+            'has_role_memberships' => false,
+        ]);
+        $columns = $this->selectableColumns();
+        $columns[] = (object) ['table_name' => 'public_knowledge_documents', 'column_name' => 'content'];
+        $connection->shouldReceive('select')->once()->andReturn([
+            $this->relation('rag_embedding_profiles'),
+            $this->relation('public_knowledge_documents'),
+            $this->relation('public_knowledge_embeddings'),
+        ]);
+        $connection->shouldReceive('select')->once()->andReturn($columns);
+        DB::shouldReceive('connection')->once()->with('pgsql_rag_runtime')->andReturn($connection);
+
+        $this->expectException(RagRuntimeAccessException::class);
+        app(RagRuntimeConnectionGuard::class)->connection();
+    }
+
+    private function setRuntimeConfiguration(string $host, string $database, string $username, string $password): void
+    {
+        config([
+            'database.connections.pgsql_rag_runtime.driver' => 'pgsql',
+            'database.connections.pgsql_rag_runtime.host' => $host,
+            'database.connections.pgsql_rag_runtime.database' => $database,
+            'database.connections.pgsql_rag_runtime.username' => $username,
+            'database.connections.pgsql_rag_runtime.password' => $password,
+            'database.connections.pgsql_rag_runtime.schema' => 'chatbot',
+            'database.connections.pgsql_rag.username' => 'postgres-admin',
+            'chatbot-rag.runtime_connection' => 'pgsql_rag_runtime',
+        ]);
+    }
+
+    /** @return array<int, object> */
+    private function validPolicies(): array
+    {
+        return [
+            $this->policy('rag_embedding_profiles', 'rag_runtime_active_profiles_select', "status = 'active' AND profile_key = 'gemini-embedding-2-text-v1-1536' AND provider = 'gemini' AND model = 'gemini-embedding-2' AND dimensions = 1536 AND distance_metric = 'cosine' AND query_format_version = 'gemini-embedding-2-query-v1'"),
+            $this->policy('public_knowledge_documents', 'rag_runtime_eligible_documents_select', "is_eligible IS TRUE AND index_status = 'indexed' AND current_profile_key = 'gemini-embedding-2-text-v1-1536' AND EXISTS ( SELECT 1 FROM chatbot.rag_embedding_profiles profile WHERE profile.profile_key = public_knowledge_documents.current_profile_key AND profile.status = 'active' AND profile.dimensions = 1536 AND profile.distance_metric = 'cosine' )"),
+            $this->policy('public_knowledge_embeddings', 'rag_runtime_indexed_embeddings_select', "status = 'indexed' AND embedding IS NOT NULL AND profile_key = 'gemini-embedding-2-text-v1-1536' AND dimensions = 1536 AND EXISTS ( SELECT 1 FROM chatbot.rag_embedding_profiles profile WHERE profile.profile_key = public_knowledge_embeddings.profile_key AND profile.status = 'active' AND profile.dimensions = public_knowledge_embeddings.dimensions AND profile.distance_metric = 'cosine' ) AND EXISTS ( SELECT 1 FROM chatbot.public_knowledge_documents document WHERE document.document_key = public_knowledge_embeddings.document_key AND document.is_eligible IS TRUE AND document.index_status = 'indexed' AND document.current_profile_key = public_knowledge_embeddings.profile_key AND document.embedding_input_hash = public_knowledge_embeddings.embedding_input_hash )"),
+        ];
+    }
+
+    private function policy(string $table, string $name, string $qual): object
+    {
+        return (object) [
+            'tablename' => $table,
+            'policyname' => $name,
+            'permissive' => 'PERMISSIVE',
+            'cmd' => 'SELECT',
+            'qual' => $qual,
+            'with_check' => null,
+            'exact_runtime_role' => true,
+        ];
+    }
+
+    /** @param array<int, object> $policies */
+    private function assertPoliciesRejected(array $policies): void
+    {
+        $this->setRuntimeConfiguration(host: 'runtime.example.test', database: 'postgres', username: 'rag_runtime', password: 'test-secret');
+        $connection = Mockery::mock(Connection::class);
+        $connection->shouldReceive('getPdo')->once()->andReturn(new PDO('sqlite::memory:'));
+        $connection->shouldReceive('getDriverName')->once()->andReturn('pgsql');
+        $connection->shouldReceive('selectOne')->once()->andReturn((object) [
+            'role_name' => 'rag_runtime', 'can_login' => true, 'is_superuser' => false,
+            'can_create_database' => false, 'can_create_roles' => false, 'inherits_roles' => false,
+            'can_replicate' => false, 'bypasses_rls' => false, 'can_create_in_database' => false,
+            'schema_usage' => true, 'can_create_in_schema' => false, 'has_role_memberships' => false,
+        ]);
+        $connection->shouldReceive('select')->once()->andReturn([
+            $this->relation('rag_embedding_profiles'), $this->relation('public_knowledge_documents'),
+            $this->relation('public_knowledge_embeddings'),
+        ]);
+        $connection->shouldReceive('select')->once()->andReturn($this->selectableColumns());
+        $connection->shouldReceive('select')->once()->andReturn($policies);
+        DB::shouldReceive('connection')->once()->with('pgsql_rag_runtime')->andReturn($connection);
+
+        $this->expectException(RagRuntimeAccessException::class);
+        app(RagRuntimeConnectionGuard::class)->connection();
+    }
+
+    private function relation(string $table, bool $canUpdate = false): object
+    {
+        return (object) [
+            'table_name' => $table,
+            'not_owner' => true,
+            'rls_enabled' => true,
+            'rls_applies' => true,
+            'table_select' => false,
+            'can_insert' => false,
+            'can_update' => $canUpdate,
+            'can_delete' => false,
+            'can_truncate' => false,
+        ];
+    }
+
+    /** @return array<int, object> */
+    private function selectableColumns(): array
+    {
+        $columns = [
+            'rag_embedding_profiles' => ['profile_key', 'provider', 'model', 'model_version', 'dimensions', 'distance_metric', 'input_format_version', 'query_format_version', 'document_format_version', 'status'],
+            'public_knowledge_documents' => ['document_key', 'document_type', 'source_type', 'source_id', 'current_profile_key', 'is_eligible', 'index_status', 'embedding_input_hash', 'content_hash'],
+            'public_knowledge_embeddings' => ['document_key', 'profile_key', 'dimensions', 'embedding', 'embedding_input_hash', 'status'],
+        ];
+        $result = [];
+        foreach ($columns as $table => $tableColumns) {
+            foreach ($tableColumns as $column) {
+                $result[] = (object) ['table_name' => $table, 'column_name' => $column];
+            }
+        }
+
+        return $result;
+    }
+}

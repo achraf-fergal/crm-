@@ -1,0 +1,283 @@
+<?php
+
+namespace Tests\Feature\Chatbot;
+
+use App\Console\Commands\ChatbotRagSearch;
+use App\Models\Phase;
+use App\Models\Project;
+use App\Models\Property;
+use App\Models\PropertyStatus;
+use App\Models\PropertyType;
+use App\Services\Chatbot\PublicKnowledgeDocumentBuilder;
+use App\Services\Chatbot\Rag\GeminiEmbeddingClient;
+use App\Services\Chatbot\Rag\RagCandidateRevalidationService;
+use App\Services\Chatbot\Rag\RagRuntimeAccessException;
+use App\Services\Chatbot\Rag\RagRuntimeConnectionGuard;
+use App\Services\Chatbot\Rag\RagSemanticVectorSearchService;
+use Illuminate\Database\Connection;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use InvalidArgumentException;
+use Mockery;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\BufferedOutput;
+use Tests\TestCase;
+
+class RagSemanticVectorSearchTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private PropertyStatus $available;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->available = PropertyStatus::factory()->available()->create();
+    }
+
+    public function test_search_uses_validated_profile_query_format_cosine_and_bounded_top_k(): void
+    {
+        $connection = Mockery::mock(Connection::class);
+        $connection->shouldReceive('selectOne')->once()->withArgs(function (string $query, array $bindings): bool {
+            return str_contains($query, 'FROM "chatbot".rag_embedding_profiles')
+                && $bindings === ['gemini-embedding-2-text-v1-1536', 'active'];
+        })->andReturn($this->activeProfile());
+        $rows = [
+            (object) ['document_key' => 'project:4', 'document_type' => 'project', 'source_type' => 'project', 'source_id' => 4, 'similarity' => 0.91, 'content_hash' => str_repeat('a', 64)],
+            (object) ['document_key' => 'phase:7', 'document_type' => 'phase', 'source_type' => 'phase', 'source_id' => 7, 'similarity' => 0.83, 'content_hash' => str_repeat('b', 64)],
+        ];
+        $connection->shouldReceive('select')->once()->withArgs(function (string $query, array $bindings): bool {
+            return str_contains($query, 'OPERATOR(extensions.<=>)')
+                && str_contains($query, 'ORDER BY embedding.embedding OPERATOR(extensions.<=>)')
+                && str_contains($query, 'LIMIT CAST(? AS integer)')
+                && str_contains($query, 'document.is_eligible IS TRUE')
+                && str_contains($query, 'embedding.embedding_input_hash = document.embedding_input_hash')
+                && ! preg_match('/document\.content\s*,/', $query)
+                && $bindings[1] === 'gemini-embedding-2-text-v1-1536'
+                && $bindings[0] === $bindings[2]
+                && end($bindings) === 2;
+        })->andReturn($rows);
+        $this->bindSearchDependencies($connection);
+        $client = Mockery::mock(GeminiEmbeddingClient::class);
+        $client->shouldReceive('generate')->once()->with(
+            ['task: search result | query: public project in Rabat'],
+            1536,
+            'gemini-embedding-2',
+        )->andReturn([array_fill(0, 1536, 0.125)]);
+        $this->app->instance(GeminiEmbeddingClient::class, $client);
+
+        $results = app(RagSemanticVectorSearchService::class)->search('public project in Rabat', 2);
+
+        $this->assertSame(['project:4', 'phase:7'], array_column($results, 'document_key'));
+        $this->assertSame([0.91, 0.83], array_column($results, 'similarity'));
+        $this->assertSame([str_repeat('a', 64), str_repeat('b', 64)], array_column($results, 'content_hash'));
+    }
+
+    public function test_wrong_query_vector_dimensions_are_rejected_before_vector_search(): void
+    {
+        $connection = Mockery::mock(Connection::class);
+        $connection->shouldReceive('selectOne')->once()->andReturn($this->activeProfile());
+        $connection->shouldReceive('select')->never();
+        $this->bindSearchDependencies($connection);
+        $client = Mockery::mock(GeminiEmbeddingClient::class);
+        $client->shouldReceive('generate')->once()->andReturn([array_fill(0, 1535, 0.125)]);
+        $this->app->instance(GeminiEmbeddingClient::class, $client);
+
+        $this->expectException(InvalidArgumentException::class);
+        app(RagSemanticVectorSearchService::class)->search('dimension check');
+    }
+
+    public function test_wrong_profile_or_query_format_is_rejected_before_gemini_request(): void
+    {
+        $profile = $this->activeProfile();
+        $profile->query_format_version = 'unapproved-query-format';
+        $connection = Mockery::mock(Connection::class);
+        $connection->shouldReceive('selectOne')->once()->andReturn($profile);
+        $connection->shouldReceive('select')->never();
+        $this->bindSearchDependencies($connection);
+        $client = Mockery::mock(GeminiEmbeddingClient::class);
+        $client->shouldReceive('generate')->never();
+        $this->app->instance(GeminiEmbeddingClient::class, $client);
+
+        $this->expectException(RagRuntimeAccessException::class);
+        app(RagSemanticVectorSearchService::class)->search('wrong query format');
+    }
+
+    public function test_top_k_is_rejected_above_the_configured_bound_without_provider_or_database_calls(): void
+    {
+        $guard = Mockery::mock(RagRuntimeConnectionGuard::class);
+        $guard->shouldReceive('connection')->never();
+        $this->app->instance(RagRuntimeConnectionGuard::class, $guard);
+        $client = Mockery::mock(GeminiEmbeddingClient::class);
+        $client->shouldReceive('generate')->never();
+        $this->app->instance(GeminiEmbeddingClient::class, $client);
+
+        $this->expectException(InvalidArgumentException::class);
+        app(RagSemanticVectorSearchService::class)->search('bounded query', 21);
+    }
+
+    public function test_currently_eligible_sqlite_candidates_survive_and_supabase_facts_are_removed(): void
+    {
+        $property = $this->publicProperty();
+        $candidate = $this->candidate('property', $property->id) + [
+            'price' => 1,
+            'availability' => 'sold',
+            'content' => 'stale Supabase content',
+        ];
+
+        $results = app(RagCandidateRevalidationService::class)->filterEligible([$candidate]);
+
+        $this->assertCount(1, $results);
+        $this->assertSame('property:'.$property->id, $results[0]['document_key']);
+        $this->assertArrayNotHasKey('price', $results[0]);
+        $this->assertArrayNotHasKey('availability', $results[0]);
+        $this->assertArrayNotHasKey('content', $results[0]);
+    }
+
+    public function test_unpublished_project_and_phase_candidates_are_rejected(): void
+    {
+        $property = $this->publicProperty();
+        $project = $property->phase->project;
+        $phase = $property->phase;
+        $project->update(['is_published' => false]);
+
+        $results = app(RagCandidateRevalidationService::class)->filterEligible([
+            $this->candidate('project', $project->id),
+            $this->candidate('phase', $phase->id),
+        ]);
+
+        $this->assertSame([], $results);
+    }
+
+    public function test_unavailable_or_unpublished_property_candidates_are_rejected(): void
+    {
+        $property = $this->publicProperty();
+        $candidate = $this->candidate('property', $property->id);
+        $property->update(['property_status_id' => PropertyStatus::factory()->sold()->create()->id]);
+        $this->assertSame([], app(RagCandidateRevalidationService::class)->filterEligible([$candidate]));
+
+        $property->update(['property_status_id' => $this->available->id, 'is_published' => false]);
+        $this->assertSame([], app(RagCandidateRevalidationService::class)->filterEligible([$candidate]));
+    }
+
+    public function test_malformed_or_stale_supabase_identifiers_cannot_override_sqlite_eligibility(): void
+    {
+        $property = $this->publicProperty();
+        $candidate = $this->candidate('property', $property->id);
+        $property->update(['is_published' => false]);
+        $mismatchedSource = $candidate;
+        $mismatchedSource['source_id'] = $property->id + 50;
+        $malformed = $candidate;
+        $malformed['document_key'] = 'property:0';
+
+        $this->assertSame([], app(RagCandidateRevalidationService::class)->filterEligible([
+            $candidate,
+            $mismatchedSource,
+            $malformed,
+        ]));
+    }
+
+    public function test_changed_but_still_published_sqlite_document_rejects_stale_candidate(): void
+    {
+        $property = $this->publicProperty();
+        $candidate = $this->candidate('property', $property->id);
+        $property->update(['description' => 'A changed public description']);
+
+        $this->assertSame([], app(RagCandidateRevalidationService::class)->filterEligible([$candidate]));
+    }
+
+    public function test_published_project_and_phase_candidates_are_accepted_from_sqlite(): void
+    {
+        $property = $this->publicProperty();
+        $project = $property->phase->project;
+
+        $results = app(RagCandidateRevalidationService::class)->filterEligible([
+            $this->candidate('project', $project->id),
+            $this->candidate('phase', $property->phase->id),
+        ]);
+
+        $this->assertSame(['project:'.$project->id, 'phase:'.$property->phase->id], array_column($results, 'document_key'));
+    }
+
+    public function test_search_command_does_not_echo_a_question_or_provider_error(): void
+    {
+        config([
+            'database.connections.pgsql_rag_runtime.host' => '',
+            'database.connections.pgsql_rag_runtime.database' => '',
+            'database.connections.pgsql_rag_runtime.username' => '',
+            'database.connections.pgsql_rag_runtime.password' => '',
+        ]);
+
+        $command = app(ChatbotRagSearch::class);
+        $command->setLaravel($this->app);
+        $outputBuffer = new BufferedOutput;
+        $exitCode = $command->run(new ArrayInput(['question' => 'RAW_QUERY_SECRET'], $command->getDefinition()), $outputBuffer);
+        $output = $outputBuffer->fetch();
+
+        $this->assertSame(1, $exitCode);
+        $this->assertStringContainsString('RAG_RUNTIME_DB_HOST', $output);
+        $this->assertStringNotContainsString('RAW_QUERY_SECRET', $output);
+        $this->assertStringNotContainsString('PROVIDER_RESPONSE_SECRET', $output);
+    }
+
+    private function bindSearchDependencies(Connection $connection): void
+    {
+        $guard = Mockery::mock(RagRuntimeConnectionGuard::class);
+        $guard->shouldReceive('connection')->once()->andReturn($connection);
+        $this->app->instance(RagRuntimeConnectionGuard::class, $guard);
+    }
+
+    private function activeProfile(): object
+    {
+        return (object) [
+            'profile_key' => 'gemini-embedding-2-text-v1-1536',
+            'provider' => 'gemini',
+            'model' => 'gemini-embedding-2',
+            'model_version' => 'stable',
+            'dimensions' => 1536,
+            'distance_metric' => 'cosine',
+            'input_format_version' => 'gemini-embedding-2-text-v1',
+            'query_format_version' => 'gemini-embedding-2-query-v1',
+            'document_format_version' => 'gemini-embedding-2-document-v1',
+            'status' => 'active',
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function candidate(string $type, int $id): array
+    {
+        $document = app(PublicKnowledgeDocumentBuilder::class)->buildForCandidate($type.':'.$id);
+
+        return [
+            'document_key' => $type.':'.$id,
+            'document_type' => $type,
+            'source_type' => $type,
+            'source_id' => $id,
+            'similarity' => 0.8,
+            'content_hash' => $document['content_hash'] ?? str_repeat('c', 64),
+        ];
+    }
+
+    private function publicProperty(): Property
+    {
+        $project = Project::factory()->create([
+            'status' => true,
+            'is_published' => true,
+            'published_at' => null,
+        ]);
+        $phase = Phase::factory()->create([
+            'project_id' => $project->id,
+            'status' => true,
+            'is_published' => true,
+            'published_at' => null,
+        ]);
+        $type = PropertyType::factory()->create(['fields' => []]);
+
+        return Property::factory()->create([
+            'phase_id' => $phase->id,
+            'property_type_id' => $type->id,
+            'property_status_id' => $this->available->id,
+            'is_published' => true,
+            'published_at' => null,
+        ]);
+    }
+}

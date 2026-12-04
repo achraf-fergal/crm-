@@ -1,0 +1,298 @@
+{
+  "dataset_version": "public-rag-golden-v2",
+  "corpus_version": "public-knowledge-test-fixture-v2",
+  "corpus_kind": "synthetic_fixture_from_existing_public-builder_test_values",
+  "embedding_input_format": "Embed each visitor query UTF-8 string verbatim; embed each public_knowledge_document_v2 content string verbatim after the builder normalizer (no title, metadata, locale, or prompt concatenation).",
+  "documents": [
+    {
+      "document_id": "project:1",
+      "document_key": "project:1",
+      "document_type": "project",
+      "source_type": "project",
+      "source_id": 1,
+      "source_reference": "PRJ-CONTEXT",
+      "title": "Résidence des Jardins",
+      "content": "Projet: Résidence des Jardins\nRéférence: PRJ-CONTEXT\nVille: Rabat\nAdresse: 10 avenue publique\nDescription: Description publique du projet.\n\nPhases publiées:\n- Tranche Nord\n  Référence: PH-CONTEXT",
+      "metadata": {
+        "city": "Rabat",
+        "phase_references": [
+          "PH-CONTEXT"
+        ]
+      },
+      "content_hash": "34739f0257606d285cd21ffd57478fbc016ac941eab5c1b96e4bbb5c1d76c18a",
+      "document_version": 2
+    },
+    {
+      "document_id": "phase:1",
+      "document_key": "phase:1",
+      "document_type": "phase",
+      "source_type": "phase",
+      "source_id": 1,
+      "source_reference": "PH-CONTEXT",
+      "title": "Tranche Nord",
+      "content": "Phase: Tranche Nord\nRéférence: PH-CONTEXT\nProjet: Résidence des Jardins\nRéférence du projet: PRJ-CONTEXT\nVille: Rabat\nDescription: Description publique de la tranche.",
+      "metadata": {
+        "city": "Rabat",
+        "project_reference": "PRJ-CONTEXT"
+      },
+      "content_hash": "8d14a60ee3dc482d0bf35c08fac3b86e3dafe7f70dd6c1ce80c64a7896150a81",
+      "document_version": 2
+    },
+    {
+      "document_id": "property:1",
+      "document_key": "property:1",
+      "document_type": "property",
+      "source_type": "property",
+      "source_id": 1,
+      "source_reference": "PROP-CONTEXT",
+      "title": "Appartement témoin",
+      "content": "Bien immobilier: Appartement témoin\nRéférence: PROP-CONTEXT\nType de bien: Appartement\nProjet: Résidence des Jardins\nVille: Rabat\nPhase: Tranche Nord\nDescription: Appartement proche des jardins.\n\nCaractéristiques:\n- Balcon",
+      "metadata": {
+        "boolean_characteristics": {
+          "Balcon": true
+        },
+        "city": "Rabat",
+        "phase_name": "Tranche Nord",
+        "project_reference": "PRJ-CONTEXT",
+        "property_type": "Appartement"
+      },
+      "content_hash": "6328619dbccc5af4a9e11380cad290312ff56e1d28a075f85a44162b9c50e76e",
+      "document_version": 2
+    }
+  ],
+  "questions": [
+    {
+      "id": "fr-project-name",
+      "language": "fr",
+      "question": "Quel est le nom du projet situé à Rabat ?",
+      "expected_search_type": "project",
+      "relevant_document_ids": [
+        "project:1"
+      ],
+      "expected_answer_facts": {
+        "project_name": "Résidence des Jardins"
+      },
+      "negative_reason": null,
+      "retrieval_mode": "semantic",
+      "is_negative": false
+    },
+    {
+      "id": "ar-project-name",
+      "language": "ar",
+      "question": "ما اسم المشروع الموجود في الرباط؟",
+      "expected_search_type": "project",
+      "relevant_document_ids": [
+        "project:1"
+      ],
+      "expected_answer_facts": {
+        "project_name": "Résidence des Jardins"
+      },
+      "negative_reason": null,
+      "retrieval_mode": "semantic",
+      "is_negative": false
+    },
+    {
+      "id": "en-project-name",
+      "language": "en",
+      "question": "What is the name of the project in Rabat?",
+      "expected_search_type": "project",
+      "relevant_document_ids": [
+        "project:1"
+      ],
+      "expected_answer_facts": {
+        "project_name": "Résidence des Jardins"
+      },
+      "negative_reason": null,
+      "retrieval_mode": "semantic",
+      "is_negative": false
+    },
+    {
+      "id": "fr-phase-reference",
+      "language": "fr",
+      "question": "Quelle est la référence de la tranche Nord ?",
+      "expected_search_type": "phase",
+      "relevant_document_ids": [
+        "phase:1"
+      ],
+      "expected_answer_facts": {
+        "phase_name": "Tranche Nord",
+        "phase_reference": "PH-CONTEXT"
+      },
+      "negative_reason": null,
+      "retrieval_mode": "semantic",
+      "is_negative": false
+    },
+    {
+      "id": "ar-phase-reference",
+      "language": "ar",
+      "question": "ما مرجع الشطر الشمالي؟",
+      "expected_search_type": "phase",
+      "relevant_document_ids": [
+        "phase:1"
+      ],
+      "expected_answer_facts": {
+        "phase_name": "Tranche Nord",
+        "phase_reference": "PH-CONTEXT"
+      },
+      "negative_reason": null,
+      "retrieval_mode": "semantic",
+      "is_negative": false
+    },
+    {
+      "id": "en-phase-reference",
+      "language": "en",
+      "question": "What is the reference for the North phase?",
+      "expected_search_type": "phase",
+      "relevant_document_ids": [
+        "phase:1"
+      ],
+      "expected_answer_facts": {
+        "phase_name": "Tranche Nord",
+        "phase_reference": "PH-CONTEXT"
+      },
+      "negative_reason": null,
+      "retrieval_mode": "semantic",
+      "is_negative": false
+    },
+    {
+      "id": "fr-property-balcony",
+      "language": "fr",
+      "question": "L’appartement témoin dispose-t-il d’un balcon ?",
+      "expected_search_type": "property",
+      "relevant_document_ids": [
+        "property:1"
+      ],
+      "expected_answer_facts": {
+        "property_title": "Appartement témoin",
+        "balcony": true
+      },
+      "negative_reason": null,
+      "retrieval_mode": "semantic",
+      "is_negative": false
+    },
+    {
+      "id": "ar-property-balcony",
+      "language": "ar",
+      "question": "هل تحتوي الشقة النموذجية على شرفة؟",
+      "expected_search_type": "property",
+      "relevant_document_ids": [
+        "property:1"
+      ],
+      "expected_answer_facts": {
+        "property_title": "Appartement témoin",
+        "balcony": true
+      },
+      "negative_reason": null,
+      "retrieval_mode": "semantic",
+      "is_negative": false
+    },
+    {
+      "id": "en-property-balcony",
+      "language": "en",
+      "question": "Does the sample apartment have a balcony?",
+      "expected_search_type": "property",
+      "relevant_document_ids": [
+        "property:1"
+      ],
+      "expected_answer_facts": {
+        "property_title": "Appartement témoin",
+        "balcony": true
+      },
+      "negative_reason": null,
+      "retrieval_mode": "semantic",
+      "is_negative": false
+    },
+    {
+      "id": "fr-project-and-property",
+      "language": "fr",
+      "question": "Quel logement est lié à la Résidence des Jardins et dans quelle tranche se trouve-t-il ?",
+      "expected_search_type": "mixed",
+      "relevant_document_ids": [
+        "property:1"
+      ],
+      "expected_answer_facts": {
+        "property_title": "Appartement témoin",
+        "project_name": "Résidence des Jardins",
+        "phase_name": "Tranche Nord"
+      },
+      "negative_reason": null,
+      "retrieval_mode": "semantic",
+      "is_negative": false
+    },
+    {
+      "id": "ar-balcony-scope",
+      "language": "ar",
+      "question": "هل الشرفة خاصة بالشقة أم مشتركة بين السكان؟",
+      "expected_search_type": "property",
+      "relevant_document_ids": [],
+      "expected_answer_facts": null,
+      "negative_reason": "public corpus records balcony presence but not whether it is private or shared",
+      "retrieval_mode": "abstain",
+      "is_negative": true
+    },
+    {
+      "id": "en-balcony-scope",
+      "language": "en",
+      "question": "Is the balcony private to the apartment or shared by residents?",
+      "expected_search_type": "property",
+      "relevant_document_ids": [],
+      "expected_answer_facts": null,
+      "negative_reason": "public corpus records balcony presence but not whether it is private or shared",
+      "retrieval_mode": "abstain",
+      "is_negative": true
+    },
+    {
+      "id": "fr-balcony-scope",
+      "language": "fr",
+      "question": "Le balcon est-il privatif ou commun aux résidents ?",
+      "expected_search_type": "property",
+      "relevant_document_ids": [],
+      "expected_answer_facts": null,
+      "negative_reason": "public corpus records balcony presence but not whether it is private or shared",
+      "retrieval_mode": "abstain",
+      "is_negative": true
+    },
+    {
+      "id": "fr-unknown-price",
+      "language": "fr",
+      "question": "Quel est le prix exact de l’appartement témoin ?",
+      "expected_search_type": "sql",
+      "relevant_document_ids": [],
+      "expected_answer_facts": {
+        "source_of_truth": "SQLite",
+        "field": "price"
+      },
+      "negative_reason": null,
+      "retrieval_mode": "sql",
+      "is_negative": false
+    },
+    {
+      "id": "ar-unknown-price",
+      "language": "ar",
+      "question": "ما السعر الدقيق للشقة النموذجية؟",
+      "expected_search_type": "sql",
+      "relevant_document_ids": [],
+      "expected_answer_facts": {
+        "source_of_truth": "SQLite",
+        "field": "price"
+      },
+      "negative_reason": null,
+      "retrieval_mode": "sql",
+      "is_negative": false
+    },
+    {
+      "id": "en-unknown-price",
+      "language": "en",
+      "question": "What is the exact price of the sample apartment?",
+      "expected_search_type": "sql",
+      "relevant_document_ids": [],
+      "expected_answer_facts": {
+        "source_of_truth": "SQLite",
+        "field": "price"
+      },
+      "negative_reason": null,
+      "retrieval_mode": "sql",
+      "is_negative": false
+    }
+  ]
+}

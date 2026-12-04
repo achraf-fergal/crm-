@@ -1,0 +1,70 @@
+<?php
+
+namespace App\Ai\Tools;
+
+use App\Services\Chatbot\PublicPropertySearchService;
+use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Illuminate\Validation\ValidationException;
+use Laravel\Ai\Contracts\Tool;
+use Laravel\Ai\Tools\Request;
+use Stringable;
+
+class SearchAvailableProperties implements Tool
+{
+    public function description(): Stringable|string
+    {
+        return 'Search the CRM for properties that are publicly published and currently available. '
+            .'Use it for verified property prices, location, type, surface, rooms, bathrooms, balcony, '
+            .'terrace and other registered characteristics. Returns public details and a public page link when safely resolvable.';
+    }
+
+    public function schema(JsonSchema $schema): array
+    {
+        return [
+            'search' => $schema->string()->description('Free-text search across property and published project information.'),
+            'city' => $schema->string()->description('City recorded on the associated project.'),
+            'property_type' => $schema->string()->description('Property type name, such as Appartement or Maison.'),
+            'min_price' => $schema->number()->min(0)->description('Minimum listed price, inclusive.'),
+            'max_price' => $schema->number()->min(0)->description('Maximum listed price, inclusive.'),
+            'min_surface' => $schema->number()->min(0)->description('Minimum habitable surface in square metres, inclusive.'),
+            'max_surface' => $schema->number()->min(0)->description('Maximum habitable surface in square metres, inclusive.'),
+            'bedrooms' => $schema->integer()->min(0)->max(30)->description('Exact bedroom count from the CRM field “Nombre de chambres”.'),
+            'bathrooms' => $schema->integer()->min(0)->max(20)->description('Exact bathroom count from the CRM field “Nombre de salles de bain”.'),
+            'balcony' => $schema->boolean()->description('Whether the CRM field “Balcon” is true or false.'),
+            'min_terrace_surface' => $schema->number()->min(0)->description('Minimum terrace surface in square metres.'),
+            'limit' => $schema->integer()->min(1)->max(5)->description('Maximum number of results to return (1 to 5).'),
+        ];
+    }
+
+    public function handle(Request $request): Stringable|string
+    {
+        try {
+            $service = app(PublicPropertySearchService::class);
+            $criteria = $service->validateCriteria($request->all());
+            $properties = $service->search($criteria);
+        } catch (ValidationException $exception) {
+            return $this->encode([
+                'error' => 'invalid_criteria',
+                'messages' => $exception->errors(),
+                'criteria' => [],
+                'result_count' => 0,
+                'properties' => [],
+            ]);
+        }
+
+        return $this->encode([
+            'criteria' => $criteria,
+            'result_count' => count($properties),
+            'properties' => $properties,
+        ]);
+    }
+
+    /** @param array<string, mixed> $data */
+    private function encode(array $data): string
+    {
+        return json_encode(
+            $data,
+            JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PRETTY_PRINT,
+        ) ?: '{"error":"encoding_failed","result_count":0,"properties":[]}';
+    }
+}
