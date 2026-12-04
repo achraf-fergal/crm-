@@ -193,7 +193,9 @@ class ChatbotRagPreflight extends Command
                    rolcreaterole AS can_create_roles,
                    has_database_privilege('rag_runtime', current_database(), 'CREATE') AS database_create,
                    has_schema_privilege('rag_runtime', ?, 'USAGE') AS schema_usage,
-                   has_schema_privilege('rag_runtime', ?, 'CREATE') AS schema_create
+                   has_schema_privilege('rag_runtime', ?, 'CREATE') AS schema_create,
+                   has_schema_privilege('rag_runtime', 'extensions', 'USAGE') AS extensions_usage,
+                   has_schema_privilege('rag_runtime', 'extensions', 'CREATE') AS extensions_create
             FROM pg_roles
             WHERE rolname = 'rag_runtime'
         SQL, [$schema, $schema]);
@@ -210,7 +212,7 @@ class ChatbotRagPreflight extends Command
                 WHERE role.rolname = 'rag_runtime'
             SQL)->total;
             $this->line(sprintf(
-                'Provisioned runtime role rag_runtime: LOGIN %s; SUPERUSER %s; NOINHERIT %s; BYPASSRLS %s; memberships %d; database CREATE %s; schema USAGE %s; schema CREATE %s.',
+                'Provisioned runtime role rag_runtime: LOGIN %s; SUPERUSER %s; NOINHERIT %s; BYPASSRLS %s; memberships %d; database CREATE %s; chatbot USAGE %s; chatbot CREATE %s; extensions USAGE %s; extensions CREATE %s.',
                 $role->can_login ? 'yes' : 'no',
                 $role->is_superuser ? 'yes' : 'no',
                 ! $role->inherits_roles ? 'yes' : 'no',
@@ -219,6 +221,8 @@ class ChatbotRagPreflight extends Command
                 $role->database_create ? 'yes' : 'no',
                 $role->schema_usage ? 'yes' : 'no',
                 $role->schema_create ? 'yes' : 'no',
+                $role->extensions_usage ? 'yes' : 'no',
+                $role->extensions_create ? 'yes' : 'no',
             ));
 
             foreach (['rag_embedding_profiles', 'public_knowledge_documents', 'public_knowledge_embeddings'] as $table) {

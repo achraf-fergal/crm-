@@ -1,4 +1,5 @@
 -- Proposal only. Do NOT run this file against production until reviewed and approved.
+-- Execute only in Supabase project ahfhbjybwqtrzbxfowby (not ywdzdohnzksrcznlrvmb).
 -- The audited database currently stores RAG tables in schema chatbot. Keep that schema unchanged.
 -- This transaction creates the restricted LOGIN role without a password if absent. Provision its
 -- password separately through the approved Supabase secret channel before configuring Laravel.
@@ -42,6 +43,21 @@ BEGIN
     END IF;
     IF has_schema_privilege('rag_runtime', 'chatbot', 'CREATE') THEN
         RAISE EXCEPTION 'rag_runtime must not have CREATE privilege in the chatbot schema.';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_namespace
+        WHERE nspname = 'extensions'
+    ) THEN
+        RAISE EXCEPTION 'Required extensions schema is missing.';
+    END IF;
+    IF has_schema_privilege(
+        'rag_runtime',
+        'extensions',
+        'CREATE'
+    ) THEN
+        RAISE EXCEPTION
+            'rag_runtime must not have CREATE privilege on extensions.';
     END IF;
     IF EXISTS (
         SELECT 1 FROM pg_class

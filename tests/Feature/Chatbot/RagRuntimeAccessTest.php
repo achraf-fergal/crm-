@@ -56,12 +56,12 @@ class RagRuntimeAccessTest extends TestCase
 
     public function test_runtime_role_membership_in_an_administrative_role_is_rejected(): void
     {
-        $this->assertRoleMembershipRejected();
+        $this->assertRoleMembershipRejected('runtime_is_member');
     }
 
     public function test_another_login_role_membership_in_runtime_is_rejected(): void
     {
-        $this->assertRoleMembershipRejected();
+        $this->assertRoleMembershipRejected('runtime_is_granted_to_login');
     }
 
     public function test_runtime_without_any_inbound_or_outbound_role_memberships_is_accepted(): void
@@ -300,6 +300,39 @@ class RagRuntimeAccessTest extends TestCase
         app(RagRuntimeConnectionGuard::class)->connection();
     }
 
+    public function test_runtime_create_privilege_on_extensions_schema_is_rejected(): void
+    {
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
+        $connection = Mockery::mock(Connection::class);
+        $connection->shouldReceive('getPdo')->once()->andReturn(new PDO('sqlite::memory:'));
+        $connection->shouldReceive('getDriverName')->once()->andReturn('pgsql');
+        $connection->shouldReceive('selectOne')->once()->andReturn((object) [
+            'role_name' => 'rag_runtime', 'can_login' => true, 'is_superuser' => false,
+            'can_create_database' => false, 'can_create_roles' => false, 'inherits_roles' => false,
+            'can_replicate' => false, 'bypasses_rls' => false, 'can_create_in_database' => false,
+            'schema_usage' => true, 'can_create_in_schema' => false,
+            'extensions_usage' => true, 'can_create_in_extensions' => true,
+            'statement_timeout_ms' => 10000, 'has_role_memberships' => false,
+        ]);
+        DB::shouldReceive('connection')->once()->with('pgsql_rag_runtime')->andReturn($connection);
+
+        $this->expectException(RagRuntimeAccessException::class);
+        app(RagRuntimeConnectionGuard::class)->connection();
+    }
+
+    public function test_provisioning_and_preflight_check_extensions_create_privilege(): void
+    {
+        $provisioning = file_get_contents(base_path('database/rag-runtime/pgsql_rag_runtime_provisioning.sql'));
+        $preflight = file_get_contents(app_path('Console/Commands/ChatbotRagPreflight.php'));
+
+        $this->assertIsString($provisioning);
+        $this->assertMatchesRegularExpression("/IF NOT EXISTS \\(\\s*SELECT 1\\s*FROM pg_namespace\\s*WHERE nspname = 'extensions'\\s*\\)/", $provisioning);
+        $this->assertMatchesRegularExpression("/IF has_schema_privilege\\(\\s*'rag_runtime',\\s*'extensions',\\s*'CREATE'\\s*\\)/", $provisioning);
+        $this->assertIsString($preflight);
+        $this->assertStringContainsString("has_schema_privilege('rag_runtime', 'extensions', 'CREATE') AS extensions_create", $preflight);
+        $this->assertStringContainsString('$role->extensions_create ? \'yes\' : \'no\'', $preflight);
+    }
+
     public function test_runtime_role_with_any_write_privilege_is_rejected(): void
     {
         $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
@@ -404,15 +437,22 @@ class RagRuntimeAccessTest extends TestCase
         app(RagRuntimeConnectionGuard::class)->connection();
     }
 
-    private function validRuntimeConnection(?array $policies = null, bool $hasSequencePrivileges = false, bool $hasRoleMemberships = false): Connection
-    {
+    private function validRuntimeConnection(
+        ?array $policies = null,
+        bool $hasSequencePrivileges = false,
+        bool $hasRoleMemberships = false,
+        ?string $simulatedMembership = null,
+    ): Connection {
         $connection = Mockery::mock(Connection::class);
         $connection->shouldReceive('getPdo')->once()->andReturn(new PDO('sqlite::memory:'));
         $connection->shouldReceive('getDriverName')->once()->andReturn('pgsql');
-        $connection->shouldReceive('selectOne')->zeroOrMoreTimes()->andReturnUsing(function (string $sql) use ($hasRoleMemberships, $hasSequencePrivileges): object {
+        $connection->shouldReceive('selectOne')->zeroOrMoreTimes()->andReturnUsing(function (string $sql) use ($hasRoleMemberships, $hasSequencePrivileges, $simulatedMembership): object {
             if (str_contains($sql, 'has_role_memberships')) {
                 $this->assertStringContainsString('membership.member = role.oid', $sql);
                 $this->assertStringContainsString('OR membership.roleid = role.oid', $sql);
+                if ($simulatedMembership !== null) {
+                    $this->assertContains($simulatedMembership, ['runtime_is_member', 'runtime_is_granted_to_login']);
+                }
 
                 return (object) [
                     'role_name' => 'rag_runtime', 'can_login' => true, 'is_superuser' => false,
@@ -526,10 +566,13 @@ class RagRuntimeAccessTest extends TestCase
         app(RagRuntimeConnectionGuard::class)->connection();
     }
 
-    private function assertRoleMembershipRejected(): void
+    private function assertRoleMembershipRejected(string $simulatedMembership): void
     {
         $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
-        $connection = $this->validRuntimeConnection(hasRoleMemberships: true);
+        $connection = $this->validRuntimeConnection(
+            hasRoleMemberships: true,
+            simulatedMembership: $simulatedMembership,
+        );
 
         $this->expectException(RagRuntimeAccessException::class);
         app(RagRuntimeConnectionGuard::class)->connection();
