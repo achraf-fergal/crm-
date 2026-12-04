@@ -13,6 +13,8 @@ class RagRuntimeConnectionGuard
 
     private const ROLE = 'rag_runtime';
 
+    private const PROJECT_REFERENCE_PATTERN = '[a-z0-9]{20}';
+
     /** @var array<string, array<int, string>> */
     private const SELECT_COLUMNS = [
         'rag_embedding_profiles' => [
@@ -33,7 +35,7 @@ class RagRuntimeConnectionGuard
     {
         $connectionName = config('chatbot-rag.runtime_connection');
         $runtime = config('database.connections.'.self::CONNECTION);
-        $adminUsername = config('database.connections.pgsql_rag.username');
+        $admin = config('database.connections.pgsql_rag');
 
         if ($connectionName !== self::CONNECTION || ! is_array($runtime)) {
             throw new RagRuntimeAccessException('The restricted RAG runtime connection is not configured.');
@@ -56,11 +58,7 @@ class RagRuntimeConnectionGuard
             throw new RagRuntimeAccessException('Restricted runtime configuration is incomplete. Set: '.implode(', ', $missing).'.');
         }
 
-        if (($runtime['driver'] ?? null) !== 'pgsql'
-            || ($runtime['username'] ?? null) !== self::ROLE
-            || $runtime['username'] === $adminUsername
-            || ! is_string($runtime['schema'] ?? null)
-            || ! preg_match('/\A[a-zA-Z_][a-zA-Z0-9_]*\z/', $runtime['schema'])) {
+        if (! is_array($admin) || ! $this->isSafeRuntimeLoginConfiguration($runtime, $admin)) {
             throw new RagRuntimeAccessException('The RAG runtime connection must use the dedicated read-only PostgreSQL role.');
         }
 
@@ -78,6 +76,81 @@ class RagRuntimeConnectionGuard
         $this->assertRestrictedAccess($connection, $runtime['schema']);
 
         return $connection;
+    }
+
+    /** @param array<string, mixed> $runtime
+     * @param  array<string, mixed>  $admin
+     */
+    private function isSafeRuntimeLoginConfiguration(array $runtime, array $admin): bool
+    {
+        if (($runtime['driver'] ?? null) !== 'pgsql'
+            || ($runtime['url'] ?? null) !== null
+            || ! is_string($runtime['schema'] ?? null)
+            || ! preg_match('/\A[a-zA-Z_][a-zA-Z0-9_]*\z/', $runtime['schema'])
+            || ! is_string($runtime['host'] ?? null)
+            || ! is_string($runtime['username'] ?? null)
+            || (string) ($runtime['port'] ?? '') !== '5432'
+            || ($runtime['database'] ?? null) !== ($admin['database'] ?? null)
+            || ($runtime['database'] ?? null) !== 'postgres'
+            || ! is_string($admin['host'] ?? null)
+            || ! is_string($admin['username'] ?? null)
+            || (string) ($admin['port'] ?? '') !== '5432') {
+            return false;
+        }
+
+        $projectReference = $this->administrativeProjectReference($admin);
+        if ($projectReference === null) {
+            return false;
+        }
+
+        $runtimeHost = strtolower(trim($runtime['host']));
+        $adminUsername = trim($admin['username']);
+
+        if ($this->isSharedPoolerHost($runtimeHost)) {
+            return $runtime['username'] === self::ROLE.'.'.$projectReference
+                && $runtime['username'] !== $adminUsername;
+        }
+
+        $runtimeProjectReference = $this->directEndpointProjectReference($runtimeHost);
+
+        return $runtimeProjectReference !== null
+            && hash_equals($projectReference, $runtimeProjectReference)
+            && $runtime['username'] === self::ROLE
+            && $runtime['username'] !== $adminUsername;
+    }
+
+    /** @param array<string, mixed> $admin */
+    private function administrativeProjectReference(array $admin): ?string
+    {
+        $adminHost = strtolower(trim((string) $admin['host']));
+        $adminUsername = trim((string) $admin['username']);
+        $usernameReference = null;
+        if (preg_match('/\Apostgres\.('.self::PROJECT_REFERENCE_PATTERN.')\z/', $adminUsername, $matches)) {
+            $usernameReference = $matches[1];
+        }
+
+        if ($this->isSharedPoolerHost($adminHost)) {
+            return $usernameReference;
+        }
+
+        $hostReference = $this->directEndpointProjectReference($adminHost);
+        if ($hostReference === null || ($usernameReference !== null && $usernameReference !== $hostReference)) {
+            return null;
+        }
+
+        return $hostReference;
+    }
+
+    private function isSharedPoolerHost(string $host): bool
+    {
+        return preg_match('/\A[a-z0-9.-]+\.pooler\.supabase\.com\z/i', $host) === 1;
+    }
+
+    private function directEndpointProjectReference(string $host): ?string
+    {
+        return preg_match('/\Adb\.('.self::PROJECT_REFERENCE_PATTERN.')\.supabase\.co\z/i', $host, $matches)
+            ? strtolower($matches[1])
+            : null;
     }
 
     private function assertRestrictedAccess(Connection $connection, string $schema): void
@@ -230,6 +303,118 @@ class RagRuntimeConnectionGuard
             return strtolower($token);
         }, $matches[0]);
 
+        $withoutHarmlessCasts = [];
+        for ($index = 0; $index < count($tokens); $index++) {
+            $token = $tokens[$index];
+            $previous = $withoutHarmlessCasts === [] ? null : $withoutHarmlessCasts[array_key_last($withoutHarmlessCasts)];
+            if ($token === '::' && ($previous !== null)
+                && ($previous[0] === "'" || preg_match('/\A[0-9]+\z/', $previous))) {
+                $type = $tokens[$index + 1] ?? null;
+                if (in_array($type, ['text', 'varchar'], true)) {
+                    $index++;
+                    if (($tokens[$index + 1] ?? null) === '(' && isset($tokens[$index + 2], $tokens[$index + 3])
+                        && ctype_digit($tokens[$index + 2]) && $tokens[$index + 3] === ')') {
+                        $index += 3;
+                    }
+
+                    continue;
+                }
+                if ($type === 'character' && ($tokens[$index + 2] ?? null) === 'varying') {
+                    $index += 2;
+                    if (($tokens[$index + 1] ?? null) === '(' && isset($tokens[$index + 2], $tokens[$index + 3])
+                        && ctype_digit($tokens[$index + 2]) && $tokens[$index + 3] === ')') {
+                        $index += 3;
+                    }
+
+                    continue;
+                }
+                if ($type === 'integer' && preg_match('/\A[0-9]+\z/', $previous)) {
+                    $index++;
+
+                    continue;
+                }
+            }
+            $withoutHarmlessCasts[] = $token;
+        }
+
+        $tokens = $this->removeRedundantPolicyGrouping($withoutHarmlessCasts);
+
         return implode(' ', $tokens);
+    }
+
+    /** @param array<int, string> $tokens
+     * @return array<int, string>
+     */
+    private function removeRedundantPolicyGrouping(array $tokens): array
+    {
+        do {
+            $changed = false;
+            foreach ($tokens as $index => $token) {
+                if ($token === '(') {
+                    $closing = $this->matchingParenthesis($tokens, $index);
+                    if ($closing !== null && $this->isRedundantPolicyGrouping($tokens, $index, $closing)) {
+                        array_splice($tokens, $closing, 1);
+                        array_splice($tokens, $index, 1);
+                        $changed = true;
+                        break;
+                    }
+                }
+            }
+        } while ($changed);
+
+        while (($tokens[0] ?? null) === '(') {
+            $closing = $this->matchingParenthesis($tokens, 0);
+            if ($closing !== count($tokens) - 1) {
+                break;
+            }
+            array_shift($tokens);
+            array_pop($tokens);
+        }
+
+        return $tokens;
+    }
+
+    /** @param array<int, string> $tokens */
+    private function isRedundantPolicyGrouping(array $tokens, int $opening, int $closing): bool
+    {
+        $previous = $tokens[$opening - 1] ?? null;
+        if ($previous !== null && ! in_array($previous, ['and', 'or', 'not', 'where', 'having', '(', '=', '<>', '!=', '<', '>', '<=', '>='], true)) {
+            return false;
+        }
+
+        $depth = 0;
+        $containsTopLevelBoolean = false;
+        for ($index = $opening + 1; $index < $closing; $index++) {
+            if ($tokens[$index] === '(') {
+                $depth++;
+            } elseif ($tokens[$index] === ')') {
+                $depth--;
+            } elseif ($depth === 0 && in_array($tokens[$index], ['and', 'or'], true)) {
+                $containsTopLevelBoolean = true;
+                break;
+            }
+        }
+
+        if ($containsTopLevelBoolean && in_array($previous, ['where', 'having'], true)
+            && in_array($tokens[$closing + 1] ?? null, [null, ')'], true)) {
+            return true;
+        }
+
+        return ! $containsTopLevelBoolean;
+    }
+
+    /** @param array<int, string> $tokens */
+    private function matchingParenthesis(array $tokens, int $opening): ?int
+    {
+        $depth = 0;
+        for ($index = $opening; $index < count($tokens); $index++) {
+            if ($tokens[$index] === '(') {
+                $depth++;
+            } elseif ($tokens[$index] === ')' && --$depth === 0) {
+                return $index;
+            }
+        }
+
+        return null;
     }
 }

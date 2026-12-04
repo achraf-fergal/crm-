@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Services\Chatbot\Rag\RagMigrationStateValidator;
 use App\Services\Chatbot\Rag\RagRuntimeAccessException;
 use App\Services\Chatbot\Rag\RagRuntimeConnectionGuard;
 use Illuminate\Console\Command;
@@ -128,13 +129,7 @@ class ChatbotRagPreflight extends Command
 
             $this->reportRuntimeProvisioningState($connection, $schema);
 
-            $ragMigrationNames = [
-                '2026_12_03_000001_create_rag_profiles_and_documents',
-                '2026_12_03_000002_create_public_knowledge_embeddings',
-                '2026_12_03_000003_harden_rag_embedding_profiles',
-                '2026_12_03_000004_add_rag_document_sync_run',
-                '2026_12_03_000005_enable_profile_rls',
-            ];
+            $ragMigrationNames = RagMigrationStateValidator::EXPECTED_MIGRATIONS;
             $migrationRepositorySchema = $connection->table('pg_class AS relation')
                 ->join('pg_namespace AS namespace', 'namespace.oid', '=', 'relation.relnamespace')
                 ->where('relation.relname', 'migrations')
@@ -157,8 +152,9 @@ class ChatbotRagPreflight extends Command
                 : [];
             $this->line('Migration repository schema: '.($migrationRepositorySchema ?? 'not yet created').'.');
             $this->line('RAG migrations recorded: '.count($appliedRagMigrations).'/'.count($ragMigrationNames).'.');
-            $migrationStateConsistent = ($ragTableCount === 0 && $appliedRagMigrations === [])
-                || ($ragTableCount > 0 && $appliedRagMigrations !== []);
+            $migrationStateConsistent = app(RagMigrationStateValidator::class)
+                ->isConsistent($ragTableCount, $appliedRagMigrations);
+            $this->line('RAG migration state: '.($migrationStateConsistent ? 'consistent' : 'inconsistent').'.');
 
             $defaultIsSqlite = config('database.default') === 'sqlite' && $this->defaultDriver() === 'sqlite';
 
@@ -221,7 +217,7 @@ class ChatbotRagPreflight extends Command
                                OR has_any_column_privilege('rag_runtime', to_regclass(?), 'UPDATE')
                                OR has_table_privilege('rag_runtime', to_regclass(?), 'DELETE')
                                OR has_table_privilege('rag_runtime', to_regclass(?), 'TRUNCATE') AS can_write
-                SQL, array_fill($qualifiedTable, [8]));
+                SQL, array_fill(0, 8, $qualifiedTable));
                 $this->line(sprintf(
                     'rag_runtime privileges on %s: SELECT %s; write %s.',
                     $table,

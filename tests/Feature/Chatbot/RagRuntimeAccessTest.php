@@ -24,7 +24,7 @@ class RagRuntimeAccessTest extends TestCase
 
     public function test_missing_runtime_credentials_fail_without_opening_admin_connection(): void
     {
-        $this->setRuntimeConfiguration(host: '', database: '', username: 'rag_runtime', password: '');
+        $this->setRuntimeConfiguration(host: '', database: '', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: '');
         DB::shouldReceive('connection')->never();
 
         try {
@@ -39,8 +39,7 @@ class RagRuntimeAccessTest extends TestCase
 
     public function test_admin_username_is_never_accepted_for_runtime(): void
     {
-        $this->setRuntimeConfiguration(host: 'runtime.example.test', database: 'postgres', username: 'postgres', password: 'test-secret');
-        config(['database.connections.pgsql_rag.username' => 'postgres']);
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'postgres.ahfhbjybwqtrzbxfowby', password: 'test-secret');
         DB::shouldReceive('connection')->never();
 
         $this->expectException(RagRuntimeAccessException::class);
@@ -49,41 +48,57 @@ class RagRuntimeAccessTest extends TestCase
 
     public function test_runtime_connection_accepts_only_expected_select_columns_and_read_only_rls_role(): void
     {
-        $this->setRuntimeConfiguration(host: 'runtime.example.test', database: 'postgres', username: 'rag_runtime', password: 'test-secret');
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
+        $connection = $this->validRuntimeConnection();
+
+        $this->assertSame($connection, app(RagRuntimeConnectionGuard::class)->connection());
+    }
+
+    public function test_postgresql_style_policy_rendering_with_text_casts_is_accepted(): void
+    {
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
+        $connection = $this->validRuntimeConnection($this->postgresRenderedPolicies());
+
+        $this->assertSame($connection, app(RagRuntimeConnectionGuard::class)->connection());
+    }
+
+    public function test_wrong_pooler_project_reference_is_rejected_without_connecting(): void
+    {
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ywdzdohnzksrcznlrvmb', password: 'test-secret');
+        DB::shouldReceive('connection')->never();
+
+        $this->expectException(RagRuntimeAccessException::class);
+        app(RagRuntimeConnectionGuard::class)->connection();
+    }
+
+    public function test_bare_runtime_username_is_rejected_on_shared_pooler(): void
+    {
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime', password: 'test-secret');
+        DB::shouldReceive('connection')->never();
+
+        $this->expectException(RagRuntimeAccessException::class);
+        app(RagRuntimeConnectionGuard::class)->connection();
+    }
+
+    public function test_bare_runtime_username_is_accepted_for_matching_direct_endpoint(): void
+    {
+        $this->setRuntimeConfiguration(host: 'db.ahfhbjybwqtrzbxfowby.supabase.co', database: 'postgres', username: 'rag_runtime', password: 'test-secret');
+        $connection = $this->validRuntimeConnection();
+
+        $this->assertSame($connection, app(RagRuntimeConnectionGuard::class)->connection());
+    }
+
+    public function test_login_that_resolves_to_a_different_database_role_is_rejected(): void
+    {
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
         $connection = Mockery::mock(Connection::class);
         $connection->shouldReceive('getPdo')->once()->andReturn(new PDO('sqlite::memory:'));
         $connection->shouldReceive('getDriverName')->once()->andReturn('pgsql');
-        $connection->shouldReceive('selectOne')->once()->andReturn((object) [
-            'role_name' => 'rag_runtime',
-            'can_login' => true,
-            'is_superuser' => false,
-            'can_create_database' => false,
-            'can_create_roles' => false,
-            'inherits_roles' => false,
-            'can_replicate' => false,
-            'bypasses_rls' => false,
-            'can_create_in_database' => false,
-            'schema_usage' => true,
-            'can_create_in_schema' => false,
-            'extensions_usage' => true,
-            'can_create_in_extensions' => false,
-            'statement_timeout_ms' => 10000,
-            'has_role_memberships' => false,
-        ]);
-        $connection->shouldReceive('select')->once()->andReturn([
-            $this->relation('rag_embedding_profiles'),
-            $this->relation('public_knowledge_documents'),
-            $this->relation('public_knowledge_embeddings'),
-        ]);
-        $connection->shouldReceive('select')->once()->andReturn($this->selectableColumns());
-        $connection->shouldReceive('select')->once()->andReturn([
-            $this->policy('rag_embedding_profiles', 'rag_runtime_active_profiles_select', "status = 'active' AND profile_key = 'gemini-embedding-2-text-v1-1536' AND provider = 'gemini' AND model = 'gemini-embedding-2' AND dimensions = 1536 AND distance_metric = 'cosine' AND query_format_version = 'gemini-embedding-2-query-v1'"),
-            $this->policy('public_knowledge_documents', 'rag_runtime_eligible_documents_select', "is_eligible IS TRUE AND index_status = 'indexed' AND current_profile_key = 'gemini-embedding-2-text-v1-1536' AND EXISTS ( SELECT 1 FROM chatbot.rag_embedding_profiles profile WHERE profile.profile_key = public_knowledge_documents.current_profile_key AND profile.status = 'active' AND profile.dimensions = 1536 AND profile.distance_metric = 'cosine' )"),
-            $this->policy('public_knowledge_embeddings', 'rag_runtime_indexed_embeddings_select', "status = 'indexed' AND embedding IS NOT NULL AND profile_key = 'gemini-embedding-2-text-v1-1536' AND dimensions = 1536 AND EXISTS ( SELECT 1 FROM chatbot.rag_embedding_profiles profile WHERE profile.profile_key = public_knowledge_embeddings.profile_key AND profile.status = 'active' AND profile.dimensions = public_knowledge_embeddings.dimensions AND profile.distance_metric = 'cosine' ) AND EXISTS ( SELECT 1 FROM chatbot.public_knowledge_documents document WHERE document.document_key = public_knowledge_embeddings.document_key AND document.is_eligible IS TRUE AND document.index_status = 'indexed' AND document.current_profile_key = public_knowledge_embeddings.profile_key AND document.embedding_input_hash = public_knowledge_embeddings.embedding_input_hash )"),
-        ]);
+        $connection->shouldReceive('selectOne')->once()->andReturn((object) ['role_name' => 'postgres']);
         DB::shouldReceive('connection')->once()->with('pgsql_rag_runtime')->andReturn($connection);
 
-        $this->assertSame($connection, app(RagRuntimeConnectionGuard::class)->connection());
+        $this->expectException(RagRuntimeAccessException::class);
+        app(RagRuntimeConnectionGuard::class)->connection();
     }
 
     public function test_policy_with_unrestricted_using_expression_is_rejected(): void
@@ -149,7 +164,7 @@ class RagRuntimeAccessTest extends TestCase
 
     public function test_bypassrls_runtime_role_is_rejected(): void
     {
-        $this->setRuntimeConfiguration(host: 'runtime.example.test', database: 'postgres', username: 'rag_runtime', password: 'test-secret');
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
         $connection = Mockery::mock(Connection::class);
         $connection->shouldReceive('getPdo')->once()->andReturn(new PDO('sqlite::memory:'));
         $connection->shouldReceive('getDriverName')->once()->andReturn('pgsql');
@@ -178,7 +193,7 @@ class RagRuntimeAccessTest extends TestCase
 
     public function test_runtime_without_pgvector_schema_usage_is_rejected(): void
     {
-        $this->setRuntimeConfiguration(host: 'runtime.example.test', database: 'postgres', username: 'rag_runtime', password: 'test-secret');
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
         $connection = Mockery::mock(Connection::class);
         $connection->shouldReceive('getPdo')->once()->andReturn(new PDO('sqlite::memory:'));
         $connection->shouldReceive('getDriverName')->once()->andReturn('pgsql');
@@ -199,7 +214,7 @@ class RagRuntimeAccessTest extends TestCase
 
     public function test_runtime_role_with_any_write_privilege_is_rejected(): void
     {
-        $this->setRuntimeConfiguration(host: 'runtime.example.test', database: 'postgres', username: 'rag_runtime', password: 'test-secret');
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
         $connection = Mockery::mock(Connection::class);
         $connection->shouldReceive('getPdo')->once()->andReturn(new PDO('sqlite::memory:'));
         $connection->shouldReceive('getDriverName')->once()->andReturn('pgsql');
@@ -233,7 +248,7 @@ class RagRuntimeAccessTest extends TestCase
 
     public function test_runtime_connection_failure_is_sanitized(): void
     {
-        $this->setRuntimeConfiguration(host: 'runtime.example.test', database: 'postgres', username: 'rag_runtime', password: 'test-secret');
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
         $connection = Mockery::mock(Connection::class);
         $connection->shouldReceive('getPdo')->once()->andThrow(new \RuntimeException('SECRET_RUNTIME_CONNECTION_DETAILS'));
         DB::shouldReceive('connection')->once()->with('pgsql_rag_runtime')->andReturn($connection);
@@ -249,7 +264,7 @@ class RagRuntimeAccessTest extends TestCase
 
     public function test_runtime_role_cannot_read_document_content(): void
     {
-        $this->setRuntimeConfiguration(host: 'runtime.example.test', database: 'postgres', username: 'rag_runtime', password: 'test-secret');
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
         $connection = Mockery::mock(Connection::class);
         $connection->shouldReceive('getPdo')->once()->andReturn(new PDO('sqlite::memory:'));
         $connection->shouldReceive('getDriverName')->once()->andReturn('pgsql');
@@ -284,16 +299,45 @@ class RagRuntimeAccessTest extends TestCase
         app(RagRuntimeConnectionGuard::class)->connection();
     }
 
+    private function validRuntimeConnection(?array $policies = null): Connection
+    {
+        $connection = Mockery::mock(Connection::class);
+        $connection->shouldReceive('getPdo')->once()->andReturn(new PDO('sqlite::memory:'));
+        $connection->shouldReceive('getDriverName')->once()->andReturn('pgsql');
+        $connection->shouldReceive('selectOne')->once()->andReturn((object) [
+            'role_name' => 'rag_runtime', 'can_login' => true, 'is_superuser' => false,
+            'can_create_database' => false, 'can_create_roles' => false, 'inherits_roles' => false,
+            'can_replicate' => false, 'bypasses_rls' => false, 'can_create_in_database' => false,
+            'schema_usage' => true, 'can_create_in_schema' => false,
+            'extensions_usage' => true, 'can_create_in_extensions' => false,
+            'statement_timeout_ms' => 10000, 'has_role_memberships' => false,
+        ]);
+        $connection->shouldReceive('select')->once()->andReturn([
+            $this->relation('rag_embedding_profiles'), $this->relation('public_knowledge_documents'),
+            $this->relation('public_knowledge_embeddings'),
+        ]);
+        $connection->shouldReceive('select')->once()->andReturn($this->selectableColumns());
+        $connection->shouldReceive('select')->once()->andReturn($policies ?? $this->validPolicies());
+        DB::shouldReceive('connection')->once()->with('pgsql_rag_runtime')->andReturn($connection);
+
+        return $connection;
+    }
+
     private function setRuntimeConfiguration(string $host, string $database, string $username, string $password): void
     {
         config([
+            'database.connections.pgsql_rag.host' => 'aws-1-eu-central-1.pooler.supabase.com',
+            'database.connections.pgsql_rag.port' => '5432',
+            'database.connections.pgsql_rag.database' => 'postgres',
+            'database.connections.pgsql_rag.username' => 'postgres.ahfhbjybwqtrzbxfowby',
             'database.connections.pgsql_rag_runtime.driver' => 'pgsql',
             'database.connections.pgsql_rag_runtime.host' => $host,
+            'database.connections.pgsql_rag_runtime.port' => '5432',
             'database.connections.pgsql_rag_runtime.database' => $database,
             'database.connections.pgsql_rag_runtime.username' => $username,
             'database.connections.pgsql_rag_runtime.password' => $password,
+            'database.connections.pgsql_rag_runtime.url' => null,
             'database.connections.pgsql_rag_runtime.schema' => 'chatbot',
-            'database.connections.pgsql_rag.username' => 'postgres-admin',
             'chatbot-rag.runtime_connection' => 'pgsql_rag_runtime',
         ]);
     }
@@ -321,10 +365,23 @@ class RagRuntimeAccessTest extends TestCase
         ];
     }
 
+    /** @return array<int, object> */
+    private function postgresRenderedPolicies(): array
+    {
+        $policies = $this->validPolicies();
+        foreach ($policies as $policy) {
+            $policy->qual = preg_replace("/'([^']*)'/", "'$1'::text", $policy->qual) ?? $policy->qual;
+            $policy->qual = preg_replace('/([a-z_][a-z0-9_.]* = (?:\'[^\']*\'::text|[0-9]+)|[a-z_][a-z0-9_.]* IS TRUE)/i', '($1)', $policy->qual) ?? $policy->qual;
+            $policy->qual = '('.$policy->qual.')';
+        }
+
+        return $policies;
+    }
+
     /** @param array<int, object> $policies */
     private function assertPoliciesRejected(array $policies): void
     {
-        $this->setRuntimeConfiguration(host: 'runtime.example.test', database: 'postgres', username: 'rag_runtime', password: 'test-secret');
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
         $connection = Mockery::mock(Connection::class);
         $connection->shouldReceive('getPdo')->once()->andReturn(new PDO('sqlite::memory:'));
         $connection->shouldReceive('getDriverName')->once()->andReturn('pgsql');
