@@ -441,17 +441,20 @@ class RagRuntimeAccessTest extends TestCase
         ?array $policies = null,
         bool $hasSequencePrivileges = false,
         bool $hasRoleMemberships = false,
-        ?string $simulatedMembership = null,
+        ?array $simulatedMembershipRow = null,
     ): Connection {
         $connection = Mockery::mock(Connection::class);
         $connection->shouldReceive('getPdo')->once()->andReturn(new PDO('sqlite::memory:'));
         $connection->shouldReceive('getDriverName')->once()->andReturn('pgsql');
-        $connection->shouldReceive('selectOne')->zeroOrMoreTimes()->andReturnUsing(function (string $sql) use ($hasRoleMemberships, $hasSequencePrivileges, $simulatedMembership): object {
+        $connection->shouldReceive('selectOne')->zeroOrMoreTimes()->andReturnUsing(function (string $sql) use ($hasRoleMemberships, $hasSequencePrivileges, $simulatedMembershipRow): object {
             if (str_contains($sql, 'has_role_memberships')) {
                 $this->assertStringContainsString('membership.member = role.oid', $sql);
                 $this->assertStringContainsString('OR membership.roleid = role.oid', $sql);
-                if ($simulatedMembership !== null) {
-                    $this->assertContains($simulatedMembership, ['runtime_is_member', 'runtime_is_granted_to_login']);
+                if ($simulatedMembershipRow !== null) {
+                    $this->assertTrue(
+                        $simulatedMembershipRow['member'] === 'rag_runtime'
+                        || $simulatedMembershipRow['granted_role'] === 'rag_runtime',
+                    );
                 }
 
                 return (object) [
@@ -566,12 +569,18 @@ class RagRuntimeAccessTest extends TestCase
         app(RagRuntimeConnectionGuard::class)->connection();
     }
 
-    private function assertRoleMembershipRejected(string $simulatedMembership): void
+    private function assertRoleMembershipRejected(string $direction): void
     {
         $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
+        $simulatedMembershipRow = match ($direction) {
+            'runtime_is_member' => ['member' => 'rag_runtime', 'granted_role' => 'admin_role'],
+            'runtime_is_granted_to_login' => ['member' => 'other_login', 'granted_role' => 'rag_runtime'],
+        };
+        $hasRoleMemberships = $simulatedMembershipRow['member'] === 'rag_runtime'
+            || $simulatedMembershipRow['granted_role'] === 'rag_runtime';
         $connection = $this->validRuntimeConnection(
-            hasRoleMemberships: true,
-            simulatedMembership: $simulatedMembership,
+            hasRoleMemberships: $hasRoleMemberships,
+            simulatedMembershipRow: $simulatedMembershipRow,
         );
 
         $this->expectException(RagRuntimeAccessException::class);
