@@ -99,6 +99,22 @@ class RagRuntimeAccessTest extends TestCase
         $this->assertPoliciesRejected($policies);
     }
 
+    public function test_policy_parentheses_are_preserved_when_comparing_precedence(): void
+    {
+        $policies = $this->validPolicies();
+        $policies[1]->qual = str_replace(['(', ')'], '', $policies[1]->qual);
+
+        $this->assertPoliciesRejected($policies);
+    }
+
+    public function test_policy_string_literals_are_case_sensitive(): void
+    {
+        $policies = $this->validPolicies();
+        $policies[0]->qual = str_replace('gemini-embedding-2-text-v1-1536', 'GEMINI-EMBEDDING-2-TEXT-V1-1536', $policies[0]->qual);
+
+        $this->assertPoliciesRejected($policies);
+    }
+
     public function test_unexpected_public_policy_is_rejected(): void
     {
         $policies = $this->validPolicies();

@@ -207,15 +207,23 @@ class RagRuntimeConnectionGuard
         }
     }
 
-    /** PostgreSQL deparses pg_policies.qual into a stable expression; normalize case and whitespace outside literals. */
+    /** Normalize unquoted SQL identifiers while preserving grouping and quoted values. */
     private function canonicalPolicyExpression(string $expression): string
     {
-        $expression = strtolower(trim($expression));
-        $expression = str_replace('"', '', $expression);
-        $expression = preg_replace('/\s+/', '', $expression) ?? $expression;
-        $expression = preg_replace('/::(character varying|varchar|text)(\([0-9]+\))?/', '', $expression) ?? $expression;
-        $expression = str_replace(['(', ')'], '', $expression);
+        preg_match_all(
+            "/'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|[a-zA-Z_][a-zA-Z0-9_$]*|[0-9]+(?:\\.[0-9]+)?|(?:<=|>=|<>|!=|::|->>|->|=>|:=)|[^\\s]/",
+            trim($expression),
+            $matches,
+        );
 
-        return $expression;
+        $tokens = array_map(static function (string $token): string {
+            if ($token[0] === "'" || $token[0] === '"' || preg_match('/\A[0-9]/', $token)) {
+                return $token;
+            }
+
+            return strtolower($token);
+        }, $matches[0]);
+
+        return implode(' ', $tokens);
     }
 }
