@@ -201,7 +201,11 @@ class RagRuntimeConnectionGuard
                        has_table_privilege(current_user, relation.oid, 'UPDATE')
                            OR has_any_column_privilege(current_user, relation.oid, 'UPDATE') AS can_update,
                        has_table_privilege(current_user, relation.oid, 'DELETE') AS can_delete,
-                       has_table_privilege(current_user, relation.oid, 'TRUNCATE') AS can_truncate
+                       has_table_privilege(current_user, relation.oid, 'TRUNCATE') AS can_truncate,
+                       has_table_privilege(current_user, relation.oid, 'REFERENCES') AS can_reference,
+                       has_any_column_privilege(current_user, relation.oid, 'REFERENCES') AS can_column_reference,
+                       has_table_privilege(current_user, relation.oid, 'TRIGGER') AS can_trigger,
+                       has_table_privilege(current_user, relation.oid, 'MAINTAIN') AS can_maintain
                 FROM pg_class relation
                 JOIN pg_namespace namespace ON namespace.oid = relation.relnamespace
                 WHERE namespace.nspname = ?
@@ -216,7 +220,9 @@ class RagRuntimeConnectionGuard
             foreach ($relations as $relation) {
                 if (! $relation->not_owner || ! $relation->rls_enabled || ! $relation->rls_applies
                     || $relation->table_select || $relation->can_insert || $relation->can_update
-                    || $relation->can_delete || $relation->can_truncate) {
+                    || $relation->can_delete || $relation->can_truncate || $relation->can_reference
+                    || $relation->can_column_reference
+                    || $relation->can_trigger || $relation->can_maintain) {
                     throw new RagRuntimeAccessException('RAG runtime table permissions are not read-only and policy-protected.');
                 }
             }
@@ -310,26 +316,19 @@ class RagRuntimeConnectionGuard
             if ($token === '::' && ($previous !== null)
                 && ($previous[0] === "'" || preg_match('/\A[0-9]+\z/', $previous))) {
                 $type = $tokens[$index + 1] ?? null;
-                if (in_array($type, ['text', 'varchar'], true)) {
+                if ($type === 'text') {
                     $index++;
-                    if (($tokens[$index + 1] ?? null) === '(' && isset($tokens[$index + 2], $tokens[$index + 3])
-                        && ctype_digit($tokens[$index + 2]) && $tokens[$index + 3] === ')') {
-                        $index += 3;
-                    }
 
                     continue;
                 }
-                if ($type === 'character' && ($tokens[$index + 2] ?? null) === 'varying') {
+                if ($type === 'varchar' && ($tokens[$index + 2] ?? null) !== '(') {
+                    $index++;
+
+                    continue;
+                }
+                if ($type === 'character' && ($tokens[$index + 2] ?? null) === 'varying'
+                    && ($tokens[$index + 3] ?? null) !== '(') {
                     $index += 2;
-                    if (($tokens[$index + 1] ?? null) === '(' && isset($tokens[$index + 2], $tokens[$index + 3])
-                        && ctype_digit($tokens[$index + 2]) && $tokens[$index + 3] === ')') {
-                        $index += 3;
-                    }
-
-                    continue;
-                }
-                if ($type === 'integer' && preg_match('/\A[0-9]+\z/', $previous)) {
-                    $index++;
 
                     continue;
                 }

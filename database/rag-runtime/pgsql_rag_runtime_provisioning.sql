@@ -67,6 +67,10 @@ BEGIN
               OR has_any_column_privilege('rag_runtime', relation.oid, 'UPDATE')
               OR has_table_privilege('rag_runtime', relation.oid, 'DELETE')
               OR has_table_privilege('rag_runtime', relation.oid, 'TRUNCATE')
+              OR has_table_privilege('rag_runtime', relation.oid, 'REFERENCES')
+              OR has_any_column_privilege('rag_runtime', relation.oid, 'REFERENCES')
+              OR has_table_privilege('rag_runtime', relation.oid, 'TRIGGER')
+              OR has_table_privilege('rag_runtime', relation.oid, 'MAINTAIN')
           )
     ) THEN
         RAISE EXCEPTION 'Unexpected PUBLIC privileges already reach rag_runtime; audit grants before provisioning.';

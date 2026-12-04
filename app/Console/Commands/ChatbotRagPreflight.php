@@ -85,18 +85,31 @@ class ChatbotRagPreflight extends Command
                     SELECT relation.relrowsecurity AS rls_enabled,
                            relation.relowner = current_user::regrole AS owned_by_connection_role,
                            has_table_privilege(current_user, relation.oid, 'SELECT') AS can_select,
-                           has_table_privilege(current_user, relation.oid, 'INSERT') AS can_insert,
-                           has_table_privilege(current_user, relation.oid, 'UPDATE') AS can_update
+                           has_table_privilege(current_user, relation.oid, 'INSERT')
+                               OR has_any_column_privilege(current_user, relation.oid, 'INSERT') AS can_insert,
+                           has_table_privilege(current_user, relation.oid, 'UPDATE')
+                               OR has_any_column_privilege(current_user, relation.oid, 'UPDATE') AS can_update,
+                           has_table_privilege(current_user, relation.oid, 'DELETE') AS can_delete,
+                           has_table_privilege(current_user, relation.oid, 'TRUNCATE') AS can_truncate,
+                           has_table_privilege(current_user, relation.oid, 'REFERENCES')
+                               OR has_any_column_privilege(current_user, relation.oid, 'REFERENCES') AS can_reference,
+                           has_table_privilege(current_user, relation.oid, 'TRIGGER') AS can_trigger,
+                           has_table_privilege(current_user, relation.oid, 'MAINTAIN') AS can_maintain
                     FROM pg_class AS relation
                     WHERE relation.oid = to_regclass(?)
                 SQL, [$qualifiedTable]);
                 $this->line(sprintf(
-                    '  RLS %s; connection role owner %s; SELECT/INSERT/UPDATE %s/%s/%s.',
+                    '  RLS %s; connection role owner %s; SELECT %s; non-read privileges INSERT/UPDATE/DELETE/TRUNCATE/REFERENCES/TRIGGER/MAINTAIN %s/%s/%s/%s/%s/%s/%s.',
                     $state->rls_enabled ? 'on' : 'off',
                     $state->owned_by_connection_role ? 'yes' : 'no',
                     $state->can_select ? 'yes' : 'no',
                     $state->can_insert ? 'yes' : 'no',
                     $state->can_update ? 'yes' : 'no',
+                    $state->can_delete ? 'yes' : 'no',
+                    $state->can_truncate ? 'yes' : 'no',
+                    $state->can_reference ? 'yes' : 'no',
+                    $state->can_trigger ? 'yes' : 'no',
+                    $state->can_maintain ? 'yes' : 'no',
                 ));
                 $tablePrivileges = (bool) ($state->can_select && $state->can_insert && $state->can_update);
                 $permissionsReady = $permissionsReady && $state->rls_enabled && ($state->owned_by_connection_role || $tablePrivileges);
@@ -216,8 +229,12 @@ class ChatbotRagPreflight extends Command
                                OR has_table_privilege('rag_runtime', to_regclass(?), 'UPDATE')
                                OR has_any_column_privilege('rag_runtime', to_regclass(?), 'UPDATE')
                                OR has_table_privilege('rag_runtime', to_regclass(?), 'DELETE')
-                               OR has_table_privilege('rag_runtime', to_regclass(?), 'TRUNCATE') AS can_write
-                SQL, array_fill(0, 8, $qualifiedTable));
+                               OR has_table_privilege('rag_runtime', to_regclass(?), 'TRUNCATE')
+                               OR has_table_privilege('rag_runtime', to_regclass(?), 'REFERENCES')
+                               OR has_any_column_privilege('rag_runtime', to_regclass(?), 'REFERENCES')
+                               OR has_table_privilege('rag_runtime', to_regclass(?), 'TRIGGER')
+                               OR has_table_privilege('rag_runtime', to_regclass(?), 'MAINTAIN') AS can_write
+                SQL, array_fill(0, 12, $qualifiedTable));
                 $this->line(sprintf(
                     'rag_runtime privileges on %s: SELECT %s; write %s.',
                     $table,
@@ -292,7 +309,11 @@ class ChatbotRagPreflight extends Command
                            OR has_table_privilege(current_user, relation.oid, 'UPDATE')
                            OR has_any_column_privilege(current_user, relation.oid, 'UPDATE')
                            OR has_table_privilege(current_user, relation.oid, 'DELETE')
-                           OR has_table_privilege(current_user, relation.oid, 'TRUNCATE') AS has_write_privileges
+                           OR has_table_privilege(current_user, relation.oid, 'TRUNCATE')
+                           OR has_table_privilege(current_user, relation.oid, 'REFERENCES')
+                           OR has_any_column_privilege(current_user, relation.oid, 'REFERENCES')
+                           OR has_table_privilege(current_user, relation.oid, 'TRIGGER')
+                           OR has_table_privilege(current_user, relation.oid, 'MAINTAIN') AS has_write_privileges
                 FROM pg_class relation
                 JOIN pg_namespace namespace ON namespace.oid = relation.relnamespace
                 WHERE namespace.nspname = ?

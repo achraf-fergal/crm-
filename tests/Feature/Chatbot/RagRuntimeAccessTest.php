@@ -62,6 +62,42 @@ class RagRuntimeAccessTest extends TestCase
         $this->assertSame($connection, app(RagRuntimeConnectionGuard::class)->connection());
     }
 
+    public function test_unbounded_varchar_casts_are_accepted(): void
+    {
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
+        $policies = $this->validPolicies();
+        $policies[0]->qual = str_replace("'active'", "'active'::varchar", $policies[0]->qual);
+        $connection = $this->validRuntimeConnection($policies);
+
+        $this->assertSame($connection, app(RagRuntimeConnectionGuard::class)->connection());
+    }
+
+    public function test_unbounded_character_varying_casts_are_accepted(): void
+    {
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
+        $policies = $this->validPolicies();
+        $policies[0]->qual = str_replace("'active'", "'active'::character varying", $policies[0]->qual);
+        $connection = $this->validRuntimeConnection($policies);
+
+        $this->assertSame($connection, app(RagRuntimeConnectionGuard::class)->connection());
+    }
+
+    public function test_varchar_length_cast_is_not_normalized_to_unbounded_varchar(): void
+    {
+        $policies = $this->validPolicies();
+        $policies[0]->qual = str_replace("'active'", "'active'::varchar(5)", $policies[0]->qual);
+
+        $this->assertPoliciesRejected($policies);
+    }
+
+    public function test_character_varying_length_cast_is_not_normalized_to_unbounded_type(): void
+    {
+        $policies = $this->validPolicies();
+        $policies[0]->qual = str_replace("'active'", "'active'::character varying(5)", $policies[0]->qual);
+
+        $this->assertPoliciesRejected($policies);
+    }
+
     public function test_wrong_pooler_project_reference_is_rejected_without_connecting(): void
     {
         $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ywdzdohnzksrcznlrvmb', password: 'test-secret');
@@ -71,9 +107,28 @@ class RagRuntimeAccessTest extends TestCase
         app(RagRuntimeConnectionGuard::class)->connection();
     }
 
+    public function test_direct_endpoint_for_another_project_is_rejected_without_connecting(): void
+    {
+        $this->setRuntimeConfiguration(host: 'db.ywdzdohnzksrcznlrvmb.supabase.co', database: 'postgres', username: 'rag_runtime', password: 'test-secret');
+        DB::shouldReceive('connection')->never();
+
+        $this->expectException(RagRuntimeAccessException::class);
+        app(RagRuntimeConnectionGuard::class)->connection();
+    }
+
     public function test_bare_runtime_username_is_rejected_on_shared_pooler(): void
     {
         $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime', password: 'test-secret');
+        DB::shouldReceive('connection')->never();
+
+        $this->expectException(RagRuntimeAccessException::class);
+        app(RagRuntimeConnectionGuard::class)->connection();
+    }
+
+    public function test_url_based_runtime_configuration_is_rejected_without_connecting(): void
+    {
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
+        config(['database.connections.pgsql_rag_runtime.url' => 'postgresql://runtime.example.test']);
         DB::shouldReceive('connection')->never();
 
         $this->expectException(RagRuntimeAccessException::class);
@@ -246,6 +301,22 @@ class RagRuntimeAccessTest extends TestCase
         app(RagRuntimeConnectionGuard::class)->connection();
     }
 
+    public function test_references_trigger_and_maintain_privileges_are_rejected(): void
+    {
+        foreach ([
+            ['can_reference' => true],
+            ['can_column_reference' => true],
+            ['can_trigger' => true],
+            ['can_maintain' => true],
+        ] as $unexpectedPrivilege) {
+            $this->assertRuntimeTablePrivilegesRejected([
+                $this->relation('rag_embedding_profiles', privileges: $unexpectedPrivilege),
+                $this->relation('public_knowledge_documents'),
+                $this->relation('public_knowledge_embeddings'),
+            ]);
+        }
+    }
+
     public function test_runtime_connection_failure_is_sanitized(): void
     {
         $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
@@ -405,7 +476,7 @@ class RagRuntimeAccessTest extends TestCase
         app(RagRuntimeConnectionGuard::class)->connection();
     }
 
-    private function relation(string $table, bool $canUpdate = false): object
+    private function relation(string $table, bool $canUpdate = false, array $privileges = []): object
     {
         return (object) [
             'table_name' => $table,
@@ -417,7 +488,38 @@ class RagRuntimeAccessTest extends TestCase
             'can_update' => $canUpdate,
             'can_delete' => false,
             'can_truncate' => false,
+            'can_reference' => false,
+            'can_column_reference' => false,
+            'can_trigger' => false,
+            'can_maintain' => false,
+            ...$privileges,
         ];
+    }
+
+    /** @param array<int, object> $relations */
+    private function assertRuntimeTablePrivilegesRejected(array $relations): void
+    {
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
+        $connection = Mockery::mock(Connection::class);
+        $connection->shouldReceive('getPdo')->once()->andReturn(new PDO('sqlite::memory:'));
+        $connection->shouldReceive('getDriverName')->once()->andReturn('pgsql');
+        $connection->shouldReceive('selectOne')->once()->andReturn((object) [
+            'role_name' => 'rag_runtime', 'can_login' => true, 'is_superuser' => false,
+            'can_create_database' => false, 'can_create_roles' => false, 'inherits_roles' => false,
+            'can_replicate' => false, 'bypasses_rls' => false, 'can_create_in_database' => false,
+            'schema_usage' => true, 'can_create_in_schema' => false,
+            'extensions_usage' => true, 'can_create_in_extensions' => false,
+            'statement_timeout_ms' => 10000, 'has_role_memberships' => false,
+        ]);
+        $connection->shouldReceive('select')->once()->andReturn($relations);
+        DB::shouldReceive('connection')->once()->with('pgsql_rag_runtime')->andReturn($connection);
+
+        try {
+            app(RagRuntimeConnectionGuard::class)->connection();
+            $this->fail('Unexpected non-read table privileges must be rejected.');
+        } catch (RagRuntimeAccessException) {
+            $this->assertTrue(true);
+        }
     }
 
     /** @return array<int, object> */
