@@ -30,8 +30,12 @@ BEGIN
     )) THEN
         RAISE EXCEPTION 'rag_runtime must be LOGIN, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOINHERIT, NOREPLICATION, and NOBYPASSRLS.';
     END IF;
-    IF EXISTS (SELECT 1 FROM pg_auth_members WHERE member = runtime_oid) THEN
-        RAISE EXCEPTION 'rag_runtime must not inherit or SET ROLE into another PostgreSQL role.';
+    IF EXISTS (
+        SELECT 1 FROM pg_auth_members
+        WHERE member = runtime_oid
+           OR roleid = runtime_oid
+    ) THEN
+        RAISE EXCEPTION 'rag_runtime must have no inbound or outbound role memberships.';
     END IF;
     IF has_database_privilege('rag_runtime', current_database(), 'CREATE') THEN
         RAISE EXCEPTION 'rag_runtime must not have CREATE privilege on the database.';
@@ -74,6 +78,29 @@ BEGIN
           )
     ) THEN
         RAISE EXCEPTION 'Unexpected PUBLIC privileges already reach rag_runtime; audit grants before provisioning.';
+    END IF;
+    IF EXISTS (
+        SELECT 1
+        FROM pg_class sequence
+        JOIN pg_namespace namespace ON namespace.oid = sequence.relnamespace
+        JOIN pg_depend dependency
+          ON dependency.classid = 'pg_class'::regclass
+         AND dependency.objid = sequence.oid
+         AND dependency.refclassid = 'pg_class'::regclass
+         AND dependency.deptype IN ('a', 'i')
+        JOIN pg_class relation ON relation.oid = dependency.refobjid
+        WHERE namespace.nspname = 'chatbot'
+          AND relation.relnamespace = 'chatbot'::regnamespace
+          AND relation.relname IN ('rag_embedding_profiles', 'public_knowledge_documents', 'public_knowledge_embeddings')
+          AND relation.relkind IN ('r', 'p')
+          AND sequence.relkind = 'S'
+          AND (
+              has_sequence_privilege(runtime_oid, sequence.oid, 'USAGE')
+              OR has_sequence_privilege(runtime_oid, sequence.oid, 'SELECT')
+              OR has_sequence_privilege(runtime_oid, sequence.oid, 'UPDATE')
+          )
+    ) THEN
+        RAISE EXCEPTION 'rag_runtime must not have USAGE, SELECT, or UPDATE privileges on RAG table sequences.';
     END IF;
     IF EXISTS (
         SELECT 1 FROM pg_roles grantee

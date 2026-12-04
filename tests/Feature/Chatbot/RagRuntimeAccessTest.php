@@ -54,6 +54,39 @@ class RagRuntimeAccessTest extends TestCase
         $this->assertSame($connection, app(RagRuntimeConnectionGuard::class)->connection());
     }
 
+    public function test_runtime_role_membership_in_an_administrative_role_is_rejected(): void
+    {
+        $this->assertRoleMembershipRejected();
+    }
+
+    public function test_another_login_role_membership_in_runtime_is_rejected(): void
+    {
+        $this->assertRoleMembershipRejected();
+    }
+
+    public function test_runtime_without_any_inbound_or_outbound_role_memberships_is_accepted(): void
+    {
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
+        $connection = $this->validRuntimeConnection();
+
+        $this->assertSame($connection, app(RagRuntimeConnectionGuard::class)->connection());
+    }
+
+    public function test_runtime_sequence_usage_privilege_is_rejected(): void
+    {
+        $this->assertSequencePrivilegeRejected(usage: true);
+    }
+
+    public function test_runtime_sequence_select_privilege_is_rejected(): void
+    {
+        $this->assertSequencePrivilegeRejected(select: true);
+    }
+
+    public function test_runtime_sequence_update_privilege_is_rejected(): void
+    {
+        $this->assertSequencePrivilegeRejected(update: true);
+    }
+
     public function test_postgresql_style_policy_rendering_with_text_casts_is_accepted(): void
     {
         $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
@@ -363,6 +396,7 @@ class RagRuntimeAccessTest extends TestCase
             $this->relation('public_knowledge_documents'),
             $this->relation('public_knowledge_embeddings'),
         ]);
+        $connection->shouldReceive('selectOne')->once()->andReturn((object) ['has_sequence_privileges' => false]);
         $connection->shouldReceive('select')->once()->andReturn($columns);
         DB::shouldReceive('connection')->once()->with('pgsql_rag_runtime')->andReturn($connection);
 
@@ -370,25 +404,40 @@ class RagRuntimeAccessTest extends TestCase
         app(RagRuntimeConnectionGuard::class)->connection();
     }
 
-    private function validRuntimeConnection(?array $policies = null): Connection
+    private function validRuntimeConnection(?array $policies = null, bool $hasSequencePrivileges = false, bool $hasRoleMemberships = false): Connection
     {
         $connection = Mockery::mock(Connection::class);
         $connection->shouldReceive('getPdo')->once()->andReturn(new PDO('sqlite::memory:'));
         $connection->shouldReceive('getDriverName')->once()->andReturn('pgsql');
-        $connection->shouldReceive('selectOne')->once()->andReturn((object) [
-            'role_name' => 'rag_runtime', 'can_login' => true, 'is_superuser' => false,
-            'can_create_database' => false, 'can_create_roles' => false, 'inherits_roles' => false,
-            'can_replicate' => false, 'bypasses_rls' => false, 'can_create_in_database' => false,
-            'schema_usage' => true, 'can_create_in_schema' => false,
-            'extensions_usage' => true, 'can_create_in_extensions' => false,
-            'statement_timeout_ms' => 10000, 'has_role_memberships' => false,
-        ]);
-        $connection->shouldReceive('select')->once()->andReturn([
-            $this->relation('rag_embedding_profiles'), $this->relation('public_knowledge_documents'),
-            $this->relation('public_knowledge_embeddings'),
-        ]);
-        $connection->shouldReceive('select')->once()->andReturn($this->selectableColumns());
-        $connection->shouldReceive('select')->once()->andReturn($policies ?? $this->validPolicies());
+        $connection->shouldReceive('selectOne')->zeroOrMoreTimes()->andReturnUsing(function (string $sql) use ($hasRoleMemberships, $hasSequencePrivileges): object {
+            if (str_contains($sql, 'has_role_memberships')) {
+                $this->assertStringContainsString('membership.member = role.oid', $sql);
+                $this->assertStringContainsString('OR membership.roleid = role.oid', $sql);
+
+                return (object) [
+                    'role_name' => 'rag_runtime', 'can_login' => true, 'is_superuser' => false,
+                    'can_create_database' => false, 'can_create_roles' => false, 'inherits_roles' => false,
+                    'can_replicate' => false, 'bypasses_rls' => false, 'can_create_in_database' => false,
+                    'schema_usage' => true, 'can_create_in_schema' => false,
+                    'extensions_usage' => true, 'can_create_in_extensions' => false,
+                    'statement_timeout_ms' => 10000, 'has_role_memberships' => $hasRoleMemberships,
+                ];
+            }
+
+            $this->assertStringContainsString("'USAGE'", $sql);
+            $this->assertStringContainsString("'SELECT'", $sql);
+            $this->assertStringContainsString("'UPDATE'", $sql);
+
+            return (object) ['has_sequence_privileges' => $hasSequencePrivileges];
+        });
+        $connection->shouldReceive('select')->zeroOrMoreTimes()->andReturn(
+            [
+                $this->relation('rag_embedding_profiles'), $this->relation('public_knowledge_documents'),
+                $this->relation('public_knowledge_embeddings'),
+            ],
+            $this->selectableColumns(),
+            $policies ?? $this->validPolicies(),
+        );
         DB::shouldReceive('connection')->once()->with('pgsql_rag_runtime')->andReturn($connection);
 
         return $connection;
@@ -468,8 +517,45 @@ class RagRuntimeAccessTest extends TestCase
             $this->relation('rag_embedding_profiles'), $this->relation('public_knowledge_documents'),
             $this->relation('public_knowledge_embeddings'),
         ]);
+        $connection->shouldReceive('selectOne')->zeroOrMoreTimes()->andReturn((object) ['has_sequence_privileges' => false]);
         $connection->shouldReceive('select')->once()->andReturn($this->selectableColumns());
         $connection->shouldReceive('select')->once()->andReturn($policies);
+        DB::shouldReceive('connection')->once()->with('pgsql_rag_runtime')->andReturn($connection);
+
+        $this->expectException(RagRuntimeAccessException::class);
+        app(RagRuntimeConnectionGuard::class)->connection();
+    }
+
+    private function assertRoleMembershipRejected(): void
+    {
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
+        $connection = $this->validRuntimeConnection(hasRoleMemberships: true);
+
+        $this->expectException(RagRuntimeAccessException::class);
+        app(RagRuntimeConnectionGuard::class)->connection();
+    }
+
+    private function assertSequencePrivilegeRejected(bool $usage = false, bool $select = false, bool $update = false): void
+    {
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
+        $connection = Mockery::mock(Connection::class);
+        $connection->shouldReceive('getPdo')->once()->andReturn(new PDO('sqlite::memory:'));
+        $connection->shouldReceive('getDriverName')->once()->andReturn('pgsql');
+        $connection->shouldReceive('selectOne')->once()->andReturn((object) [
+            'role_name' => 'rag_runtime', 'can_login' => true, 'is_superuser' => false,
+            'can_create_database' => false, 'can_create_roles' => false, 'inherits_roles' => false,
+            'can_replicate' => false, 'bypasses_rls' => false, 'can_create_in_database' => false,
+            'schema_usage' => true, 'can_create_in_schema' => false,
+            'extensions_usage' => true, 'can_create_in_extensions' => false,
+            'statement_timeout_ms' => 10000, 'has_role_memberships' => false,
+        ]);
+        $connection->shouldReceive('select')->once()->andReturn([
+            $this->relation('rag_embedding_profiles'), $this->relation('public_knowledge_documents'),
+            $this->relation('public_knowledge_embeddings'),
+        ]);
+        $connection->shouldReceive('selectOne')->once()->andReturn((object) [
+            'has_sequence_privileges' => $usage || $select || $update,
+        ]);
         DB::shouldReceive('connection')->once()->with('pgsql_rag_runtime')->andReturn($connection);
 
         $this->expectException(RagRuntimeAccessException::class);

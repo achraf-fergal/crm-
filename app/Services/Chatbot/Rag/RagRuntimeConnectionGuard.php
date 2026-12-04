@@ -174,6 +174,7 @@ class RagRuntimeConnectionGuard
                        EXISTS (
                            SELECT 1 FROM pg_auth_members membership
                            WHERE membership.member = role.oid
+                              OR membership.roleid = role.oid
                        ) AS has_role_memberships
                 FROM pg_roles role
                 WHERE role.rolname = current_user
@@ -225,6 +226,34 @@ class RagRuntimeConnectionGuard
                     || $relation->can_trigger || $relation->can_maintain) {
                     throw new RagRuntimeAccessException('RAG runtime table permissions are not read-only and policy-protected.');
                 }
+            }
+
+            $sequencePrivileges = $connection->selectOne(<<<'SQL'
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM pg_class sequence
+                    JOIN pg_namespace namespace ON namespace.oid = sequence.relnamespace
+                    JOIN pg_depend dependency
+                      ON dependency.classid = 'pg_class'::regclass
+                     AND dependency.objid = sequence.oid
+                     AND dependency.refclassid = 'pg_class'::regclass
+                     AND dependency.deptype IN ('a', 'i')
+                    JOIN pg_class relation ON relation.oid = dependency.refobjid
+                    JOIN pg_namespace table_namespace ON table_namespace.oid = relation.relnamespace
+                    WHERE namespace.nspname = ?
+                      AND table_namespace.nspname = ?
+                      AND relation.relname IN ('rag_embedding_profiles', 'public_knowledge_documents', 'public_knowledge_embeddings')
+                      AND relation.relkind IN ('r', 'p')
+                      AND sequence.relkind = 'S'
+                      AND (
+                          has_sequence_privilege(current_user, sequence.oid, 'USAGE')
+                          OR has_sequence_privilege(current_user, sequence.oid, 'SELECT')
+                          OR has_sequence_privilege(current_user, sequence.oid, 'UPDATE')
+                      )
+                ) AS has_sequence_privileges
+            SQL, [$schema, $schema]);
+            if ($sequencePrivileges->has_sequence_privileges) {
+                throw new RagRuntimeAccessException('RAG runtime must not have sequence privileges.');
             }
 
             $columns = $connection->select(<<<'SQL'

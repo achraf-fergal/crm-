@@ -204,7 +204,9 @@ class ChatbotRagPreflight extends Command
             $memberships = (int) $connection->selectOne(<<<'SQL'
                 SELECT count(*) AS total
                 FROM pg_auth_members membership
-                JOIN pg_roles role ON role.oid = membership.member
+                JOIN pg_roles role
+                  ON role.oid = membership.member
+                  OR role.oid = membership.roleid
                 WHERE role.rolname = 'rag_runtime'
             SQL)->total;
             $this->line(sprintf(
@@ -241,6 +243,40 @@ class ChatbotRagPreflight extends Command
                     $privileges->can_select ? 'present' : 'absent',
                     $privileges->can_write ? 'present' : 'none',
                 ));
+            }
+
+            $sequencePrivileges = $connection->select(<<<'SQL'
+                SELECT sequence.relname AS sequence_name,
+                       has_sequence_privilege('rag_runtime', sequence.oid, 'USAGE') AS can_use,
+                       has_sequence_privilege('rag_runtime', sequence.oid, 'SELECT') AS can_select,
+                       has_sequence_privilege('rag_runtime', sequence.oid, 'UPDATE') AS can_update
+                FROM pg_class sequence
+                JOIN pg_namespace namespace ON namespace.oid = sequence.relnamespace
+                JOIN pg_depend dependency
+                  ON dependency.classid = 'pg_class'::regclass
+                 AND dependency.objid = sequence.oid
+                 AND dependency.refclassid = 'pg_class'::regclass
+                 AND dependency.deptype IN ('a', 'i')
+                JOIN pg_class relation ON relation.oid = dependency.refobjid
+                JOIN pg_namespace table_namespace ON table_namespace.oid = relation.relnamespace
+                WHERE namespace.nspname = ?
+                  AND table_namespace.nspname = ?
+                  AND relation.relname IN ('rag_embedding_profiles', 'public_knowledge_documents', 'public_knowledge_embeddings')
+                  AND relation.relkind IN ('r', 'p')
+                  AND sequence.relkind = 'S'
+                ORDER BY sequence.relname
+            SQL, [$schema, $schema]);
+            foreach ($sequencePrivileges as $sequence) {
+                $this->line(sprintf(
+                    'rag_runtime sequence privileges on %s: USAGE %s; SELECT %s; UPDATE %s.',
+                    $sequence->sequence_name,
+                    $sequence->can_use ? 'present' : 'none',
+                    $sequence->can_select ? 'present' : 'none',
+                    $sequence->can_update ? 'present' : 'none',
+                ));
+            }
+            if ($sequencePrivileges === []) {
+                $this->line('rag_runtime sequence privileges on RAG tables: no associated sequences found.');
             }
         }
 
@@ -333,6 +369,40 @@ class ChatbotRagPreflight extends Command
                 ));
             }
 
+            $sequencePrivileges = $connection->select(<<<'SQL'
+                SELECT sequence.relname AS sequence_name,
+                       has_sequence_privilege(current_user, sequence.oid, 'USAGE') AS can_use,
+                       has_sequence_privilege(current_user, sequence.oid, 'SELECT') AS can_select,
+                       has_sequence_privilege(current_user, sequence.oid, 'UPDATE') AS can_update
+                FROM pg_class sequence
+                JOIN pg_namespace namespace ON namespace.oid = sequence.relnamespace
+                JOIN pg_depend dependency
+                  ON dependency.classid = 'pg_class'::regclass
+                 AND dependency.objid = sequence.oid
+                 AND dependency.refclassid = 'pg_class'::regclass
+                 AND dependency.deptype IN ('a', 'i')
+                JOIN pg_class relation ON relation.oid = dependency.refobjid
+                JOIN pg_namespace table_namespace ON table_namespace.oid = relation.relnamespace
+                WHERE namespace.nspname = ?
+                  AND table_namespace.nspname = ?
+                  AND relation.relname IN ('rag_embedding_profiles', 'public_knowledge_documents', 'public_knowledge_embeddings')
+                  AND relation.relkind IN ('r', 'p')
+                  AND sequence.relkind = 'S'
+                ORDER BY sequence.relname
+            SQL, [$schema, $schema]);
+            foreach ($sequencePrivileges as $sequence) {
+                $this->line(sprintf(
+                    'Runtime sequence %s: USAGE %s; SELECT %s; UPDATE %s.',
+                    $sequence->sequence_name,
+                    $sequence->can_use ? 'present' : 'none',
+                    $sequence->can_select ? 'present' : 'none',
+                    $sequence->can_update ? 'present' : 'none',
+                ));
+            }
+            if ($sequencePrivileges === []) {
+                $this->line('Runtime RAG sequence privileges: no associated sequences found.');
+            }
+
             $policies = $connection->select(<<<'SQL'
                 SELECT tablename, policyname, permissive, cmd, roles, qual
                 FROM pg_policies
@@ -351,7 +421,7 @@ class ChatbotRagPreflight extends Command
                     $policy->qual,
                 ));
             }
-            $this->line('Runtime SELECT columns: exact retrieval allowlist verified; memberships: none; write privileges: none.');
+            $this->line('Runtime SELECT columns: exact retrieval allowlist verified; inbound/outbound memberships: none; write and sequence privileges: none.');
 
             $profile = $connection->selectOne(
                 'SELECT profile_key, provider, model, dimensions, distance_metric, status FROM "'.$schema.'".rag_embedding_profiles WHERE profile_key = ? AND status = ?',
