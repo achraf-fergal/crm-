@@ -95,6 +95,9 @@ class RagRuntimeConnectionGuard
                        has_database_privilege(current_user, current_database(), 'CREATE') AS can_create_in_database,
                        has_schema_privilege(current_user, ?, 'USAGE') AS schema_usage,
                        has_schema_privilege(current_user, ?, 'CREATE') AS can_create_in_schema,
+                       has_schema_privilege(current_user, 'extensions', 'USAGE') AS extensions_usage,
+                       has_schema_privilege(current_user, 'extensions', 'CREATE') AS can_create_in_extensions,
+                       (extract(epoch FROM current_setting('statement_timeout')::interval) * 1000)::integer AS statement_timeout_ms,
                        EXISTS (
                            SELECT 1 FROM pg_auth_members membership
                            WHERE membership.member = role.oid
@@ -107,7 +110,10 @@ class RagRuntimeConnectionGuard
                 || $role->is_superuser || $role->can_create_database || $role->can_create_roles
                 || $role->inherits_roles || $role->can_replicate || $role->bypasses_rls
                 || $role->can_create_in_database
-                || ! $role->schema_usage || $role->can_create_in_schema || $role->has_role_memberships) {
+                || ! $role->schema_usage || $role->can_create_in_schema
+                || ! $role->extensions_usage || $role->can_create_in_extensions
+                || (int) $role->statement_timeout_ms < 1 || (int) $role->statement_timeout_ms > 10000
+                || $role->has_role_memberships) {
                 throw new RagRuntimeAccessException('The configured PostgreSQL role does not meet restricted runtime requirements.');
             }
 

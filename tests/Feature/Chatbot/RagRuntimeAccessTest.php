@@ -65,6 +65,9 @@ class RagRuntimeAccessTest extends TestCase
             'can_create_in_database' => false,
             'schema_usage' => true,
             'can_create_in_schema' => false,
+            'extensions_usage' => true,
+            'can_create_in_extensions' => false,
+            'statement_timeout_ms' => 10000,
             'has_role_memberships' => false,
         ]);
         $connection->shouldReceive('select')->once()->andReturn([
@@ -162,6 +165,30 @@ class RagRuntimeAccessTest extends TestCase
             'can_create_in_database' => false,
             'schema_usage' => true,
             'can_create_in_schema' => false,
+            'extensions_usage' => true,
+            'can_create_in_extensions' => false,
+            'statement_timeout_ms' => 10000,
+            'has_role_memberships' => false,
+        ]);
+        DB::shouldReceive('connection')->once()->with('pgsql_rag_runtime')->andReturn($connection);
+
+        $this->expectException(RagRuntimeAccessException::class);
+        app(RagRuntimeConnectionGuard::class)->connection();
+    }
+
+    public function test_runtime_without_pgvector_schema_usage_is_rejected(): void
+    {
+        $this->setRuntimeConfiguration(host: 'runtime.example.test', database: 'postgres', username: 'rag_runtime', password: 'test-secret');
+        $connection = Mockery::mock(Connection::class);
+        $connection->shouldReceive('getPdo')->once()->andReturn(new PDO('sqlite::memory:'));
+        $connection->shouldReceive('getDriverName')->once()->andReturn('pgsql');
+        $connection->shouldReceive('selectOne')->once()->andReturn((object) [
+            'role_name' => 'rag_runtime', 'can_login' => true, 'is_superuser' => false,
+            'can_create_database' => false, 'can_create_roles' => false, 'inherits_roles' => false,
+            'can_replicate' => false, 'bypasses_rls' => false, 'can_create_in_database' => false,
+            'schema_usage' => true, 'can_create_in_schema' => false,
+            'extensions_usage' => false, 'can_create_in_extensions' => false,
+            'statement_timeout_ms' => 10000,
             'has_role_memberships' => false,
         ]);
         DB::shouldReceive('connection')->once()->with('pgsql_rag_runtime')->andReturn($connection);
@@ -188,6 +215,9 @@ class RagRuntimeAccessTest extends TestCase
             'can_create_in_database' => false,
             'schema_usage' => true,
             'can_create_in_schema' => false,
+            'extensions_usage' => true,
+            'can_create_in_extensions' => false,
+            'statement_timeout_ms' => 10000,
             'has_role_memberships' => false,
         ]);
         $connection->shouldReceive('select')->once()->andReturn([
@@ -235,6 +265,9 @@ class RagRuntimeAccessTest extends TestCase
             'can_create_in_database' => false,
             'schema_usage' => true,
             'can_create_in_schema' => false,
+            'extensions_usage' => true,
+            'can_create_in_extensions' => false,
+            'statement_timeout_ms' => 10000,
             'has_role_memberships' => false,
         ]);
         $columns = $this->selectableColumns();
@@ -299,7 +332,9 @@ class RagRuntimeAccessTest extends TestCase
             'role_name' => 'rag_runtime', 'can_login' => true, 'is_superuser' => false,
             'can_create_database' => false, 'can_create_roles' => false, 'inherits_roles' => false,
             'can_replicate' => false, 'bypasses_rls' => false, 'can_create_in_database' => false,
-            'schema_usage' => true, 'can_create_in_schema' => false, 'has_role_memberships' => false,
+            'schema_usage' => true, 'can_create_in_schema' => false,
+            'extensions_usage' => true, 'can_create_in_extensions' => false,
+            'statement_timeout_ms' => 10000, 'has_role_memberships' => false,
         ]);
         $connection->shouldReceive('select')->once()->andReturn([
             $this->relation('rag_embedding_profiles'), $this->relation('public_knowledge_documents'),

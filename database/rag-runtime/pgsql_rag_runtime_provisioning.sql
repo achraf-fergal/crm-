@@ -13,6 +13,7 @@ BEGIN
         RAISE EXCEPTION 'rag_runtime already exists; audit it manually before applying this proposal.';
     END IF;
     EXECUTE 'CREATE ROLE rag_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS';
+    EXECUTE 'ALTER ROLE rag_runtime SET statement_timeout = ''10s''';
 END
 $$;
 

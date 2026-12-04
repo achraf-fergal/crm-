@@ -62,6 +62,7 @@ class RagSemanticVectorSearchTest extends TestCase
             ['task: search result | query: public project in Rabat'],
             1536,
             'gemini-embedding-2',
+            20,
         )->andReturn([array_fill(0, 1536, 0.125)]);
         $this->app->instance(GeminiEmbeddingClient::class, $client);
 
@@ -113,6 +114,20 @@ class RagSemanticVectorSearchTest extends TestCase
 
         $this->expectException(InvalidArgumentException::class);
         app(RagSemanticVectorSearchService::class)->search('bounded query', 21);
+    }
+
+    public function test_invalid_embedding_timeout_is_rejected_without_provider_or_database_calls(): void
+    {
+        config(['chatbot-rag.semantic_search.embedding_timeout_seconds' => 61]);
+        $guard = Mockery::mock(RagRuntimeConnectionGuard::class);
+        $guard->shouldReceive('connection')->never();
+        $this->app->instance(RagRuntimeConnectionGuard::class, $guard);
+        $client = Mockery::mock(GeminiEmbeddingClient::class);
+        $client->shouldReceive('generate')->never();
+        $this->app->instance(GeminiEmbeddingClient::class, $client);
+
+        $this->expectException(InvalidArgumentException::class);
+        app(RagSemanticVectorSearchService::class)->search('bounded timeout query');
     }
 
     public function test_currently_eligible_sqlite_candidates_survive_and_supabase_facts_are_removed(): void

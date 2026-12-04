@@ -9,6 +9,7 @@ return [
         'top_k' => 5,
         'maximum_top_k' => 20,
         'maximum_query_characters' => 4000,
+        'embedding_timeout_seconds' => 20,
     ],
 
     /*
