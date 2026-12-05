@@ -256,6 +256,30 @@ class RagRuntimeAccessTest extends TestCase
         $this->assertPoliciesRejected($policies);
     }
 
+    public function test_profile_policy_requires_model_and_all_format_versions(): void
+    {
+        $policies = $this->validPolicies();
+        $policies[0]->qual = str_replace(" AND model_version = 'stable'", '', $policies[0]->qual);
+
+        $this->assertPoliciesRejected($policies);
+    }
+
+    public function test_document_policy_requires_full_profile_identity_in_exists_check(): void
+    {
+        $policies = $this->validPolicies();
+        $policies[1]->qual = str_replace(" AND profile.document_format_version = 'gemini-embedding-2-document-v1'", '', $policies[1]->qual);
+
+        $this->assertPoliciesRejected($policies);
+    }
+
+    public function test_embedding_policy_requires_full_profile_identity_in_exists_check(): void
+    {
+        $policies = $this->validPolicies();
+        $policies[2]->qual = str_replace(" AND profile.input_format_version = 'gemini-embedding-2-text-v1'", '', $policies[2]->qual);
+
+        $this->assertPoliciesRejected($policies);
+    }
+
     public function test_bypassrls_runtime_role_is_rejected(): void
     {
         $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
@@ -515,9 +539,9 @@ class RagRuntimeAccessTest extends TestCase
     private function validPolicies(): array
     {
         return [
-            $this->policy('rag_embedding_profiles', 'rag_runtime_active_profiles_select', "status = 'active' AND profile_key = 'gemini-embedding-2-text-v1-1536' AND provider = 'gemini' AND model = 'gemini-embedding-2' AND dimensions = 1536 AND distance_metric = 'cosine' AND query_format_version = 'gemini-embedding-2-query-v1'"),
-            $this->policy('public_knowledge_documents', 'rag_runtime_eligible_documents_select', "is_eligible IS TRUE AND index_status = 'indexed' AND current_profile_key = 'gemini-embedding-2-text-v1-1536' AND EXISTS ( SELECT 1 FROM chatbot.rag_embedding_profiles profile WHERE profile.profile_key = public_knowledge_documents.current_profile_key AND profile.status = 'active' AND profile.dimensions = 1536 AND profile.distance_metric = 'cosine' )"),
-            $this->policy('public_knowledge_embeddings', 'rag_runtime_indexed_embeddings_select', "status = 'indexed' AND embedding IS NOT NULL AND profile_key = 'gemini-embedding-2-text-v1-1536' AND dimensions = 1536 AND EXISTS ( SELECT 1 FROM chatbot.rag_embedding_profiles profile WHERE profile.profile_key = public_knowledge_embeddings.profile_key AND profile.status = 'active' AND profile.dimensions = public_knowledge_embeddings.dimensions AND profile.distance_metric = 'cosine' ) AND EXISTS ( SELECT 1 FROM chatbot.public_knowledge_documents document WHERE document.document_key = public_knowledge_embeddings.document_key AND document.is_eligible IS TRUE AND document.index_status = 'indexed' AND document.current_profile_key = public_knowledge_embeddings.profile_key AND document.embedding_input_hash = public_knowledge_embeddings.embedding_input_hash )"),
+            $this->policy('rag_embedding_profiles', 'rag_runtime_active_profiles_select', "status = 'active' AND profile_key = 'gemini-embedding-2-text-v1-1536' AND provider = 'gemini' AND model = 'gemini-embedding-2' AND model_version = 'stable' AND dimensions = 1536 AND distance_metric = 'cosine' AND input_format_version = 'gemini-embedding-2-text-v1' AND query_format_version = 'gemini-embedding-2-query-v1' AND document_format_version = 'gemini-embedding-2-document-v1'"),
+            $this->policy('public_knowledge_documents', 'rag_runtime_eligible_documents_select', "is_eligible IS TRUE AND index_status = 'indexed' AND current_profile_key = 'gemini-embedding-2-text-v1-1536' AND EXISTS ( SELECT 1 FROM chatbot.rag_embedding_profiles profile WHERE profile.profile_key = public_knowledge_documents.current_profile_key AND profile.profile_key = 'gemini-embedding-2-text-v1-1536' AND profile.status = 'active' AND profile.provider = 'gemini' AND profile.model = 'gemini-embedding-2' AND profile.model_version = 'stable' AND profile.dimensions = 1536 AND profile.distance_metric = 'cosine' AND profile.input_format_version = 'gemini-embedding-2-text-v1' AND profile.query_format_version = 'gemini-embedding-2-query-v1' AND profile.document_format_version = 'gemini-embedding-2-document-v1' )"),
+            $this->policy('public_knowledge_embeddings', 'rag_runtime_indexed_embeddings_select', "status = 'indexed' AND embedding IS NOT NULL AND profile_key = 'gemini-embedding-2-text-v1-1536' AND dimensions = 1536 AND EXISTS ( SELECT 1 FROM chatbot.rag_embedding_profiles profile WHERE profile.profile_key = public_knowledge_embeddings.profile_key AND profile.profile_key = 'gemini-embedding-2-text-v1-1536' AND profile.status = 'active' AND profile.provider = 'gemini' AND profile.model = 'gemini-embedding-2' AND profile.model_version = 'stable' AND profile.dimensions = public_knowledge_embeddings.dimensions AND profile.distance_metric = 'cosine' AND profile.input_format_version = 'gemini-embedding-2-text-v1' AND profile.query_format_version = 'gemini-embedding-2-query-v1' AND profile.document_format_version = 'gemini-embedding-2-document-v1' ) AND EXISTS ( SELECT 1 FROM chatbot.public_knowledge_documents document WHERE document.document_key = public_knowledge_embeddings.document_key AND document.is_eligible IS TRUE AND document.index_status = 'indexed' AND document.current_profile_key = public_knowledge_embeddings.profile_key AND document.embedding_input_hash = public_knowledge_embeddings.embedding_input_hash )"),
         ];
     }
 
