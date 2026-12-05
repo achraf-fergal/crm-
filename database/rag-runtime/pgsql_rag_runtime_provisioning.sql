@@ -1,4 +1,5 @@
 -- Proposal only. Do NOT run this file against production until reviewed and approved.
+-- Execute only in Supabase project ahfhbjybwqtrzbxfowby (not ywdzdohnzksrcznlrvmb).
 -- The audited database currently stores RAG tables in schema chatbot. Keep that schema unchanged.
 -- This transaction creates the restricted LOGIN role without a password if absent. Provision its
 -- password separately through the approved Supabase secret channel before configuring Laravel.
@@ -13,6 +14,7 @@ BEGIN
         RAISE EXCEPTION 'rag_runtime already exists; audit it manually before applying this proposal.';
     END IF;
     EXECUTE 'CREATE ROLE rag_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS';
+    EXECUTE 'ALTER ROLE rag_runtime SET statement_timeout = ''10s''';
 END
 $$;
 
@@ -29,14 +31,32 @@ BEGIN
     )) THEN
         RAISE EXCEPTION 'rag_runtime must be LOGIN, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOINHERIT, NOREPLICATION, and NOBYPASSRLS.';
     END IF;
-    IF EXISTS (SELECT 1 FROM pg_auth_members WHERE member = runtime_oid) THEN
-        RAISE EXCEPTION 'rag_runtime must not inherit or SET ROLE into another PostgreSQL role.';
+    IF EXISTS (
+        SELECT 1 FROM pg_auth_members
+        WHERE member = runtime_oid
+    ) THEN
+        RAISE EXCEPTION 'No roles may be granted to rag_runtime.';
     END IF;
     IF has_database_privilege('rag_runtime', current_database(), 'CREATE') THEN
         RAISE EXCEPTION 'rag_runtime must not have CREATE privilege on the database.';
     END IF;
     IF has_schema_privilege('rag_runtime', 'chatbot', 'CREATE') THEN
         RAISE EXCEPTION 'rag_runtime must not have CREATE privilege in the chatbot schema.';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_namespace
+        WHERE nspname = 'extensions'
+    ) THEN
+        RAISE EXCEPTION 'Required extensions schema is missing.';
+    END IF;
+    IF has_schema_privilege(
+        'rag_runtime',
+        'extensions',
+        'CREATE'
+    ) THEN
+        RAISE EXCEPTION
+            'rag_runtime must not have CREATE privilege on extensions.';
     END IF;
     IF EXISTS (
         SELECT 1 FROM pg_class
@@ -66,9 +86,36 @@ BEGIN
               OR has_any_column_privilege('rag_runtime', relation.oid, 'UPDATE')
               OR has_table_privilege('rag_runtime', relation.oid, 'DELETE')
               OR has_table_privilege('rag_runtime', relation.oid, 'TRUNCATE')
+              OR has_table_privilege('rag_runtime', relation.oid, 'REFERENCES')
+              OR has_any_column_privilege('rag_runtime', relation.oid, 'REFERENCES')
+              OR has_table_privilege('rag_runtime', relation.oid, 'TRIGGER')
+              OR has_table_privilege('rag_runtime', relation.oid, 'MAINTAIN')
           )
     ) THEN
         RAISE EXCEPTION 'Unexpected PUBLIC privileges already reach rag_runtime; audit grants before provisioning.';
+    END IF;
+    IF EXISTS (
+        SELECT 1
+        FROM pg_class sequence
+        JOIN pg_namespace namespace ON namespace.oid = sequence.relnamespace
+        JOIN pg_depend dependency
+          ON dependency.classid = 'pg_class'::regclass
+         AND dependency.objid = sequence.oid
+         AND dependency.refclassid = 'pg_class'::regclass
+         AND dependency.deptype IN ('a', 'i')
+        JOIN pg_class relation ON relation.oid = dependency.refobjid
+        WHERE namespace.nspname = 'chatbot'
+          AND relation.relnamespace = 'chatbot'::regnamespace
+          AND relation.relname IN ('rag_embedding_profiles', 'public_knowledge_documents', 'public_knowledge_embeddings')
+          AND relation.relkind IN ('r', 'p')
+          AND sequence.relkind = 'S'
+          AND (
+              has_sequence_privilege(runtime_oid, sequence.oid, 'USAGE')
+              OR has_sequence_privilege(runtime_oid, sequence.oid, 'SELECT')
+              OR has_sequence_privilege(runtime_oid, sequence.oid, 'UPDATE')
+          )
+    ) THEN
+        RAISE EXCEPTION 'rag_runtime must not have USAGE, SELECT, or UPDATE privileges on RAG table sequences.';
     END IF;
     IF EXISTS (
         SELECT 1 FROM pg_roles grantee

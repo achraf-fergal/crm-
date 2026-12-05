@@ -35,6 +35,11 @@ class RagSemanticVectorSearchService
             throw new InvalidArgumentException('The semantic search result limit is outside the configured bounds.');
         }
 
+        $embeddingTimeout = (int) config('chatbot-rag.semantic_search.embedding_timeout_seconds', 20);
+        if ($embeddingTimeout < 1 || $embeddingTimeout > 60) {
+            throw new InvalidArgumentException('The semantic embedding timeout is outside the configured bounds.');
+        }
+
         $connection = $this->runtime->connection();
         $schema = config('database.connections.pgsql_rag_runtime.schema');
         if (! is_string($schema) || ! preg_match('/\A[a-zA-Z_][a-zA-Z0-9_]*\z/', $schema)) {
@@ -76,7 +81,7 @@ class RagSemanticVectorSearchService
         }
 
         $queryInput = $this->formatter->formatQuery($question, $activeProfile['query_format_version']);
-        $vectors = $this->embeddings->generate([$queryInput], 1536, $activeProfile['model']);
+        $vectors = $this->embeddings->generate([$queryInput], 1536, $activeProfile['model'], $embeddingTimeout);
         $queryVector = $this->validator->validate($vectors, 1, 1536)[0];
         $vectorLiteral = $this->toVectorLiteral($queryVector);
         $documents = '"'.$schema.'"."public_knowledge_documents"';

@@ -9,11 +9,13 @@ return [
         'top_k' => 5,
         'maximum_top_k' => 20,
         'maximum_query_characters' => 4000,
+        'embedding_timeout_seconds' => 20,
     ],
 
     /*
-     * Candidate profile only. Dimensions and text templates remain pending
-     * provider validation; creating this profile never sends a request.
+     * Validated profile used for Gemini Embedding 2 semantic retrieval.
+     * Runtime retrieval remains gated by explicit runtime credentials and
+     * the restricted PostgreSQL role checks.
      */
     'gemini_embedding_2' => [
         'profile_key' => 'gemini-embedding-2-text-v1-1536',

@@ -2,7 +2,7 @@
 
 return [
     'ai' => [
-        'provider' => env('CHATBOT_AI_PROVIDER', 'openai'),
+        'provider' => env('CHATBOT_AI_PROVIDER', 'gemini'),
         'model' => env('CHATBOT_AI_MODEL'),
     ],
 
@@ -12,7 +12,7 @@ return [
 
     'property_search' => [
         'max_results' => (int) env('CHATBOT_PROPERTY_SEARCH_MAX_RESULTS', 5),
-    
+
         'batch_size' => (int) env(
             'CHATBOT_PROPERTY_SEARCH_BATCH_SIZE',
             200

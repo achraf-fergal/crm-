@@ -2,9 +2,6 @@
 
 namespace App\Services\Chatbot\Rag;
 
-use App\Models\Phase;
-use App\Models\Project;
-use App\Models\Property;
 use App\Services\Chatbot\PublicKnowledgeDocumentBuilder;
 
 class RagCandidateRevalidationService
@@ -40,15 +37,8 @@ class RagCandidateRevalidationService
                 continue;
             }
 
-            $eligible = match ($sourceType) {
-                'project' => Project::query()->published()->whereKey($sourceId)->exists(),
-                'phase' => Phase::query()->published()->whereKey($sourceId)->exists(),
-                'property' => Property::query()->published()->available()->whereKey($sourceId)->exists(),
-            };
-            if (! $eligible) {
-                continue;
-            }
-
+            // buildForCandidate applies the authoritative SQLite publication/availability scopes.
+            // Reuse that load instead of running a separate eligibility query for every candidate.
             $currentDocument = $this->documents->buildForCandidate($documentKey);
             if ($currentDocument === null || ! hash_equals($currentDocument['content_hash'], $candidateHash)) {
                 continue;
