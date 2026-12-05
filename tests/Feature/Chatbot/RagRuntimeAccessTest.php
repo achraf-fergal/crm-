@@ -59,9 +59,15 @@ class RagRuntimeAccessTest extends TestCase
         $this->assertRoleMembershipRejected('runtime_is_member');
     }
 
-    public function test_another_login_role_membership_in_runtime_is_rejected(): void
+    public function test_granting_runtime_role_to_another_login_is_not_runtime_membership(): void
     {
-        $this->assertRoleMembershipRejected('runtime_is_granted_to_login');
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
+        $connection = $this->validRuntimeConnection(
+            hasRoleMemberships: false,
+            simulatedMembershipRow: ['member' => 'postgres', 'granted_role' => 'rag_runtime'],
+        );
+
+        $this->assertSame($connection, app(RagRuntimeConnectionGuard::class)->connection());
     }
 
     public function test_runtime_without_any_inbound_or_outbound_role_memberships_is_accepted(): void
@@ -449,7 +455,7 @@ class RagRuntimeAccessTest extends TestCase
         $connection->shouldReceive('selectOne')->zeroOrMoreTimes()->andReturnUsing(function (string $sql) use ($hasRoleMemberships, $hasSequencePrivileges, $simulatedMembershipRow): object {
             if (str_contains($sql, 'has_role_memberships')) {
                 $this->assertStringContainsString('membership.member = role.oid', $sql);
-                $this->assertStringContainsString('OR membership.roleid = role.oid', $sql);
+                $this->assertStringNotContainsString('membership.roleid = role.oid', $sql);
                 if ($simulatedMembershipRow !== null) {
                     $this->assertTrue(
                         $simulatedMembershipRow['member'] === 'rag_runtime'
@@ -574,10 +580,8 @@ class RagRuntimeAccessTest extends TestCase
         $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
         $simulatedMembershipRow = match ($direction) {
             'runtime_is_member' => ['member' => 'rag_runtime', 'granted_role' => 'admin_role'],
-            'runtime_is_granted_to_login' => ['member' => 'other_login', 'granted_role' => 'rag_runtime'],
         };
-        $hasRoleMemberships = $simulatedMembershipRow['member'] === 'rag_runtime'
-            || $simulatedMembershipRow['granted_role'] === 'rag_runtime';
+        $hasRoleMemberships = $simulatedMembershipRow['member'] === 'rag_runtime';
         $connection = $this->validRuntimeConnection(
             hasRoleMemberships: $hasRoleMemberships,
             simulatedMembershipRow: $simulatedMembershipRow,

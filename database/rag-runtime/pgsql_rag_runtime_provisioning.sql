@@ -34,9 +34,8 @@ BEGIN
     IF EXISTS (
         SELECT 1 FROM pg_auth_members
         WHERE member = runtime_oid
-           OR roleid = runtime_oid
     ) THEN
-        RAISE EXCEPTION 'rag_runtime must have no inbound or outbound role memberships.';
+        RAISE EXCEPTION 'No roles may be granted to rag_runtime.';
     END IF;
     IF has_database_privilege('rag_runtime', current_database(), 'CREATE') THEN
         RAISE EXCEPTION 'rag_runtime must not have CREATE privilege on the database.';

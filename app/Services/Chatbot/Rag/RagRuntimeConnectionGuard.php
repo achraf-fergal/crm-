@@ -174,7 +174,6 @@ class RagRuntimeConnectionGuard
                        EXISTS (
                            SELECT 1 FROM pg_auth_members membership
                            WHERE membership.member = role.oid
-                              OR membership.roleid = role.oid
                        ) AS has_role_memberships
                 FROM pg_roles role
                 WHERE role.rolname = current_user

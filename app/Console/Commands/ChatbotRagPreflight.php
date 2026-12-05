@@ -208,11 +208,10 @@ class ChatbotRagPreflight extends Command
                 FROM pg_auth_members membership
                 JOIN pg_roles role
                   ON role.oid = membership.member
-                  OR role.oid = membership.roleid
                 WHERE role.rolname = 'rag_runtime'
             SQL)->total;
             $this->line(sprintf(
-                'Provisioned runtime role rag_runtime: LOGIN %s; SUPERUSER %s; NOINHERIT %s; BYPASSRLS %s; memberships %d; database CREATE %s; chatbot USAGE %s; chatbot CREATE %s; extensions USAGE %s; extensions CREATE %s.',
+                'Provisioned runtime role rag_runtime: LOGIN %s; SUPERUSER %s; NOINHERIT %s; BYPASSRLS %s; roles granted to runtime %d; database CREATE %s; chatbot USAGE %s; chatbot CREATE %s; extensions USAGE %s; extensions CREATE %s.',
                 $role->can_login ? 'yes' : 'no',
                 $role->is_superuser ? 'yes' : 'no',
                 ! $role->inherits_roles ? 'yes' : 'no',
@@ -425,7 +424,7 @@ class ChatbotRagPreflight extends Command
                     $policy->qual,
                 ));
             }
-            $this->line('Runtime SELECT columns: exact retrieval allowlist verified; inbound/outbound memberships: none; write and sequence privileges: none.');
+            $this->line('Runtime SELECT columns: exact retrieval allowlist verified; roles granted to runtime: none; write and sequence privileges: none.');
 
             $profile = $connection->selectOne(
                 'SELECT profile_key, provider, model, dimensions, distance_metric, status FROM "'.$schema.'".rag_embedding_profiles WHERE profile_key = ? AND status = ?',
