@@ -174,9 +174,12 @@ USING (
     AND profile_key = 'gemini-embedding-2-text-v1-1536'
     AND provider = 'gemini'
     AND model = 'gemini-embedding-2'
+    AND model_version = 'stable'
     AND dimensions = 1536
     AND distance_metric = 'cosine'
+    AND input_format_version = 'gemini-embedding-2-text-v1'
     AND query_format_version = 'gemini-embedding-2-query-v1'
+    AND document_format_version = 'gemini-embedding-2-document-v1'
 );
 
 CREATE POLICY rag_runtime_eligible_documents_select
@@ -188,10 +191,17 @@ USING (
     AND current_profile_key = 'gemini-embedding-2-text-v1-1536'
     AND EXISTS (
         SELECT 1 FROM chatbot.rag_embedding_profiles profile
-        WHERE profile.profile_key = current_profile_key
+        WHERE profile.profile_key = public_knowledge_documents.current_profile_key
+          AND profile.profile_key = 'gemini-embedding-2-text-v1-1536'
           AND profile.status = 'active'
+          AND profile.provider = 'gemini'
+          AND profile.model = 'gemini-embedding-2'
+          AND profile.model_version = 'stable'
           AND profile.dimensions = 1536
           AND profile.distance_metric = 'cosine'
+          AND profile.input_format_version = 'gemini-embedding-2-text-v1'
+          AND profile.query_format_version = 'gemini-embedding-2-query-v1'
+          AND profile.document_format_version = 'gemini-embedding-2-document-v1'
     )
 );
 
@@ -206,9 +216,16 @@ USING (
     AND EXISTS (
         SELECT 1 FROM chatbot.rag_embedding_profiles profile
         WHERE profile.profile_key = public_knowledge_embeddings.profile_key
+          AND profile.profile_key = 'gemini-embedding-2-text-v1-1536'
           AND profile.status = 'active'
+          AND profile.provider = 'gemini'
+          AND profile.model = 'gemini-embedding-2'
+          AND profile.model_version = 'stable'
           AND profile.dimensions = public_knowledge_embeddings.dimensions
           AND profile.distance_metric = 'cosine'
+          AND profile.input_format_version = 'gemini-embedding-2-text-v1'
+          AND profile.query_format_version = 'gemini-embedding-2-query-v1'
+          AND profile.document_format_version = 'gemini-embedding-2-document-v1'
     )
     AND EXISTS (
         SELECT 1 FROM chatbot.public_knowledge_documents document
