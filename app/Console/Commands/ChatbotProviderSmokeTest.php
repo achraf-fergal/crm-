@@ -103,6 +103,7 @@ class ChatbotProviderSmokeTest extends Command
                 'http_status' => null,
                 'tool_names' => [],
                 'tool_results' => [],
+                'tool_failure_exception_classes' => [],
                 'has_final_response' => false,
             ];
             $checkStartedAt = microtime(true);
@@ -143,7 +144,14 @@ class ChatbotProviderSmokeTest extends Command
                     return;
                 }
 
-                $trace['tool_results'][$this->safeToolName(ToolNameResolver::resolve($event->tool))][] = false;
+                $toolName = $this->safeToolName(
+                    ToolNameResolver::resolve($event->tool)
+                );
+
+                $trace['tool_results'][$toolName][] = false;
+
+                // Record only the exception class, never its message.
+                $trace['tool_failure_exception_classes'][] = $event->exception::class;
             });
 
             try {
@@ -172,9 +180,14 @@ class ChatbotProviderSmokeTest extends Command
             }
 
             $trace['tool_names'] = array_values(array_unique(array_filter($trace['tool_names'])));
+            $trace['tool_failure_exception_classes'] = array_values(
+                array_unique(
+                    array_filter($trace['tool_failure_exception_classes'])
+                )
+            );
             $selectedExpectedTool = $expectedTool !== null && in_array($expectedTool, $trace['tool_names'], true);
             $expectedToolResults = $expectedTool === null ? [] : ($trace['tool_results'][$expectedTool] ?? []);
-            $toolSucceeded = $expectedTool === null
+            $toolSucceeded = $expectedTool === null || ! $selectedExpectedTool || $expectedToolResults === []
                 ? null
                 : (in_array(true, $expectedToolResults, true) && ! in_array(false, $expectedToolResults, true));
             $passed = $type === 'text'
@@ -190,6 +203,12 @@ class ChatbotProviderSmokeTest extends Command
             $this->line('  Requested tools: '.($trace['tool_names'] === [] ? 'none' : implode(', ', $trace['tool_names'])));
             $this->line('  Expected tool selected: '.($expectedTool === null ? 'not applicable' : ($selectedExpectedTool ? 'yes' : 'no')));
             $this->line('  Expected tool result: '.($expectedTool === null ? 'not applicable' : ($toolSucceeded === null ? 'not run' : ($toolSucceeded ? 'success' : 'failure'))));
+            $this->line(
+                '  Tool failure exception classes: '.
+                ($trace['tool_failure_exception_classes'] === []
+                    ? 'none'
+                    : implode(', ', $trace['tool_failure_exception_classes']))
+            );
             $this->line('  Final response present: '.($trace['has_final_response'] ? 'yes' : 'no'));
             $this->line('  Safe failure reason: '.$this->failureReason($type, $trace, $selectedExpectedTool, $toolSucceeded));
             $this->line('  Duration: '.number_format(microtime(true) - $checkStartedAt, 2).' s');
@@ -199,6 +218,7 @@ class ChatbotProviderSmokeTest extends Command
                     'provider' => $provider,
                     'model' => trim($model),
                     'check' => $type,
+                    'tool_failure_exception_classes' => $trace['tool_failure_exception_classes'],
                     'provider_response_received' => $trace['provider_response_received'],
                     'exception' => $trace['exception_class'],
                     'http_status' => $trace['http_status'],
@@ -231,8 +251,12 @@ class ChatbotProviderSmokeTest extends Command
         return preg_replace('/[^A-Za-z0-9_.-]/', '', $name) ?: 'unknown';
     }
 
-    private function failureReason(string $type, array $trace, bool $selectedExpectedTool, ?bool $toolSucceeded): string
-    {
+    private function failureReason(
+        string $type,
+        array $trace,
+        bool $selectedExpectedTool,
+        ?bool $toolSucceeded
+    ): string {
         if ($trace['exception_class'] === ProviderConnectionException::class) {
             return 'provider connection failed before a completed provider response';
         }
@@ -241,12 +265,22 @@ class ChatbotProviderSmokeTest extends Command
             return 'provider reported a transient overload or unavailable response';
         }
 
+        if (
+            $type !== 'text'
+            && $selectedExpectedTool
+            && $toolSucceeded === false
+        ) {
+            return 'expected CRM tool execution failed';
+        }
+
         if ($trace['exception_class'] !== null) {
             return 'provider or agent raised an exception';
         }
 
         if ($type === 'text') {
-            return $trace['has_final_response'] ? 'none' : 'provider returned no text';
+            return $trace['has_final_response']
+                ? 'none'
+                : 'provider returned no text';
         }
 
         if (! $selectedExpectedTool) {
@@ -257,6 +291,8 @@ class ChatbotProviderSmokeTest extends Command
             return 'expected CRM tool did not complete successfully';
         }
 
-        return $trace['has_final_response'] ? 'none' : 'tool completed but final response was empty';
+        return $trace['has_final_response']
+            ? 'none'
+            : 'tool completed but final response was empty';
     }
 }

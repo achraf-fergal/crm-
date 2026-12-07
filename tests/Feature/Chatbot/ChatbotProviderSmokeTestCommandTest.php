@@ -141,6 +141,7 @@ class ChatbotProviderSmokeTestCommandTest extends TestCase
             '--check' => 'property',
         ])
             ->expectsOutputToContain('Expected tool selected: no')
+            ->expectsOutputToContain('Expected tool result: not run')
             ->expectsOutputToContain('provider response did not select the expected CRM tool')
             ->assertFailed();
     }
@@ -167,6 +168,15 @@ class ChatbotProviderSmokeTestCommandTest extends TestCase
         $output = Artisan::output();
         $this->assertSame(1, $exitCode);
         $this->assertStringContainsString('Expected tool selected: yes', $output);
+        $this->assertStringContainsString(
+            'Safe failure reason: expected CRM tool execution failed',
+            $output
+        );
+
+        $this->assertStringContainsString(
+            'Tool failure exception classes: RuntimeException',
+            $output
+        );
         $this->assertStringContainsString('Expected tool result: failure', $output);
         $this->assertStringNotContainsString('private customer record', $output);
     }
