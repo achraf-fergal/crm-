@@ -176,6 +176,41 @@ class RagInfrastructureTest extends TestCase
         $this->assertSame(3, PublicKnowledgeEmbedding::query()->count());
     }
 
+    public function test_indexed_vector_stays_indexed_when_unchanged_document_is_synced_again(): void
+    {
+        $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
+        $profile->update(['status' => 'active']);
+        $this->publicProperty();
+        Artisan::call('chatbot:rag:sync', ['--limit' => 3]);
+        $document = PublicKnowledgeDocument::query()->where('document_type', 'project')->firstOrFail();
+        $vector = array_fill(0, $profile->dimensions, 0.125);
+        app(RagEmbeddingService::class)->storeGeneratedEmbedding(
+            $document->document_key,
+            $profile->profile_key,
+            $document->embedding_input_hash,
+            $vector,
+        );
+
+        Artisan::call('chatbot:rag:sync', ['--limit' => 3]);
+
+        $this->assertSame('indexed', $document->refresh()->index_status);
+        $this->assertSame('indexed', $document->embeddings()->sole()->status);
+        $this->assertSame('['.implode(',', array_fill(0, $profile->dimensions, '0.125')).']', $document->embeddings()->sole()->embedding);
+    }
+
+    public function test_sync_rejects_zero_limit_without_full_scan_and_accepts_only_valid_full_scan_combinations(): void
+    {
+        $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
+        $profile->update(['status' => 'active']);
+        $this->publicProperty();
+
+        $this->artisan('chatbot:rag:sync', ['--limit' => 0])->assertExitCode(2);
+        $this->artisan('chatbot:rag:sync', ['--limit' => 0, '--allow-empty-full-scan' => true])->assertExitCode(2);
+        $this->artisan('chatbot:rag:sync', ['--limit' => 1])->assertSuccessful();
+        $this->artisan('chatbot:rag:sync', ['--limit' => 1, '--full-scan' => true])->assertExitCode(2);
+        $this->artisan('chatbot:rag:sync', ['--limit' => 0, '--full-scan' => true, '--dry-run' => true])->assertSuccessful();
+    }
+
     public function test_sync_resets_an_indexed_document_after_its_eligible_description_changes(): void
     {
         $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
@@ -218,6 +253,55 @@ class RagInfrastructureTest extends TestCase
 
         $this->assertSame('inactive', $firstDocument->refresh()->index_status);
         $this->assertFalse($firstDocument->is_eligible);
+    }
+
+    public function test_empty_full_scan_preserves_existing_documents_without_explicit_override(): void
+    {
+        $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
+        $profile->update(['status' => 'active']);
+        $property = $this->publicProperty();
+        Artisan::call('chatbot:rag:sync', ['--limit' => 3]);
+        $project = $property->phase->project;
+        $projectDocument = PublicKnowledgeDocument::query()
+            ->where('document_key', 'project:'.$project->id)
+            ->firstOrFail();
+        $project->update(['is_published' => false]);
+
+        $this->artisan('chatbot:rag:sync', [
+            '--limit' => 0,
+            '--full-scan' => true,
+            '--dry-run' => true,
+        ])->assertSuccessful();
+        $this->assertTrue($projectDocument->refresh()->is_eligible);
+
+        $this->artisan('chatbot:rag:sync', ['--limit' => 0, '--full-scan' => true])
+            ->assertFailed()
+            ->expectsOutputToContain('Empty full scan blocked');
+
+        $this->assertTrue($projectDocument->refresh()->is_eligible);
+        $this->assertSame('pending', $projectDocument->index_status);
+    }
+
+    public function test_empty_full_scan_can_deactivate_existing_documents_with_explicit_override(): void
+    {
+        $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
+        $profile->update(['status' => 'active']);
+        $property = $this->publicProperty();
+        Artisan::call('chatbot:rag:sync', ['--limit' => 3]);
+        $project = $property->phase->project;
+        $projectDocument = PublicKnowledgeDocument::query()
+            ->where('document_key', 'project:'.$project->id)
+            ->firstOrFail();
+        $project->update(['is_published' => false]);
+
+        $this->artisan('chatbot:rag:sync', [
+            '--limit' => 0,
+            '--full-scan' => true,
+            '--allow-empty-full-scan' => true,
+        ])->assertSuccessful();
+
+        $this->assertFalse($projectDocument->refresh()->is_eligible);
+        $this->assertSame('inactive', $projectDocument->index_status);
     }
 
     public function test_interrupted_full_scan_keeps_previous_documents_active(): void
@@ -315,6 +399,31 @@ class RagInfrastructureTest extends TestCase
             ->andThrow(new \RuntimeException('Do not log provider response text or credentials.'));
         $this->artisan('chatbot:rag:embed', ['--limit' => 1])->assertFailed();
         $this->assertSame('failed', $otherDocument->refresh()->index_status);
+    }
+
+    public function test_embed_command_fails_when_failed_state_cannot_be_persisted(): void
+    {
+        $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
+        $profile->update(['status' => 'active']);
+        $property = $this->publicProperty();
+        Artisan::call('chatbot:rag:sync', ['--limit' => 1]);
+        $document = PublicKnowledgeDocument::query()
+            ->where('document_key', 'project:'.$property->phase->project_id)
+            ->firstOrFail();
+
+        $this->mock(GeminiEmbeddingClient::class)
+            ->shouldReceive('generate')
+            ->once()
+            ->andThrow(new \RuntimeException('Provider details must not be exposed.'));
+        $this->mock(RagEmbeddingService::class)
+            ->shouldReceive('markFailed')
+            ->once()
+            ->andThrow(new \RuntimeException('State persistence failed.'));
+
+        $this->artisan('chatbot:rag:embed', ['--limit' => 1])
+            ->assertFailed()
+            ->expectsOutputToContain('state update failures 1');
+        $this->assertSame('pending', $document->refresh()->index_status);
     }
 
     public function test_embedding_profile_must_match_document_and_vector_must_match_dimensions(): void

@@ -8,6 +8,8 @@ SQLite remains the source of truth for CRM data. The index builder emits only el
 
 The embedding command accepts at most 100 documents per run and 100 inputs per provider request. Its defaults are 100 and 10. Failed records are retried only when `--retry-failed` is explicitly supplied. Automatic scheduling does not retry failed records, avoiding an unbounded provider retry loop. PostgreSQL advisory locks serialize concurrent sync runs and concurrent embedding runs.
 
+`--limit=0` is valid only with `--full-scan`. A full scan that finds no eligible source documents preserves existing eligible RAG records and returns failure by default. Use `--allow-empty-full-scan` only for an intentional empty-corpus cleanup after checking the source database. This override is not included in scheduled commands. Dry runs never deactivate records.
+
 ## Manual operation
 
 Run the preflight before indexing. It checks the administrative and restricted runtime database configuration and the required schema, role, extension, and policy state. If it fails, resolve the reported setup/connectivity problem before invoking sync or embeddings.

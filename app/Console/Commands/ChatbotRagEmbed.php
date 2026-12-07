@@ -110,6 +110,7 @@ class ChatbotRagEmbed extends Command
 
             $succeeded = 0;
             $failed = 0;
+            $stateUpdateFailures = 0;
             foreach (array_chunk($prepared, $batchSize) as $batch) {
                 try {
                     $vectors = $client->generate(
@@ -125,7 +126,8 @@ class ChatbotRagEmbed extends Command
                             $embeddings->markFailed($candidate['document_key'], $profile->profile_key, $candidate['input_hash'], 'gemini_request_failed');
                             $failed++;
                         } catch (Throwable $staleException) {
-                            Log::notice('Skipped a stale RAG embedding failure update.', ['exception' => $staleException::class]);
+                            Log::warning('Failed to persist a RAG embedding failure state.', ['exception' => $staleException::class]);
+                            $stateUpdateFailures++;
                         }
                     }
 
@@ -149,15 +151,16 @@ class ChatbotRagEmbed extends Command
                             $embeddings->markFailed($candidate['document_key'], $profile->profile_key, $candidate['input_hash'], 'embedding_save_failed');
                             $failed++;
                         } catch (Throwable $staleException) {
-                            Log::notice('Skipped a stale RAG embedding failure update.', ['exception' => $staleException::class]);
+                            Log::warning('Failed to persist a RAG embedding failure state.', ['exception' => $staleException::class]);
+                            $stateUpdateFailures++;
                         }
                     }
                 }
             }
 
-            $this->line("Embedding results: indexed {$succeeded}, failed {$failed}, skipped ".($candidates->count() - count($prepared)).'.');
+            $this->line("Embedding results: indexed {$succeeded}, failed {$failed}, state update failures {$stateUpdateFailures}, skipped ".($candidates->count() - count($prepared)).'.');
 
-            return $failed === 0 ? self::SUCCESS : self::FAILURE;
+            return $failed === 0 && $stateUpdateFailures === 0 ? self::SUCCESS : self::FAILURE;
         } finally {
             if ($connection->getDriverName() === 'pgsql') {
                 $connection->selectOne("SELECT pg_advisory_unlock(hashtext('chatbot-rag-embedding')) AS released");

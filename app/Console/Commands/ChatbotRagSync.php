@@ -18,7 +18,8 @@ class ChatbotRagSync extends Command
                             {--chunk=100 : SQLite source scan chunk size}
                             {--dry-run : Report eligible documents without writing}
                             {--retry-failed : Reset failed documents with unchanged input to pending}
-                            {--full-scan : Deactivate stale documents only after a complete unlimited scan}';
+                            {--full-scan : Deactivate stale documents only after a complete unlimited scan}
+                            {--allow-empty-full-scan : Allow an intentional empty full scan to deactivate existing documents}';
 
     protected $description = 'Synchronize eligible public CRM documents into the RAG store.';
 
@@ -31,8 +32,18 @@ class ChatbotRagSync extends Command
 
             return self::INVALID;
         }
+        if ($limit === 0 && ! $this->option('full-scan')) {
+            $this->error('A zero limit requires --full-scan.');
+
+            return self::INVALID;
+        }
         if ($this->option('full-scan') && $limit !== 0) {
             $this->error('A full scan requires --limit=0; stale documents will not be deactivated.');
+
+            return self::INVALID;
+        }
+        if ($this->option('allow-empty-full-scan') && ! $this->option('full-scan')) {
+            $this->error('--allow-empty-full-scan requires --full-scan.');
 
             return self::INVALID;
         }
@@ -66,6 +77,7 @@ class ChatbotRagSync extends Command
         $processed = 0;
         $failures = 0;
         $deactivated = 0;
+        $emptyScanBlocked = false;
 
         try {
             foreach ($builder->iterateEligibleDocuments($chunkSize) as $candidate) {
@@ -92,7 +104,19 @@ class ChatbotRagSync extends Command
                 }
             }
 
-            if ($this->option('full-scan') && ! $this->option('dry-run') && $failures === 0) {
+            if (
+                $this->option('full-scan')
+                && ! $this->option('dry-run')
+                && $failures === 0
+                && $processed === 0
+                && ! $this->option('allow-empty-full-scan')
+                && PublicKnowledgeDocument::query()->where('is_eligible', true)->exists()
+            ) {
+                $emptyScanBlocked = true;
+                $this->warn('Empty full scan blocked; existing eligible RAG documents were preserved. Use --allow-empty-full-scan only for an intentional empty-corpus deactivation.');
+            }
+
+            if ($this->option('full-scan') && ! $this->option('dry-run') && $failures === 0 && ! $emptyScanBlocked) {
                 PublicKnowledgeDocument::query()
                     ->where('is_eligible', true)
                     ->where(function ($query) use ($syncRunId): void {
@@ -122,6 +146,6 @@ class ChatbotRagSync extends Command
             $failures,
         ));
 
-        return $failures === 0 ? self::SUCCESS : self::FAILURE;
+        return $failures === 0 && ! $emptyScanBlocked ? self::SUCCESS : self::FAILURE;
     }
 }

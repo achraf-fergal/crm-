@@ -47,12 +47,16 @@ class RagDocumentService
         $inputHash = hash('sha256', $formattedInput);
 
         return $connection->transaction(function () use ($candidate, $profile, $inputHash, $retryFailed, $syncRunId): PublicKnowledgeDocument {
-            $document = PublicKnowledgeDocument::query()->find($candidate['document_key']);
+            $document = PublicKnowledgeDocument::query()
+                ->whereKey($candidate['document_key'])
+                ->lockForUpdate()
+                ->first();
             $sameInput = $document
                 && $document->current_profile_key === $profile->profile_key
                 && hash_equals((string) $document->embedding_input_hash, $inputHash);
             $existingEmbedding = $document?->embeddings()
                 ->where('profile_key', $profile->profile_key)
+                ->lockForUpdate()
                 ->first();
             $sameEmbeddingInput = $existingEmbedding
                 && hash_equals((string) $existingEmbedding->embedding_input_hash, $inputHash);
