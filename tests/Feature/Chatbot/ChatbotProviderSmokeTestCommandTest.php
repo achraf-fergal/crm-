@@ -3,9 +3,14 @@
 namespace Tests\Feature\Chatbot;
 
 use App\Ai\Agents\PublicRealEstateAssistant;
-use App\Services\Chatbot\PublicProjectSearchService;
 use App\Services\Chatbot\PublicPropertySearchService;
+use GuzzleHttp\Psr7\Response;
+use Illuminate\Http\Client\RequestException;
+use Illuminate\Http\Client\Response as HttpResponse;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Log;
+use Laravel\Ai\Exceptions\ProviderConnectionException;
+use Laravel\Ai\Exceptions\ProviderOverloadedException;
 use Laravel\Ai\Responses\Data\ToolCall;
 use RuntimeException;
 use Tests\TestCase;
@@ -65,67 +70,191 @@ class ChatbotProviderSmokeTestCommandTest extends TestCase
         PublicRealEstateAssistant::assertPromptedTimes(0);
     }
 
-    public function test_command_selects_provider_model_and_verifies_both_read_only_tools(): void
+    public function test_text_check_uses_no_crm_tools_and_reports_a_fake_text_response(): void
     {
-        $selected = [];
-        $responseIndex = 0;
-        PublicRealEstateAssistant::fake(function ($prompt, $attachments, $provider, $model) use (&$selected, &$responseIndex): mixed {
-            $selected[] = [$provider->name(), $model];
-
-            return match (++$responseIndex) {
-                1 => new ToolCall('property-call', 'SearchAvailableProperties', []),
-                2 => 'Recherche immobilière simulée.',
-                3 => new ToolCall('project-call', 'SearchPublishedProjects', []),
-                4 => 'Recherche de projets simulée.',
-                default => 'Réponse simulée.',
-            };
+        PublicRealEstateAssistant::fake(function ($prompt, $attachments, $provider, $model): string {
+            return 'READY';
         });
+
+        $this->artisan('chatbot:provider-smoke-test', [
+            '--live' => true,
+            '--provider' => 'gemini',
+            '--model' => 'test-gemini-model',
+            '--check' => 'text',
+        ])
+            ->expectsOutputToContain('Provider response received: yes')
+            ->expectsOutputToContain('Requested tools: none')
+            ->expectsOutputToContain('Expected tool selected: not applicable')
+            ->expectsOutputToContain('Final response present: yes')
+            ->assertSuccessful();
+
+        PublicRealEstateAssistant::assertPromptedTimes(1);
+        PublicRealEstateAssistant::assertPrompted(fn ($prompt): bool => $prompt->tools === []);
+    }
+
+    public function test_text_check_fails_when_the_provider_returns_no_text(): void
+    {
+        PublicRealEstateAssistant::fake(['']);
+
+        $this->artisan('chatbot:provider-smoke-test', [
+            '--live' => true,
+            '--check' => 'text',
+        ])
+            ->expectsOutputToContain('Final response present: no')
+            ->expectsOutputToContain('provider returned no text')
+            ->assertFailed();
+    }
+
+    public function test_property_check_requires_expected_tool_success_and_final_response(): void
+    {
+        PublicRealEstateAssistant::fake([
+            new ToolCall('property-call', 'SearchAvailableProperties', []),
+            'Recherche immobilière simulée.',
+        ]);
 
         $properties = \Mockery::mock(PublicPropertySearchService::class);
         $properties->shouldReceive('validateCriteria')->once()->with([])->andReturn([]);
         $properties->shouldReceive('search')->once()->with([])->andReturn([]);
         $this->app->instance(PublicPropertySearchService::class, $properties);
 
-        $projects = \Mockery::mock(PublicProjectSearchService::class);
-        $projects->shouldReceive('validateCriteria')->once()->with([])->andReturn([]);
-        $projects->shouldReceive('search')->once()->with([])->andReturn([]);
-        $this->app->instance(PublicProjectSearchService::class, $projects);
-
         $this->artisan('chatbot:provider-smoke-test', [
             '--live' => true,
             '--provider' => 'gemini',
             '--model' => 'test-gemini-model',
-            '--check' => 'both',
+            '--check' => 'property',
         ])
-            ->expectsOutputToContain('Fournisseur: gemini')
-            ->expectsOutputToContain('SearchAvailableProperties: RÉUSSI')
-            ->expectsOutputToContain('SearchPublishedProjects: RÉUSSI')
+            ->expectsOutputToContain('Requested tools: SearchAvailableProperties')
+            ->expectsOutputToContain('Expected tool selected: yes')
+            ->expectsOutputToContain('Expected tool result: success')
+            ->expectsOutputToContain('Final response present: yes')
             ->assertSuccessful();
 
-        $this->assertSame(array_fill(0, 4, ['gemini', 'test-gemini-model']), $selected);
-        PublicRealEstateAssistant::assertPromptedTimes(2);
+        PublicRealEstateAssistant::assertPromptedTimes(1);
     }
 
-    public function test_command_logs_only_safe_diagnostic_fields_when_provider_fails(): void
+    public function test_property_check_reports_missing_tool_selection(): void
     {
-        Log::shouldReceive('warning')
-            ->once()
-            ->with('Chatbot provider smoke test failed.', [
-                'provider' => 'openai',
-                'model' => 'test-openai-model',
-                'exception' => RuntimeException::class,
-            ]);
-        PublicRealEstateAssistant::fake(function () {
-            throw new RuntimeException('secret key, prompt, private record');
-        });
+        PublicRealEstateAssistant::fake(['No tool selected.']);
 
         $this->artisan('chatbot:provider-smoke-test', [
             '--live' => true,
             '--check' => 'property',
         ])
-            ->expectsOutputToContain('SearchAvailableProperties: ÉCHEC')
+            ->expectsOutputToContain('Expected tool selected: no')
+            ->expectsOutputToContain('provider response did not select the expected CRM tool')
             ->assertFailed();
+    }
+
+    public function test_property_check_reports_tool_execution_failure_without_exposing_exception(): void
+    {
+        PublicRealEstateAssistant::fake([
+            new ToolCall('property-call', 'SearchAvailableProperties', []),
+            'La recherche est temporairement indisponible.',
+        ]);
+
+        $properties = \Mockery::mock(PublicPropertySearchService::class);
+        $properties->shouldReceive('validateCriteria')->andReturn([]);
+        $properties->shouldReceive('search')->andThrow(new RuntimeException('private customer record'));
+        $this->app->instance(PublicPropertySearchService::class, $properties);
+        Log::shouldReceive('warning')->once()->with('Chatbot provider smoke test failed.', \Mockery::on(
+            fn (array $context): bool => ! str_contains(json_encode($context), 'private customer record'),
+        ));
+
+        $exitCode = Artisan::call('chatbot:provider-smoke-test', [
+            '--live' => true,
+            '--check' => 'property',
+        ]);
+        $output = Artisan::output();
+        $this->assertSame(1, $exitCode);
+        $this->assertStringContainsString('Expected tool selected: yes', $output);
+        $this->assertStringContainsString('Expected tool result: failure', $output);
+        $this->assertStringNotContainsString('private customer record', $output);
+    }
+
+    public function test_property_check_fails_if_the_tool_succeeds_but_final_text_is_missing(): void
+    {
+        PublicRealEstateAssistant::fake([
+            new ToolCall('property-call', 'SearchAvailableProperties', []),
+            '',
+        ]);
+
+        $properties = \Mockery::mock(PublicPropertySearchService::class);
+        $properties->shouldReceive('validateCriteria')->once()->with([])->andReturn([]);
+        $properties->shouldReceive('search')->once()->with([])->andReturn([]);
+        $this->app->instance(PublicPropertySearchService::class, $properties);
+
+        $this->artisan('chatbot:provider-smoke-test', [
+            '--live' => true,
+            '--check' => 'property',
+        ])
+            ->expectsOutputToContain('Expected tool result: success')
+            ->expectsOutputToContain('Final response present: no')
+            ->expectsOutputToContain('tool completed but final response was empty')
+            ->assertFailed();
+    }
+
+    public function test_connection_exception_is_classified_without_inventing_http_status_or_logging_secrets(): void
+    {
+        Log::shouldReceive('warning')->once()->with('Chatbot provider smoke test failed.', \Mockery::on(
+            fn (array $context): bool => $context['exception'] === ProviderConnectionException::class
+                && $context['http_status'] === null,
+        ));
+        PublicRealEstateAssistant::fake(function (): never {
+            throw ProviderConnectionException::forProvider('gemini', 7, new RuntimeException('secret key and prompt'));
+        });
+
+        $exitCode = Artisan::call('chatbot:provider-smoke-test', [
+            '--live' => true,
+            '--provider' => 'gemini',
+            '--model' => 'test-gemini-model',
+            '--check' => 'text',
+        ]);
+        $output = Artisan::output();
+        $this->assertSame(1, $exitCode);
+        $this->assertStringContainsString('Provider response received: no', $output);
+        $this->assertStringContainsString('Exception: '.ProviderConnectionException::class, $output);
+        $this->assertStringContainsString('Actual HTTP status: unavailable', $output);
+        $this->assertStringContainsString('provider connection failed before a completed provider response', $output);
+        $this->assertStringNotContainsString('secret key', $output);
 
         PublicRealEstateAssistant::assertPromptedTimes(1);
+    }
+
+    public function test_overloaded_exception_reports_status_only_when_previous_http_response_exists(): void
+    {
+        $requestException = new RequestException(new HttpResponse(new Response(503)));
+        PublicRealEstateAssistant::fake(function () use ($requestException): never {
+            throw ProviderOverloadedException::forProvider('gemini', 503, $requestException);
+        });
+
+        $this->artisan('chatbot:provider-smoke-test', [
+            '--live' => true,
+            '--provider' => 'gemini',
+            '--model' => 'test-gemini-model',
+            '--check' => 'text',
+        ])
+            ->expectsOutputToContain('Provider response received: yes')
+            ->expectsOutputToContain('Actual HTTP status: 503')
+            ->expectsOutputToContain('provider reported a transient overload or unavailable response')
+            ->assertFailed();
+    }
+
+    public function test_secret_exception_messages_never_appear_in_command_output_or_logs(): void
+    {
+        Log::shouldReceive('warning')->once()->with('Chatbot provider smoke test failed.', \Mockery::on(
+            fn (array $context): bool => ! str_contains(json_encode($context), 'secret key, private CRM row'),
+        ));
+        PublicRealEstateAssistant::fake(function (): never {
+            throw new RuntimeException('secret key, private CRM row');
+        });
+
+        $exitCode = Artisan::call('chatbot:provider-smoke-test', [
+            '--live' => true,
+            '--check' => 'text',
+        ]);
+        $output = Artisan::output();
+        $this->assertSame(1, $exitCode);
+        $this->assertStringContainsString('Exception: '.RuntimeException::class, $output);
+        $this->assertStringNotContainsString('secret key, private CRM row', $output);
     }
 }

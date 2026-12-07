@@ -4,7 +4,17 @@ namespace App\Console\Commands;
 
 use App\Ai\Agents\PublicRealEstateAssistant;
 use Illuminate\Console\Command;
+use Illuminate\Http\Client\RequestException;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
+use Laravel\Ai\Events\StartingStep;
+use Laravel\Ai\Events\StepCompleted;
+use Laravel\Ai\Events\ToolFailed;
+use Laravel\Ai\Events\ToolInvoked;
+use Laravel\Ai\Exceptions\ProviderConnectionException;
+use Laravel\Ai\Exceptions\ProviderOverloadedException;
+use Laravel\Ai\Responses\AgentResponse;
+use Laravel\Ai\Tools\ToolNameResolver;
 use Throwable;
 
 class ChatbotProviderSmokeTest extends Command
@@ -12,7 +22,7 @@ class ChatbotProviderSmokeTest extends Command
     protected $signature = 'chatbot:provider-smoke-test
                             {--provider= : Provider to test (openai or gemini)}
                             {--model= : Compatible text model to test}
-                            {--check=both : Tool check to run (property, project, or both)}
+                            {--check=both : Check text, property, project, or both}
                             {--live : Explicitly authorize a real provider request}';
 
     protected $description = 'Teste localement un fournisseur IA et les outils de recherche CRM du chatbot.';
@@ -57,60 +67,196 @@ class ChatbotProviderSmokeTest extends Command
             return self::FAILURE;
         }
 
-        if (! in_array($check, ['property', 'project', 'both'], true)) {
-            $this->error('Valeur --check invalide. Choisissez property, project ou both.');
+        if (! in_array($check, ['text', 'property', 'project', 'both'], true)) {
+            $this->error('Valeur --check invalide. Choisissez text, property, project ou both.');
 
             return self::FAILURE;
         }
 
         $checks = $check === 'both' ? ['property', 'project'] : [$check];
-        $this->info("Test du fournisseur {$provider} avec le modèle {$model}.");
+        $this->info("Test du fournisseur {$provider} avec le modèle ".trim($model).'.');
         $startedAt = microtime(true);
         $allPassed = true;
 
         foreach ($checks as $type) {
-            $query = $type === 'property'
-                ? 'Quels biens immobiliers sont actuellement disponibles ?'
-                : 'Quels projets immobiliers sont actuellement publiés ?';
-            $expectedTool = $type === 'property'
-                ? 'SearchAvailableProperties'
-                : 'SearchPublishedProjects';
+            $expectedTool = match ($type) {
+                'property' => 'SearchAvailableProperties',
+                'project' => 'SearchPublishedProjects',
+                default => null,
+            };
+            $query = match ($type) {
+                'property' => 'Quels biens immobiliers sont actuellement disponibles ?',
+                'project' => 'Quels projets immobiliers sont actuellement publiés ?',
+                default => 'Reply with the single word READY. This is a synthetic text generation check.',
+            };
+            $agent = (new PublicRealEstateAssistant)->withoutSessionHistory();
+
+            if ($type === 'text') {
+                // Reuse the existing agent instructions while explicitly replacing its CRM tools with none.
+                $agent->withTools([]);
+            }
+
+            $trace = [
+                'request_started' => false,
+                'provider_response_received' => false,
+                'exception_class' => null,
+                'http_status' => null,
+                'tool_names' => [],
+                'tool_results' => [],
+                'has_final_response' => false,
+            ];
             $checkStartedAt = microtime(true);
 
-            try {
-                $response = (new PublicRealEstateAssistant)
-                    ->withoutSessionHistory()
-                    ->prompt($query, provider: $provider, model: trim($model));
+            Event::listen(StartingStep::class, function (StartingStep $event) use ($agent, &$trace): void {
+                if ($event->agent === $agent) {
+                    $trace['request_started'] = true;
+                }
+            });
 
-                $calledExpectedTool = $response->toolCalls->contains(
-                    fn ($toolCall): bool => $toolCall->name === $expectedTool,
-                );
-                $completedExpectedTool = $response->toolResults->contains(
-                    fn ($toolResult): bool => $toolResult->name === $expectedTool && $toolResult->successful(),
-                );
-                $hasFinalAnswer = is_string($response->text)
-                && trim($response->text) !== '';
-            
-            $passed = $calledExpectedTool
-                && $completedExpectedTool
-                && $hasFinalAnswer;            } catch (Throwable $exception) {
+            Event::listen(StepCompleted::class, function (StepCompleted $event) use ($agent, &$trace): void {
+                if ($event->agent !== $agent) {
+                    return;
+                }
+
+                $trace['request_started'] = true;
+
+                if ($event->response->raw !== null) {
+                    $trace['provider_response_received'] = true;
+                    $trace['http_status'] = $event->response->raw->status();
+                }
+
+                foreach ($event->response->toolCalls as $toolCall) {
+                    $trace['tool_names'][] = $this->safeToolName($toolCall->name);
+                }
+            });
+
+            Event::listen(ToolInvoked::class, function (ToolInvoked $event) use ($agent, &$trace): void {
+                if ($event->agent !== $agent) {
+                    return;
+                }
+
+                $trace['tool_results'][$this->safeToolName(ToolNameResolver::resolve($event->tool))][] = true;
+            });
+
+            Event::listen(ToolFailed::class, function (ToolFailed $event) use ($agent, &$trace): void {
+                if ($event->agent !== $agent) {
+                    return;
+                }
+
+                $trace['tool_results'][$this->safeToolName(ToolNameResolver::resolve($event->tool))][] = false;
+            });
+
+            try {
+                /** @var AgentResponse $response */
+                $response = $agent->prompt($query, provider: $provider, model: trim($model));
+                $trace['request_started'] = true;
+                $trace['provider_response_received'] = true;
+                $trace['http_status'] = $response->raw?->status() ?? $trace['http_status'];
+                $trace['has_final_response'] = is_string($response->text) && trim($response->text) !== '';
+
+                foreach ($response->toolCalls as $toolCall) {
+                    $trace['tool_names'][] = $this->safeToolName($toolCall->name);
+                }
+
+                foreach ($response->toolResults as $toolResult) {
+                    $trace['tool_results'][$this->safeToolName($toolResult->name)][] = $toolResult->successful();
+                }
+            } catch (Throwable $exception) {
+                $trace['exception_class'] = $exception::class;
+                $httpStatus = $this->httpStatusFromException($exception);
+
+                if ($httpStatus !== null) {
+                    $trace['provider_response_received'] = true;
+                    $trace['http_status'] = $httpStatus;
+                }
+            }
+
+            $trace['tool_names'] = array_values(array_unique(array_filter($trace['tool_names'])));
+            $selectedExpectedTool = $expectedTool !== null && in_array($expectedTool, $trace['tool_names'], true);
+            $expectedToolResults = $expectedTool === null ? [] : ($trace['tool_results'][$expectedTool] ?? []);
+            $toolSucceeded = $expectedTool === null
+                ? null
+                : (in_array(true, $expectedToolResults, true) && ! in_array(false, $expectedToolResults, true));
+            $passed = $type === 'text'
+                ? $trace['exception_class'] === null && $trace['has_final_response']
+                : $trace['exception_class'] === null && $selectedExpectedTool && $toolSucceeded === true && $trace['has_final_response'];
+            $allPassed = $allPassed && $passed;
+
+            $this->line("Check: {$type}");
+            $this->line('  Provider request started: '.($trace['request_started'] ? 'yes' : 'no'));
+            $this->line('  Provider response received: '.($trace['provider_response_received'] ? 'yes' : 'no'));
+            $this->line('  Exception: '.($trace['exception_class'] ?? 'none'));
+            $this->line('  Actual HTTP status: '.($trace['http_status'] === null ? 'unavailable' : $trace['http_status']));
+            $this->line('  Requested tools: '.($trace['tool_names'] === [] ? 'none' : implode(', ', $trace['tool_names'])));
+            $this->line('  Expected tool selected: '.($expectedTool === null ? 'not applicable' : ($selectedExpectedTool ? 'yes' : 'no')));
+            $this->line('  Expected tool result: '.($expectedTool === null ? 'not applicable' : ($toolSucceeded === null ? 'not run' : ($toolSucceeded ? 'success' : 'failure'))));
+            $this->line('  Final response present: '.($trace['has_final_response'] ? 'yes' : 'no'));
+            $this->line('  Safe failure reason: '.$this->failureReason($type, $trace, $selectedExpectedTool, $toolSucceeded));
+            $this->line('  Duration: '.number_format(microtime(true) - $checkStartedAt, 2).' s');
+
+            if (! $passed) {
                 Log::warning('Chatbot provider smoke test failed.', [
                     'provider' => $provider,
                     'model' => trim($model),
-                    'exception' => $exception::class,
+                    'check' => $type,
+                    'provider_response_received' => $trace['provider_response_received'],
+                    'exception' => $trace['exception_class'],
+                    'http_status' => $trace['http_status'],
+                    'requested_tools' => $trace['tool_names'],
+                    'expected_tool_selected' => $selectedExpectedTool,
+                    'expected_tool_succeeded' => $toolSucceeded,
+                    'final_response_present' => $trace['has_final_response'],
                 ]);
-                $passed = false;
             }
-
-            $allPassed = $allPassed && $passed;
-            $elapsed = number_format(microtime(true) - $checkStartedAt, 2);
-            $status = $passed ? 'RÉUSSI' : 'ÉCHEC';
-            $this->line("{$expectedTool}: {$status} ({$elapsed} s)");
         }
 
-        $elapsed = number_format(microtime(true) - $startedAt, 2);
-        $this->line("Fournisseur: {$provider} | Durée totale: {$elapsed} s");
+        $this->line('Fournisseur: '.$provider.' | Durée totale: '.number_format(microtime(true) - $startedAt, 2).' s');
 
         return $allPassed ? self::SUCCESS : self::FAILURE;
+    }
+
+    private function httpStatusFromException(Throwable $exception): ?int
+    {
+        for ($current = $exception; $current !== null; $current = $current->getPrevious()) {
+            if ($current instanceof RequestException && $current->response !== null) {
+                return $current->response->status();
+            }
+        }
+
+        return null;
+    }
+
+    private function safeToolName(string $name): string
+    {
+        return preg_replace('/[^A-Za-z0-9_.-]/', '', $name) ?: 'unknown';
+    }
+
+    private function failureReason(string $type, array $trace, bool $selectedExpectedTool, ?bool $toolSucceeded): string
+    {
+        if ($trace['exception_class'] === ProviderConnectionException::class) {
+            return 'provider connection failed before a completed provider response';
+        }
+
+        if ($trace['exception_class'] === ProviderOverloadedException::class) {
+            return 'provider reported a transient overload or unavailable response';
+        }
+
+        if ($trace['exception_class'] !== null) {
+            return 'provider or agent raised an exception';
+        }
+
+        if ($type === 'text') {
+            return $trace['has_final_response'] ? 'none' : 'provider returned no text';
+        }
+
+        if (! $selectedExpectedTool) {
+            return 'provider response did not select the expected CRM tool';
+        }
+
+        if ($toolSucceeded !== true) {
+            return 'expected CRM tool did not complete successfully';
+        }
+
+        return $trace['has_final_response'] ? 'none' : 'tool completed but final response was empty';
     }
 }
