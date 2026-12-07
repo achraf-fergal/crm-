@@ -53,6 +53,6 @@ On a server, configure the platform's standard once-per-minute `php artisan sche
 
 ## Operational verification
 
-Use the preflight report to verify database connectivity, active profile, runtime role and RLS access. Use sync output and the document table to review per-type source counts, eligibility, index status, and stored content/input hashes. Use embedding status and the profile key to compare pending/indexed/failed counts. Never treat an unavailable Supabase connection as an empty index: its counts and policies are unknown until a successful live check.
+After preflight succeeds, run `php artisan chatbot:rag:audit` for a read-only comparison of eligible SQLite sources against Supabase document and embedding counts, current profile/hash matches, and vector dimensions. It does not select or print stored vector values. A failed audit exits unsuccessfully and does not change or repair records. Never treat an unavailable Supabase connection as an empty index: its counts and policies are unknown until a successful live check.
 
 This phase does not add observers: several existing CRM write paths use bulk/query-builder operations that bypass model observers. Periodic full reconciliation covers those paths without duplicating indexing logic across controllers. It does not add semantic chatbot integration or change the SQL/SQLite handling of prices and status facts.

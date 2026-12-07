@@ -25,39 +25,53 @@ class RagDocumentService
         bool $retryFailed = false,
         ?string $syncRunId = null,
     ): ?PublicKnowledgeDocument {
-        $profile = RagEmbeddingProfile::query()->find($profileKey);
-        if (! $profile) {
-            throw new RuntimeException('The requested RAG embedding profile does not exist.');
-        }
-
-        $candidate = $this->builder->buildForCandidate($documentKey);
         $connection = DB::connection(config('chatbot-rag.connection', 'pgsql_rag'));
 
-        if ($candidate === null) {
-            $this->markInactive($documentKey);
-
-            return null;
-        }
-
-        $formattedInput = $this->formatter->formatDocument(
-            $candidate['title'],
-            $candidate['content'],
-            $profile->document_format_version,
-        );
-        $inputHash = hash('sha256', $formattedInput);
-
-        return $connection->transaction(function () use ($candidate, $profile, $inputHash, $retryFailed, $syncRunId): PublicKnowledgeDocument {
-            $document = PublicKnowledgeDocument::query()
-                ->whereKey($candidate['document_key'])
+        return $connection->transaction(function () use ($documentKey, $profileKey, $retryFailed, $syncRunId): ?PublicKnowledgeDocument {
+            $profile = RagEmbeddingProfile::query()
+                ->whereKey($profileKey)
                 ->lockForUpdate()
                 ->first();
-            $sameInput = $document
-                && $document->current_profile_key === $profile->profile_key
-                && hash_equals((string) $document->embedding_input_hash, $inputHash);
+            if (! $profile || $profile->status !== 'active') {
+                throw new RuntimeException('The requested active RAG embedding profile does not exist.');
+            }
+
+            $document = PublicKnowledgeDocument::query()
+                ->whereKey($documentKey)
+                ->lockForUpdate()
+                ->first();
+
+            // Build the source only after obtaining the RAG row lock.
+            $candidate = $this->builder->buildForCandidate($documentKey);
+            if ($candidate === null) {
+                $this->deactivateLockedDocument($document);
+
+                return null;
+            }
+
             $existingEmbedding = $document?->embeddings()
                 ->where('profile_key', $profile->profile_key)
                 ->lockForUpdate()
                 ->first();
+
+            // Revalidate SQLite after all RAG row locks are held and just
+            // before computing the hash and writing this candidate snapshot.
+            $candidate = $this->builder->buildForCandidate($documentKey);
+            if ($candidate === null) {
+                $this->deactivateLockedDocument($document);
+
+                return null;
+            }
+
+            $formattedInput = $this->formatter->formatDocument(
+                $candidate['title'],
+                $candidate['content'],
+                $profile->document_format_version,
+            );
+            $inputHash = hash('sha256', $formattedInput);
+            $sameInput = $document
+                && $document->current_profile_key === $profile->profile_key
+                && hash_equals((string) $document->embedding_input_hash, $inputHash);
             $sameEmbeddingInput = $existingEmbedding
                 && hash_equals((string) $existingEmbedding->embedding_input_hash, $inputHash);
             $preserveIndexed = $sameInput && $sameEmbeddingInput && $existingEmbedding?->status === 'indexed';
@@ -71,7 +85,7 @@ class RagDocumentService
                 'updated_at' => now(),
             ]);
 
-            $document ??= new PublicKnowledgeDocument(['document_key' => $candidate['document_key']]);
+            $document ??= new PublicKnowledgeDocument(['document_key' => $documentKey]);
             $document->forceFill([
                 'document_type' => $candidate['document_type'],
                 'source_type' => $candidate['source_type'],
@@ -106,6 +120,22 @@ class RagDocumentService
                 ])->save();
             }
 
+            $verifiedCandidate = $this->builder->buildForCandidate($documentKey);
+            if (! $verifiedCandidate) {
+                throw new RuntimeException('The SQLite source changed during RAG synchronization; retry this candidate.');
+            }
+            $verifiedInputHash = hash('sha256', $this->formatter->formatDocument(
+                $verifiedCandidate['title'],
+                $verifiedCandidate['content'],
+                $profile->document_format_version,
+            ));
+            if (
+                ! hash_equals((string) $candidate['content_hash'], (string) $verifiedCandidate['content_hash'])
+                || ! hash_equals($inputHash, $verifiedInputHash)
+            ) {
+                throw new RuntimeException('The SQLite source changed during RAG synchronization; retry this candidate.');
+            }
+
             return $document->refresh();
         });
     }
@@ -114,24 +144,30 @@ class RagDocumentService
     {
         return DB::connection(config('chatbot-rag.connection', 'pgsql_rag'))->transaction(function () use ($documentKey): bool {
             $document = PublicKnowledgeDocument::query()->whereKey($documentKey)->lockForUpdate()->first();
-            if (! $document) {
-                return false;
-            }
 
-            $document->forceFill([
-                'is_eligible' => false,
-                'index_status' => 'inactive',
-                'last_synced_at' => now(),
-            ])->save();
-            $document->embeddings()->update([
-                'embedding' => null,
-                'status' => 'inactive',
-                'error_code' => null,
-                'generated_at' => null,
-                'updated_at' => now(),
-            ]);
-
-            return true;
+            return $this->deactivateLockedDocument($document);
         });
+    }
+
+    private function deactivateLockedDocument(?PublicKnowledgeDocument $document): bool
+    {
+        if (! $document) {
+            return false;
+        }
+
+        $document->forceFill([
+            'is_eligible' => false,
+            'index_status' => 'inactive',
+            'last_synced_at' => now(),
+        ])->save();
+        $document->embeddings()->update([
+            'embedding' => null,
+            'status' => 'inactive',
+            'error_code' => null,
+            'generated_at' => null,
+            'updated_at' => now(),
+        ]);
+
+        return true;
     }
 }

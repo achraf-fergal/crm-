@@ -108,6 +108,7 @@ class RagInfrastructureTest extends TestCase
     public function test_document_key_is_unique_and_upsert_is_idempotent(): void
     {
         $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
+        $profile->update(['status' => 'active']);
         $property = $this->publicProperty();
         $service = app(RagDocumentService::class);
         $key = 'property:'.$property->id;
@@ -147,9 +148,9 @@ class RagInfrastructureTest extends TestCase
     public function test_embedding_is_rejected_if_the_sqlite_source_changes_during_provider_work(): void
     {
         $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
+        $profile->update(['status' => 'active']);
         $property = $this->publicProperty();
         $document = app(RagDocumentService::class)->upsertCurrentCandidate('property:'.$property->id, $profile->profile_key);
-        $profile->update(['status' => 'active']);
         $property->update(['description' => 'Changed after the embedding request began.']);
 
         $this->expectException(InvalidArgumentException::class);
@@ -196,6 +197,32 @@ class RagInfrastructureTest extends TestCase
         $this->assertSame('indexed', $document->refresh()->index_status);
         $this->assertSame('indexed', $document->embeddings()->sole()->status);
         $this->assertSame('['.implode(',', array_fill(0, $profile->dimensions, '0.125')).']', $document->embeddings()->sole()->embedding);
+    }
+
+    public function test_sync_revalidates_sqlite_source_before_persisting_candidate_snapshot(): void
+    {
+        $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
+        $profile->update(['status' => 'active']);
+        $property = $this->publicProperty();
+        $realBuilder = app(PublicKnowledgeDocumentBuilder::class);
+        $key = 'property:'.$property->id;
+        $staleCandidate = $realBuilder->buildForCandidate($key);
+        $property->update(['description' => 'New source text before persistence.']);
+        $currentCandidate = $realBuilder->buildForCandidate($key);
+        $builder = \Mockery::mock(PublicKnowledgeDocumentBuilder::class);
+        $builder->shouldReceive('buildForCandidate')
+            ->times(3)
+            ->with($key)
+            ->andReturn($staleCandidate, $currentCandidate, $currentCandidate);
+
+        $document = (new RagDocumentService($builder, app(GeminiEmbedding2InputFormatter::class)))
+            ->upsertCurrentCandidate($key, $profile->profile_key);
+
+        $this->assertNotNull($document);
+        $this->assertSame($currentCandidate['content'], $document->content);
+        $this->assertSame($currentCandidate['content_hash'], $document->content_hash);
+        $this->assertNotSame($staleCandidate['content_hash'], $document->content_hash);
+        $this->assertSame('pending', $document->index_status);
     }
 
     public function test_sync_rejects_zero_limit_without_full_scan_and_accepts_only_valid_full_scan_combinations(): void
@@ -430,6 +457,7 @@ class RagInfrastructureTest extends TestCase
     {
         $profiles = app(RagEmbeddingProfileService::class);
         $profile = $profiles->createCandidateProfile();
+        $profile->update(['status' => 'active']);
         $otherConfiguration = config('chatbot-rag.gemini_embedding_2');
         $otherConfiguration['profile_key'] = 'gemini-embedding-2-text-v1-768';
         $otherConfiguration['dimensions'] = 768;
@@ -439,7 +467,6 @@ class RagInfrastructureTest extends TestCase
             'property:'.$this->publicProperty()->id,
             $profile->profile_key,
         );
-        $profile->update(['status' => 'active']);
         $embeddingService = app(RagEmbeddingService::class);
         $validVector = array_fill(0, $profile->dimensions, 0.01);
 
@@ -457,9 +484,9 @@ class RagInfrastructureTest extends TestCase
     public function test_embedding_rejects_non_finite_vector_values(): void
     {
         $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
+        $profile->update(['status' => 'active']);
         $property = $this->publicProperty();
         $document = app(RagDocumentService::class)->upsertCurrentCandidate('property:'.$property->id, $profile->profile_key);
-        $profile->update(['status' => 'active']);
         $vector = array_fill(0, $profile->dimensions, 0.01);
         $vector[0] = INF;
 
@@ -475,13 +502,13 @@ class RagInfrastructureTest extends TestCase
     public function test_embedding_lifecycle_moves_pending_to_indexed_failed_and_inactive(): void
     {
         $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
+        $profile->update(['status' => 'active']);
         $property = $this->publicProperty();
         $documentService = app(RagDocumentService::class);
         $document = $documentService->upsertCurrentCandidate('property:'.$property->id, $profile->profile_key);
         $this->assertSame('pending', $document->index_status);
         $this->assertSame('pending', $document->embeddings()->first()->status);
 
-        $profile->update(['status' => 'active']);
         $embeddingService = app(RagEmbeddingService::class);
         $indexed = $embeddingService->storeGeneratedEmbedding(
             $document->document_key,
