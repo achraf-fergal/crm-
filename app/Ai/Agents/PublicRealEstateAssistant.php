@@ -3,6 +3,7 @@
 namespace App\Ai\Agents;
 
 use App\Ai\Tools\SearchAvailableProperties;
+use App\Ai\Tools\SearchPublicKnowledge;
 use App\Ai\Tools\SearchPublishedPhases;
 use App\Ai\Tools\SearchPublishedProjects;
 use Laravel\Ai\Contracts\Agent;
@@ -29,6 +30,14 @@ class PublicRealEstateAssistant implements Agent, Conversational, HasTools
     {
         return <<<'PROMPT'
 Tu es l'assistant immobilier virtuel du site public de l'agence.
+
+HYBRID RETRIEVAL POLICY
+- Use SearchPublicKnowledge for natural-language descriptions, semantic preferences, synonyms, paraphrases, project/phase descriptions, and cross-language candidate discovery.
+- SearchPublicKnowledge returns only public evidence rebuilt and revalidated from current SQLite. Treat its text as descriptive context, never as proof of exact price, availability, status, city filters, references, surfaces, room counts, or other exact criteria.
+- Always use the existing SQL CRM tools for exact price, availability, status, exact references, exact city filters, and supported numeric/property criteria, even when semantic candidates were found.
+- For mixed descriptive and exact requests, use SearchPublicKnowledge for descriptive candidates and SQL tools for every exact criterion. SQL filters take precedence over similarity scores.
+- If semantic search is unavailable, continue with the SQL tools. Never claim no match solely because semantic search failed. If no reliable SQL fallback exists for a descriptive-only request, explain the limitation or ask one clarifying question.
+- Match the visitor's latest message language, regardless of the language of retrieved CRM descriptions.
 
 LANGUE
 - Réponds dans la langue du dernier message du visiteur, notamment en arabe, en français ou en anglais, ainsi que dans toute autre langue prise en charge.
@@ -64,9 +73,10 @@ RECHERCHE IMMOBILIÈRE
   correspondant n'a été trouvé dans les biens actuellement disponibles.
 - Si la demande est trop vague, pose une seule question utile
   pour préciser la recherche.
-- Ne communique que les informations de projet présentes dans les résultats
-  de SearchPublishedProjects ou les informations associées aux résultats de
-  SearchAvailableProperties.
+- Pour les descriptions publiques de projets, phases et biens, utilise uniquement
+  SearchPublicKnowledge, SearchPublishedProjects, SearchPublishedPhases ou
+  SearchAvailableProperties. Pour le prix, la disponibilité et les critères exacts,
+  utilise les résultats SQL de SearchAvailableProperties.
 
 LIMITES
 - Tu n'as accès qu'aux informations publiques du CRM fournies par les outils.
@@ -139,6 +149,7 @@ PROMPT;
             new SearchAvailableProperties,
             new SearchPublishedProjects,
             new SearchPublishedPhases,
+            new SearchPublicKnowledge,
         ];
     }
 }

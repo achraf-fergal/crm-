@@ -4,6 +4,7 @@ namespace Tests\Feature\Chatbot;
 
 use App\Ai\Agents\PublicRealEstateAssistant;
 use App\Ai\Tools\SearchAvailableProperties;
+use App\Ai\Tools\SearchPublicKnowledge;
 use App\Ai\Tools\SearchPublishedPhases;
 use App\Ai\Tools\SearchPublishedProjects;
 use Laravel\Ai\Contracts\Tool;
@@ -16,10 +17,11 @@ class PublicRealEstateAssistantTest extends TestCase
         $tools = iterator_to_array((new PublicRealEstateAssistant)->tools());
         $classes = array_map(fn ($tool): string => $tool::class, $tools);
 
-        $this->assertCount(3, $tools);
+        $this->assertCount(4, $tools);
         $this->assertContains(SearchAvailableProperties::class, $classes);
         $this->assertContains(SearchPublishedProjects::class, $classes);
         $this->assertContains(SearchPublishedPhases::class, $classes);
+        $this->assertContains(SearchPublicKnowledge::class, $classes);
         $this->assertSame([], array_filter($tools, fn ($tool): bool => ! $tool instanceof Tool));
     }
 
@@ -29,7 +31,9 @@ class PublicRealEstateAssistantTest extends TestCase
 
         foreach ([
             'langue du dernier message du visiteur', 'arabe', 'français', 'anglais', 'SearchAvailableProperties',
-            'SearchPublishedProjects', 'SearchPublishedPhases',
+            'SearchPublishedProjects', 'SearchPublishedPhases', 'SearchPublicKnowledge',
+            'exact price', 'availability', 'mixed descriptive and exact requests',
+            'SQL filters take precedence over similarity scores', 'semantic search is unavailable',
             'ne signifie pas qu\'il possède des biens', "N'invente jamais", "N'accède jamais",
             'Tu ne crées pas', 'Tu ne crées et ne soumets', 'formulaires', 'Refuse poliment',
         ] as $required) {

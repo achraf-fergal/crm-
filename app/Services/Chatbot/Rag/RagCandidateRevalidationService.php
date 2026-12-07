@@ -17,7 +17,35 @@ class RagCandidateRevalidationService
      */
     public function filterEligible(array $candidates): array
     {
+        return array_map(static fn (array $candidate): array => [
+            'document_key' => $candidate['document_key'],
+            'document_type' => $candidate['document_type'],
+            'source_type' => $candidate['source_type'],
+            'source_id' => $candidate['source_id'],
+            'similarity' => $candidate['similarity'],
+        ], $this->revalidatedEvidence($candidates));
+    }
+
+    /**
+     * Return current public CRM evidence for semantic candidates. Text and hashes
+     * come from SQLite, never from Supabase.
+     *
+     * @param  array<int, array<string, mixed>>  $candidates
+     * @return array<int, array{document_key: string, document_type: string, source_type: string, source_id: int, similarity: float, title: string|null, content: string}>
+     */
+    public function filterEligibleWithEvidence(array $candidates): array
+    {
+        return $this->revalidatedEvidence($candidates);
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $candidates
+     * @return array<int, array{document_key: string, document_type: string, source_type: string, source_id: int, similarity: float, title: string|null, content: string}>
+     */
+    private function revalidatedEvidence(array $candidates): array
+    {
         $validated = [];
+        $seenSources = [];
         foreach ($candidates as $candidate) {
             $documentKey = $candidate['document_key'] ?? null;
             if (! is_string($documentKey) || ! preg_match('/\A(project|phase|property):([1-9][0-9]*)\z/', $documentKey, $matches)) {
@@ -44,12 +72,20 @@ class RagCandidateRevalidationService
                 continue;
             }
 
+            $sourceIdentity = $sourceType.':'.$sourceId;
+            if (isset($seenSources[$sourceIdentity])) {
+                continue;
+            }
+            $seenSources[$sourceIdentity] = true;
+
             $validated[] = [
                 'document_key' => $documentKey,
                 'document_type' => $sourceType,
                 'source_type' => $sourceType,
                 'source_id' => $sourceId,
                 'similarity' => (float) $similarity,
+                'title' => $currentDocument['title'],
+                'content' => $currentDocument['content'],
             ];
         }
 

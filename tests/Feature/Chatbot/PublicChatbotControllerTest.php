@@ -147,6 +147,36 @@ class PublicChatbotControllerTest extends TestCase
         PublicRealEstateAssistant::assertPrompted('Message actuel unique.');
     }
 
+    public function test_language_switch_keeps_prior_session_context_and_routes_the_latest_arabic_turn(): void
+    {
+        $observedContext = null;
+        PublicRealEstateAssistant::fake(function () use (&$observedContext): string {
+            $observedContext = collect((new PublicRealEstateAssistant)->messages())
+                ->map(fn ($message): array => [$message->role->value, $message->content])
+                ->all();
+
+            return 'سأبحث عن المشاريع المناسبة.';
+        });
+
+        $this->withSession(['public_chatbot' => [
+            'history' => [
+                ['role' => 'user', 'content' => 'Je cherche un appartement près du centre.'],
+                ['role' => 'assistant', 'content' => 'Je peux vous aider à chercher.'],
+            ],
+            'last_activity_at' => now()->timestamp,
+        ]])->postJson(route('public.chatbot.message'), ['message' => 'أبحث عن مشروع هادئ قريب من المدينة.'])
+            ->assertOk()
+            ->assertJsonPath('message', 'سأبحث عن المشاريع المناسبة.');
+
+        $this->assertSame([
+            ['user', 'Je cherche un appartement près du centre.'],
+            ['assistant', 'Je peux vous aider à chercher.'],
+        ], $observedContext);
+        $this->assertSame('أبحث عن مشروع هادئ قريب من المدينة.', session('public_chatbot.history.2.content'));
+        $this->assertSame('سأبحث عن المشاريع المناسبة.', session('public_chatbot.history.3.content'));
+        PublicRealEstateAssistant::assertPrompted('أبحث عن مشروع هادئ قريب من المدينة.');
+    }
+
     public function test_history_is_trimmed_to_twelve_messages_after_each_successful_turn(): void
     {
         $history = [];

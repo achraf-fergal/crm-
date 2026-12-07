@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Chatbot;
 
+use App\Ai\Tools\SearchPublicKnowledge;
 use App\Console\Commands\ChatbotRagSearch;
 use App\Models\Phase;
 use App\Models\Project;
@@ -17,6 +18,7 @@ use App\Services\Chatbot\Rag\RagSemanticVectorSearchService;
 use Illuminate\Database\Connection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use InvalidArgumentException;
+use Laravel\Ai\Tools\Request;
 use Mockery;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
@@ -146,6 +148,94 @@ class RagSemanticVectorSearchTest extends TestCase
         $this->assertArrayNotHasKey('price', $results[0]);
         $this->assertArrayNotHasKey('availability', $results[0]);
         $this->assertArrayNotHasKey('content', $results[0]);
+    }
+
+    public function test_search_public_knowledge_returns_deduplicated_current_sqlite_evidence_for_cross_language_query(): void
+    {
+        $property = $this->publicProperty();
+        $property->update([
+            'description' => 'Appartement lumineux avec un grand jardin dans une résidence calme.',
+            'price' => 777777,
+        ]);
+        $currentDocument = app(PublicKnowledgeDocumentBuilder::class)->buildForCandidate('property:'.$property->id);
+        $query = 'أبحث عن منزل هادئ مع حديقة واسعة';
+        $candidate = $this->candidate('property', $property->id) + [
+            'price' => 1,
+            'availability' => 'sold',
+            'content' => 'stale Supabase content must never be returned',
+        ];
+        $search = Mockery::mock(RagSemanticVectorSearchService::class);
+        $search->shouldReceive('search')->once()->with($query, 3)->andReturn([$candidate, $candidate]);
+        $this->app->instance(RagSemanticVectorSearchService::class, $search);
+
+        $response = json_decode((string) (new SearchPublicKnowledge)->handle(new Request([
+            'query' => $query,
+            'limit' => 3,
+        ])), true, flags: JSON_THROW_ON_ERROR);
+
+        $this->assertSame('ok', $response['status']);
+        $this->assertSame(1, $response['result_count']);
+        $this->assertSame('property:'.$property->id, $response['evidence'][0]['document_key']);
+        $this->assertSame('property', $response['evidence'][0]['document_type']);
+        $this->assertSame($currentDocument['content'], $response['evidence'][0]['content']);
+        $this->assertStringContainsString('grand jardin', $response['evidence'][0]['content']);
+        $this->assertStringNotContainsString('777777', $response['evidence'][0]['content']);
+        $this->assertStringNotContainsString('stale Supabase content', (string) json_encode($response));
+        $this->assertArrayNotHasKey('price', $response['evidence'][0]);
+        $this->assertArrayNotHasKey('availability', $response['evidence'][0]);
+    }
+
+    public function test_search_public_knowledge_drops_sources_that_are_no_longer_public(): void
+    {
+        $property = $this->publicProperty();
+        $candidate = $this->candidate('property', $property->id);
+        $property->update(['property_status_id' => PropertyStatus::factory()->sold()->create()->id]);
+        $search = Mockery::mock(RagSemanticVectorSearchService::class);
+        $search->shouldReceive('search')->once()->andReturn([$candidate]);
+        $this->app->instance(RagSemanticVectorSearchService::class, $search);
+
+        $response = json_decode((string) (new SearchPublicKnowledge)->handle(new Request([
+            'query' => 'apartment currently for sale',
+        ])), true, flags: JSON_THROW_ON_ERROR);
+
+        $this->assertSame('no_current_public_evidence', $response['status']);
+        $this->assertSame([], $response['evidence']);
+    }
+
+    public function test_search_public_knowledge_failure_is_sanitized_and_exposes_sql_fallback(): void
+    {
+        $search = Mockery::mock(RagSemanticVectorSearchService::class);
+        $search->shouldReceive('search')->once()->andThrow(new \RuntimeException('secret credential and provider response'));
+        $this->app->instance(RagSemanticVectorSearchService::class, $search);
+
+        $response = json_decode((string) (new SearchPublicKnowledge)->handle(new Request([
+            'query' => 'a project with a quiet garden',
+        ])), true, flags: JSON_THROW_ON_ERROR);
+
+        $this->assertSame('semantic_search_unavailable', $response['status']);
+        $this->assertStringContainsString('SQL tools', $response['instruction']);
+        $this->assertStringNotContainsString('secret credential', (string) json_encode($response));
+    }
+
+    public function test_search_public_knowledge_rejects_an_unknown_or_deleted_source(): void
+    {
+        $search = Mockery::mock(RagSemanticVectorSearchService::class);
+        $search->shouldReceive('search')->once()->andReturn([[
+            'document_key' => 'property:999999',
+            'document_type' => 'property',
+            'source_type' => 'property',
+            'source_id' => 999999,
+            'similarity' => 0.9,
+            'content_hash' => str_repeat('a', 64),
+        ]]);
+        $this->app->instance(RagSemanticVectorSearchService::class, $search);
+
+        $response = json_decode((string) (new SearchPublicKnowledge)->handle(new Request([
+            'query' => 'a house with a garden',
+        ])), true, flags: JSON_THROW_ON_ERROR);
+
+        $this->assertSame('no_current_public_evidence', $response['status']);
+        $this->assertSame([], $response['evidence']);
     }
 
     public function test_unpublished_project_and_phase_candidates_are_rejected(): void
