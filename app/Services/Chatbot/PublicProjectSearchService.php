@@ -13,8 +13,9 @@ class PublicProjectSearchService
     /**
      * Search projects currently published on the public portal.
      *
-     * @param array<string, mixed> $criteria
+     * @param  array<string, mixed>  $criteria
      * @return array<int, array<string, mixed>>
+     *
      * @throws ValidationException
      */
     public function search(array $criteria = []): array
@@ -45,6 +46,14 @@ class PublicProjectSearchService
             $query->where('city', 'like', '%'.$city.'%');
         }
 
+        if (filled($criteria['exact_city'] ?? null)) {
+            $query->where('city', $criteria['exact_city']);
+        }
+
+        if (filled($criteria['exact_reference'] ?? null)) {
+            $query->where('reference', $criteria['exact_reference']);
+        }
+
         if (filled($criteria['reference'] ?? null)) {
             $reference = $criteria['reference'];
             $query->where('reference', 'like', '%'.$reference.'%');
@@ -70,11 +79,11 @@ class PublicProjectSearchService
     }
 
     /** @param array<string, mixed> $criteria
-     *  @return array<string, mixed>
+     * @return array<string, mixed>
      */
     public function validateCriteria(array $criteria): array
     {
-        $allowed = array_flip(['search', 'city', 'reference', 'limit']);
+        $allowed = array_flip(['search', 'city', 'reference', 'exact_city', 'exact_reference', 'limit']);
         $unknown = array_diff_key($criteria, $allowed);
         if ($unknown !== []) {
             throw ValidationException::withMessages([
@@ -86,10 +95,12 @@ class PublicProjectSearchService
             'search' => ['nullable', 'string', 'max:100'],
             'city' => ['nullable', 'string', 'max:80'],
             'reference' => ['nullable', 'string', 'max:80'],
+            'exact_city' => ['nullable', 'string', 'max:80'],
+            'exact_reference' => ['nullable', 'string', 'max:80'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:5'],
         ])->validate();
 
-        foreach (['search', 'city', 'reference'] as $key) {
+        foreach (['search', 'city', 'reference', 'exact_city', 'exact_reference'] as $key) {
             if (isset($validated[$key])) {
                 $validated[$key] = trim($validated[$key]);
             }

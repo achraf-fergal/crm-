@@ -55,6 +55,20 @@ class PublicPropertySearchService
             $query->whereHas('phase.project', fn (Builder $project) => $project->where('city', 'like', '%'.$city.'%'));
         }
 
+        if (filled($criteria['reference'] ?? null)) {
+            $query->where('reference', trim($criteria['reference']));
+        }
+
+        if (filled($criteria['project_reference'] ?? null)) {
+            $projectReference = trim($criteria['project_reference']);
+            $query->whereHas('phase.project', fn (Builder $project) => $project->where('reference', $projectReference));
+        }
+
+        if (filled($criteria['exact_city'] ?? null)) {
+            $exactCity = trim($criteria['exact_city']);
+            $query->whereHas('phase.project', fn (Builder $project) => $project->where('city', $exactCity));
+        }
+
         if (filled($criteria['property_type'] ?? null)) {
             $type = trim($criteria['property_type']);
             $query->whereHas('propertyType', fn (Builder $propertyType) => $propertyType->where('name', 'like', '%'.$type.'%'));
@@ -227,7 +241,7 @@ class PublicPropertySearchService
     public function validateCriteria(array $criteria): array
     {
         $allowed = array_flip([
-            'search', 'city', 'property_type', 'min_price', 'max_price',
+            'search', 'city', 'reference', 'project_reference', 'exact_city', 'property_type', 'min_price', 'max_price',
             'min_surface', 'max_surface', 'bedrooms', 'bathrooms',
             'balcony', 'min_terrace_surface', 'limit',
         ]);
@@ -241,6 +255,9 @@ class PublicPropertySearchService
         $validator = Validator::make($criteria, [
             'search' => ['nullable', 'string', 'max:100'],
             'city' => ['nullable', 'string', 'max:80'],
+            'reference' => ['nullable', 'string', 'max:80'],
+            'project_reference' => ['nullable', 'string', 'max:80'],
+            'exact_city' => ['nullable', 'string', 'max:80'],
             'property_type' => ['nullable', 'string', 'max:80'],
             'min_price' => ['nullable', 'numeric', 'min:0'],
             'max_price' => ['nullable', 'numeric', 'min:0'],
@@ -266,7 +283,7 @@ class PublicPropertySearchService
 
         $validated = $validator->validate();
 
-        foreach (['search', 'city', 'property_type'] as $key) {
+        foreach (['search', 'city', 'reference', 'project_reference', 'exact_city', 'property_type'] as $key) {
             if (isset($validated[$key])) {
                 $validated[$key] = trim($validated[$key]);
             }

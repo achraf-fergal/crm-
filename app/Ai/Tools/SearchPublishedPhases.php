@@ -14,7 +14,7 @@ class SearchPublishedPhases implements Tool
     public function description(): Stringable|string
     {
         return 'Search the CRM for phases currently published on the public portal. '
-            .'Use it for phase names, references, descriptions, project references or cities. '
+            .'Use it for phase names, references, descriptions, project references or cities. Use exact filters for exact phase/city matches. '
             .'Returns only public phase and project context.';
     }
 
@@ -22,8 +22,10 @@ class SearchPublishedPhases implements Tool
     {
         return [
             'search' => $schema->string()->description('Search phase name, reference or description, and parent project name/reference/city.'),
-            'project_reference' => $schema->string()->description('Filter by the parent project reference.'),
-            'city' => $schema->string()->description('Filter by the parent project city.'),
+            'exact_reference' => $schema->string()->description('Match a phase reference exactly.'),
+            'project_reference' => $schema->string()->description('Match the parent project reference exactly.'),
+            'exact_city' => $schema->string()->description('Match the parent project city exactly.'),
+            'city' => $schema->string()->description('Partial text match against the parent project city.'),
             'limit' => $schema->integer()->min(1)->max(5)->description('Maximum number of phases to return (1 to 5).'),
         ];
     }

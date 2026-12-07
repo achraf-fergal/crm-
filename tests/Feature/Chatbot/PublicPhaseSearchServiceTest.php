@@ -53,6 +53,31 @@ class PublicPhaseSearchServiceTest extends TestCase
         $this->assertSame([$phase->reference], array_column($service->search(['city' => 'Casa']), 'reference'));
     }
 
+    public function test_exact_phase_reference_project_reference_and_city_use_equality(): void
+    {
+        $project = $this->project(['reference' => 'PRJ-CASA-01', 'city' => 'Casablanca']);
+        $exact = $this->phase($project, ['reference' => 'PH-CASA-01']);
+        $similarReference = $this->phase($project, ['reference' => 'PH-CASA-010']);
+        $similarProject = $this->phase($this->project([
+            'reference' => 'PRJ-CASA-010',
+            'city' => 'Casablanca',
+        ]), ['reference' => 'PH-OTHER-01']);
+        $similarCity = $this->phase($this->project([
+            'reference' => 'PRJ-NORTH-01',
+            'city' => 'Casablanca Nord',
+        ]), ['reference' => 'PH-NORTH-01']);
+        $service = app(PublicPhaseSearchService::class);
+
+        $this->assertSame([$exact->reference], array_column($service->search(['exact_reference' => 'PH-CASA-01']), 'reference'));
+        $this->assertSame([$exact->reference, $similarReference->reference], array_column($service->search(['search' => 'PH-CASA-01']), 'reference'));
+        $this->assertSame([$exact->reference, $similarReference->reference], array_column($service->search(['project_reference' => 'PRJ-CASA-01']), 'reference'));
+        $this->assertSame(
+            [$exact->reference, $similarReference->reference, $similarProject->reference],
+            array_column($service->search(['exact_city' => 'Casablanca']), 'reference'),
+        );
+        $this->assertContains($similarCity->reference, array_column($service->search(['city' => 'Casablanca']), 'reference'));
+    }
+
     public function test_results_are_bounded_and_only_contain_public_fields(): void
     {
         $project = $this->project();

@@ -14,7 +14,7 @@ class SearchPublishedProjects implements Tool
     public function description(): Stringable|string
     {
         return 'Search the CRM for projects currently published on the public portal. '
-            .'Use it for project names, references, locations and registered descriptions. '
+            .'Use it for project names, references, locations and registered descriptions. Use exact filters for exact reference/city matches. '
             .'The availability count reports currently published and available properties; zero means none are currently available.';
     }
 
@@ -22,8 +22,10 @@ class SearchPublishedProjects implements Tool
     {
         return [
             'search' => $schema->string()->description('Search project name, reference, address or description.'),
-            'city' => $schema->string()->description('Filter by project city.'),
-            'reference' => $schema->string()->description('Filter by project reference.'),
+            'city' => $schema->string()->description('Partial text match against the project city.'),
+            'reference' => $schema->string()->description('Partial text match against project references.'),
+            'exact_reference' => $schema->string()->description('Match a project reference exactly.'),
+            'exact_city' => $schema->string()->description('Match a project city exactly.'),
             'limit' => $schema->integer()->min(1)->max(5)->description('Maximum number of projects to return (1 to 5).'),
         ];
     }

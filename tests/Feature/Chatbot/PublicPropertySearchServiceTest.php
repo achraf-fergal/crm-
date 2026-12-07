@@ -79,6 +79,43 @@ class PublicPropertySearchServiceTest extends TestCase
         $this->assertSame([$match->reference], array_column($results, 'reference'));
     }
 
+    public function test_exact_reference_project_and_city_filters_do_not_match_similar_values(): void
+    {
+        $exact = $this->property([
+            'reference' => 'PROP-EXACT-01',
+            'project_reference' => 'PRJ-SEA-01',
+            'city' => 'Casablanca',
+        ]);
+        $similarReference = $this->property([
+            'reference' => 'PROP-EXACT-010',
+            'project_reference' => 'PRJ-SEA-02',
+            'city' => 'Casablanca',
+        ]);
+        $similarProjectReference = $this->property([
+            'reference' => 'PROP-OTHER-01',
+            'project_reference' => 'PRJ-SEA-010',
+            'city' => 'Casablanca',
+        ]);
+        $similarCity = $this->property([
+            'reference' => 'PROP-NORTH-01',
+            'project_reference' => 'PRJ-NORTH-01',
+            'city' => 'Casablanca Nord',
+        ]);
+        $service = app(PublicPropertySearchService::class);
+
+        $this->assertSame([$exact->reference], array_column($service->search(['reference' => 'PROP-EXACT-01']), 'reference'));
+        $this->assertSame(
+            [$exact->reference],
+            array_column($service->search(['project_reference' => 'PRJ-SEA-01']), 'reference'),
+        );
+        $this->assertSame(
+            [$exact->reference, $similarReference->reference, $similarProjectReference->reference],
+            array_column($service->search(['exact_city' => 'Casablanca']), 'reference'),
+        );
+        $this->assertContains($similarCity->reference, array_column($service->search(['city' => 'Casablanca']), 'reference'));
+        $this->assertContains($similarReference->reference, array_column($service->search(['search' => 'PROP-EXACT-01']), 'reference'));
+    }
+
     public function test_search_filters_confirmed_dynamic_fields_and_handles_typed_values(): void
     {
         $match = $this->property(['dynamic_fields' => [
@@ -148,12 +185,13 @@ class PublicPropertySearchServiceTest extends TestCase
         $this->assertStringContainsString('project=PROJECT-', $secondResult['url']);
         $this->assertNotSame($firstResult['url'], $secondResult['url']);
     }
+
     public function test_dynamic_search_continues_until_a_matching_property_is_found(): void
     {
         config([
             'chatbot.property_search.batch_size' => 25,
         ]);
-    
+
         for ($index = 0; $index < 26; $index++) {
             $this->property([
                 'price' => 100000 + $index,
@@ -162,48 +200,50 @@ class PublicPropertySearchServiceTest extends TestCase
                 ],
             ]);
         }
-    
+
         $expected = $this->property([
             'price' => 200000,
             'dynamic_fields' => [
                 'Nombre de chambres' => 3,
             ],
         ]);
-    
+
         $results = app(PublicPropertySearchService::class)->search([
             'bedrooms' => 3,
         ]);
-    
+
         $this->assertCount(1, $results);
-    
+
         $this->assertSame(
             $expected->reference,
             $results[0]['reference']
         );
-    
+
         $this->assertSame(3.0, $results[0]['bedrooms']);
     }
+
     public function test_zero_habitable_surface_falls_back_to_main_surface(): void
-{
-    $property = $this->property([
-        'surface' => 92,
-        'surface_habitable' => 0,
-    ]);
+    {
+        $property = $this->property([
+            'surface' => 92,
+            'surface_habitable' => 0,
+        ]);
 
-    $results = app(PublicPropertySearchService::class)->search([
-        'min_surface' => 90,
-        'max_surface' => 95,
-    ]);
+        $results = app(PublicPropertySearchService::class)->search([
+            'min_surface' => 90,
+            'max_surface' => 95,
+        ]);
 
-    $this->assertCount(1, $results);
+        $this->assertCount(1, $results);
 
-    $this->assertSame(
-        $property->reference,
-        $results[0]['reference']
-    );
+        $this->assertSame(
+            $property->reference,
+            $results[0]['reference']
+        );
 
-    $this->assertSame(92.0, $results[0]['surface_m2']);
-}
+        $this->assertSame(92.0, $results[0]['surface_m2']);
+    }
+
     public function test_search_rejects_invalid_ranges(): void
     {
         $this->expectException(ValidationException::class);
@@ -249,10 +289,12 @@ class PublicPropertySearchServiceTest extends TestCase
     private function property(array $overrides = []): Property
     {
         $city = $overrides['city'] ?? 'Nice';
+        $projectReference = $overrides['project_reference'] ?? 'PROJECT-'.fake()->unique()->numerify('####');
         unset($overrides['city']);
+        unset($overrides['project_reference']);
 
         $project = Project::factory()->create([
-            'reference' => 'PROJECT-'.fake()->unique()->numerify('####'),
+            'reference' => $projectReference,
             'label' => 'Programme Nice',
             'city' => $city,
             'address' => '1 rue du CRM',

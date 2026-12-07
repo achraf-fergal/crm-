@@ -34,6 +34,8 @@ class PublicRealEstateAssistantTest extends TestCase
             'SearchPublishedProjects', 'SearchPublishedPhases', 'SearchPublicKnowledge',
             'Use the existing SQL CRM tools for price', 'availability', 'mixed descriptive and exact requests',
             'SQL verification is mandatory', 'confirm they equal the requested value',
+            'exact property reference use `reference`', 'project or phase references use `exact_reference`',
+            'exact city use `exact_city`', 'remain partial text matches',
             'SQL criteria always take precedence over semantic similarity', 'semantic search is unavailable',
             'Semantic results are nearest candidates, not guaranteed answers',
             'state only facts explicitly supported', 'the CRM does not specify it',

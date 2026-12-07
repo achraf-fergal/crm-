@@ -69,6 +69,20 @@ class PublicProjectSearchServiceTest extends TestCase
         $this->assertNotContains($other->reference, array_column($service->search(['city' => 'Casa']), 'reference'));
     }
 
+    public function test_exact_project_reference_and_city_use_equality_while_partial_filters_remain(): void
+    {
+        $exact = $this->project(['reference' => 'PRJ-CASA-01', 'city' => 'Casablanca']);
+        $similarReference = $this->project(['reference' => 'PRJ-CASA-010', 'city' => 'Casablanca']);
+        $similarCity = $this->project(['reference' => 'PRJ-NORTH-01', 'city' => 'Casablanca Nord']);
+        $service = app(PublicProjectSearchService::class);
+
+        $this->assertSame([$exact->reference], array_column($service->search(['exact_reference' => 'PRJ-CASA-01']), 'reference'));
+        $this->assertSame([$exact->reference, $similarReference->reference], array_column($service->search(['reference' => 'PRJ-CASA-01']), 'reference'));
+        $this->assertSame([$exact->reference, $similarReference->reference], array_column($service->search(['exact_city' => 'Casablanca']), 'reference'));
+        $this->assertContains($similarCity->reference, array_column($service->search(['city' => 'Casablanca']), 'reference'));
+        $this->assertContains($similarReference->reference, array_column($service->search(['search' => 'PRJ-CASA-01']), 'reference'));
+    }
+
     public function test_counts_only_published_and_available_properties_and_keeps_zero_count_projects(): void
     {
         $project = $this->project();

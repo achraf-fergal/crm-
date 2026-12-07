@@ -16,7 +16,7 @@ Use these queries in the existing public chatbot. The hospital question is delib
 | Unsupported information | `Does this residence contain a private hospital?` |
 | Mixed criteria | `Find a sea-view penthouse with a minimum surface of 120 m²` |
 
-Verify the actual tool calls or tool results. Descriptive requests should use `SearchPublicKnowledge`; exact price, availability, and minimum surface must be verified through SQL. Mixed questions should use both paths. Check that each answer is in the visitor's current language and supported by current SQLite evidence. Test a sold or otherwise unavailable property separately. Never infer an unsupported facility or treat a partial SQL match as an exact reference, city, project, or phase match.
+Verify actual tool calls or tool results. Descriptive requests should use `SearchPublicKnowledge`; exact price, availability, and minimum surface must use SQL. Mixed questions should use both routes. Exact reference, city, project, and phase requests must use dedicated equality criteria and returned fields must equal the requested values. The existing general `search`, `city`, and project `reference` filters remain partial text matches. Check language and evidence support for every answer. Test a sold or unavailable property separately.
 
 For the semantic-failure scenario, in a local environment only, make the runtime connection unavailable in an isolated test configuration. Confirm semantic search returns its safe unavailable state, exact SQL property search still returns current SQLite results, and the chatbot retains its ordinary response contract. Restore the original test configuration afterward. Do not alter real credentials or use the administrative connection as a fallback.
 

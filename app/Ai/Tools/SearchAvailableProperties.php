@@ -15,14 +15,18 @@ class SearchAvailableProperties implements Tool
     {
         return 'Search the CRM for properties that are publicly published and currently available. '
             .'Use it for verified property prices, location, type, surface, rooms, bathrooms, balcony, '
-            .'terrace and other registered characteristics. Returns public details and a public page link when safely resolvable.';
+            .'terrace and other registered characteristics. Use exact reference/project/city filters for exact matches. '
+            .'Returns public details and a public page link when safely resolvable.';
     }
 
     public function schema(JsonSchema $schema): array
     {
         return [
             'search' => $schema->string()->description('Free-text search across property and published project information.'),
-            'city' => $schema->string()->description('City recorded on the associated project.'),
+            'reference' => $schema->string()->description('Match a property reference exactly.'),
+            'project_reference' => $schema->string()->description('Match the associated project reference exactly.'),
+            'exact_city' => $schema->string()->description('Match the associated project city exactly.'),
+            'city' => $schema->string()->description('Partial text match against the associated project city.'),
             'property_type' => $schema->string()->description('Property type name, such as Appartement or Maison.'),
             'min_price' => $schema->number()->min(0)->description('Minimum listed price, inclusive.'),
             'max_price' => $schema->number()->min(0)->description('Maximum listed price, inclusive.'),
