@@ -32,8 +32,13 @@ class PublicRealEstateAssistantTest extends TestCase
         foreach ([
             'langue du dernier message du visiteur', 'arabe', 'français', 'anglais', 'SearchAvailableProperties',
             'SearchPublishedProjects', 'SearchPublishedPhases', 'SearchPublicKnowledge',
-            'exact price', 'availability', 'mixed descriptive and exact requests',
-            'SQL filters take precedence over similarity scores', 'semantic search is unavailable',
+            'Use the existing SQL CRM tools for price', 'availability', 'mixed descriptive and exact requests',
+            'SQL criteria always take precedence over semantic similarity', 'semantic search is unavailable',
+            'Semantic results are nearest candidates, not guaranteed answers',
+            'state only facts explicitly supported', 'the CRM does not specify it',
+            'A similarity score only ranks candidates', 'never proves a property fact',
+            'natural-language property preferences and qualities',
+            'bedrooms, bathrooms, balcony',
             'ne signifie pas qu\'il possède des biens', "N'invente jamais", "N'accède jamais",
             'Tu ne crées pas', 'Tu ne crées et ne soumets', 'formulaires', 'Refuse poliment',
         ] as $required) {
