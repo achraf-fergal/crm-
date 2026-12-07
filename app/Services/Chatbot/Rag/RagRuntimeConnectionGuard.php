@@ -239,7 +239,21 @@ class RagRuntimeConnectionGuard
                        EXISTS (
                            SELECT 1 FROM pg_auth_members membership
                            WHERE membership.member = role.oid
-                       ) AS has_role_memberships
+                       ) AS has_role_memberships,
+                       EXISTS (
+                           SELECT 1
+                           FROM pg_auth_members membership
+                           JOIN pg_roles member_role ON member_role.oid = membership.member
+                           WHERE membership.roleid = role.oid
+                             AND NOT (
+                                 member_role.rolname = 'postgres'
+                                 AND membership.admin_option
+                                 AND jsonb_exists(to_jsonb(membership), 'inherit_option')
+                                 AND to_jsonb(membership)->>'inherit_option' = 'false'
+                                 AND jsonb_exists(to_jsonb(membership), 'set_option')
+                                 AND to_jsonb(membership)->>'set_option' = 'false'
+                             )
+                       ) AS has_untrusted_runtime_memberships
                 FROM pg_roles role
                 WHERE role.rolname = current_user
             SQL, [$schema, $schema]);
@@ -263,6 +277,7 @@ class RagRuntimeConnectionGuard
                 'cosine operator EXECUTE' => (bool) $role->cosine_operator_execute,
                 'statement_timeout between 1 and 10000 ms' => (int) $role->statement_timeout_ms >= 1 && (int) $role->statement_timeout_ms <= 10000,
                 'no roles granted to rag_runtime' => ! (bool) $role->has_role_memberships,
+                'no untrusted roles are members of rag_runtime' => ! (bool) $role->has_untrusted_runtime_memberships,
             ];
             $failedRequirements = array_keys(array_filter($roleRequirements, static fn (bool $passes): bool => ! $passes));
 

@@ -64,10 +64,48 @@ class RagRuntimeAccessTest extends TestCase
         $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
         $connection = $this->validRuntimeConnection(
             hasRoleMemberships: false,
-            simulatedMembershipRow: ['member' => 'postgres', 'granted_role' => 'rag_runtime'],
+            simulatedMembershipRow: [
+                'member' => 'postgres',
+                'granted_role' => 'rag_runtime',
+                'admin_option' => true,
+                'inherit_option' => false,
+                'set_option' => false,
+            ],
         );
 
         $this->assertSame($connection, app(RagRuntimeConnectionGuard::class)->connection());
+    }
+
+    public function test_runtime_granted_to_an_untrusted_login_is_rejected(): void
+    {
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
+        $connection = $this->validRuntimeConnection(
+            hasUntrustedRuntimeMemberships: true,
+            simulatedMembershipRow: [
+                'member' => 'other_login',
+                'granted_role' => 'rag_runtime',
+                'admin_option' => false,
+                'inherit_option' => false,
+                'set_option' => true,
+            ],
+        );
+
+        try {
+            app(RagRuntimeConnectionGuard::class)->connection();
+            $this->fail('An untrusted login must not be able to assume rag_runtime.');
+        } catch (RagRuntimeAccessException $exception) {
+            $this->assertStringContainsString('no untrusted roles are members of rag_runtime', $exception->getMessage());
+        }
+    }
+
+    public function test_postgres_membership_with_set_option_enabled_is_rejected(): void
+    {
+        $this->assertPostgresRuntimeMembershipRejected(setOption: true);
+    }
+
+    public function test_postgres_membership_with_inherit_option_enabled_is_rejected(): void
+    {
+        $this->assertPostgresRuntimeMembershipRejected(inheritOption: true);
     }
 
     public function test_runtime_without_roles_granted_to_it_is_accepted(): void
@@ -348,6 +386,7 @@ class RagRuntimeAccessTest extends TestCase
             'cosine_operator_execute' => true,
             'statement_timeout_ms' => 10000,
             'has_role_memberships' => false,
+            'has_untrusted_runtime_memberships' => false,
         ]);
         DB::shouldReceive('connection')->once()->with('pgsql_rag_runtime')->andReturn($connection);
 
@@ -370,6 +409,7 @@ class RagRuntimeAccessTest extends TestCase
             'vector_type_usage' => true, 'cosine_operator_execute' => true,
             'statement_timeout_ms' => 10000,
             'has_role_memberships' => false,
+            'has_untrusted_runtime_memberships' => false,
         ]);
         DB::shouldReceive('connection')->once()->with('pgsql_rag_runtime')->andReturn($connection);
 
@@ -390,7 +430,7 @@ class RagRuntimeAccessTest extends TestCase
             'schema_usage' => true, 'can_create_in_schema' => false,
             'extensions_usage' => true, 'can_create_in_extensions' => true,
             'vector_type_usage' => true, 'cosine_operator_execute' => true,
-            'statement_timeout_ms' => 10000, 'has_role_memberships' => false,
+            'statement_timeout_ms' => 10000, 'has_role_memberships' => false, 'has_untrusted_runtime_memberships' => false,
         ]);
         DB::shouldReceive('connection')->once()->with('pgsql_rag_runtime')->andReturn($connection);
 
@@ -474,6 +514,7 @@ class RagRuntimeAccessTest extends TestCase
             'cosine_operator_execute' => true,
             'statement_timeout_ms' => 10000,
             'has_role_memberships' => false,
+            'has_untrusted_runtime_memberships' => false,
         ]);
         $connection->shouldReceive('select')->once()->andReturn([
             $this->relation('rag_embedding_profiles', canUpdate: true),
@@ -542,6 +583,7 @@ class RagRuntimeAccessTest extends TestCase
             'cosine_operator_execute' => true,
             'statement_timeout_ms' => 10000,
             'has_role_memberships' => false,
+            'has_untrusted_runtime_memberships' => false,
         ]);
         $columns = $this->selectableColumns();
         $columns[] = (object) ['table_name' => 'public_knowledge_documents', 'column_name' => 'content'];
@@ -563,16 +605,19 @@ class RagRuntimeAccessTest extends TestCase
         bool $hasSequencePrivileges = false,
         bool $hasRoleMemberships = false,
         ?array $simulatedMembershipRow = null,
+        bool $hasUntrustedRuntimeMemberships = false,
         bool $vectorTypeUsage = true,
         bool $cosineOperatorExecute = true,
     ): Connection {
         $connection = Mockery::mock(Connection::class);
         $connection->shouldReceive('getPdo')->once()->andReturn(new PDO('sqlite::memory:'));
         $connection->shouldReceive('getDriverName')->once()->andReturn('pgsql');
-        $connection->shouldReceive('selectOne')->zeroOrMoreTimes()->andReturnUsing(function (string $sql) use ($hasRoleMemberships, $hasSequencePrivileges, $simulatedMembershipRow, $vectorTypeUsage, $cosineOperatorExecute): object {
+        $connection->shouldReceive('selectOne')->zeroOrMoreTimes()->andReturnUsing(function (string $sql) use ($hasRoleMemberships, $hasSequencePrivileges, $simulatedMembershipRow, $hasUntrustedRuntimeMemberships, $vectorTypeUsage, $cosineOperatorExecute): object {
             if (str_contains($sql, 'has_role_memberships')) {
                 $this->assertStringContainsString('membership.member = role.oid', $sql);
-                $this->assertStringNotContainsString('membership.roleid = role.oid', $sql);
+                $this->assertStringContainsString('membership.roleid = role.oid', $sql);
+                $this->assertStringContainsString("to_jsonb(membership)->>'inherit_option' = 'false'", $sql);
+                $this->assertStringContainsString("to_jsonb(membership)->>'set_option' = 'false'", $sql);
                 if ($simulatedMembershipRow !== null) {
                     $this->assertTrue(
                         $simulatedMembershipRow['member'] === 'rag_runtime'
@@ -588,7 +633,9 @@ class RagRuntimeAccessTest extends TestCase
                     'extensions_usage' => true, 'can_create_in_extensions' => false,
                     'vector_type_usage' => $vectorTypeUsage,
                     'cosine_operator_execute' => $cosineOperatorExecute,
-                    'statement_timeout_ms' => 10000, 'has_role_memberships' => $hasRoleMemberships,
+                    'statement_timeout_ms' => 10000,
+                    'has_role_memberships' => $hasRoleMemberships,
+                    'has_untrusted_runtime_memberships' => $hasUntrustedRuntimeMemberships,
                 ];
             }
 
@@ -740,7 +787,7 @@ class RagRuntimeAccessTest extends TestCase
             'schema_usage' => true, 'can_create_in_schema' => false,
             'extensions_usage' => true, 'can_create_in_extensions' => false,
             'vector_type_usage' => true, 'cosine_operator_execute' => true,
-            'statement_timeout_ms' => 10000, 'has_role_memberships' => false,
+            'statement_timeout_ms' => 10000, 'has_role_memberships' => false, 'has_untrusted_runtime_memberships' => false,
         ]);
         $connection->shouldReceive('select')->once()->andReturn([
             $this->relation('rag_embedding_profiles'), $this->relation('public_knowledge_documents'),
@@ -781,6 +828,28 @@ class RagRuntimeAccessTest extends TestCase
         }
     }
 
+    private function assertPostgresRuntimeMembershipRejected(bool $inheritOption = false, bool $setOption = false): void
+    {
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
+        $connection = $this->validRuntimeConnection(
+            hasUntrustedRuntimeMemberships: true,
+            simulatedMembershipRow: [
+                'member' => 'postgres',
+                'granted_role' => 'rag_runtime',
+                'admin_option' => true,
+                'inherit_option' => $inheritOption,
+                'set_option' => $setOption,
+            ],
+        );
+
+        try {
+            app(RagRuntimeConnectionGuard::class)->connection();
+            $this->fail('The trusted administrator membership must keep INHERIT and SET disabled.');
+        } catch (RagRuntimeAccessException $exception) {
+            $this->assertStringContainsString('no untrusted roles are members of rag_runtime', $exception->getMessage());
+        }
+    }
+
     private function assertSequencePrivilegeRejected(bool $usage = false, bool $select = false, bool $update = false): void
     {
         $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
@@ -794,7 +863,7 @@ class RagRuntimeAccessTest extends TestCase
             'schema_usage' => true, 'can_create_in_schema' => false,
             'extensions_usage' => true, 'can_create_in_extensions' => false,
             'vector_type_usage' => true, 'cosine_operator_execute' => true,
-            'statement_timeout_ms' => 10000, 'has_role_memberships' => false,
+            'statement_timeout_ms' => 10000, 'has_role_memberships' => false, 'has_untrusted_runtime_memberships' => false,
         ]);
         $connection->shouldReceive('select')->once()->andReturn([
             $this->relation('rag_embedding_profiles'), $this->relation('public_knowledge_documents'),
@@ -843,7 +912,7 @@ class RagRuntimeAccessTest extends TestCase
             'schema_usage' => true, 'can_create_in_schema' => false,
             'extensions_usage' => true, 'can_create_in_extensions' => false,
             'vector_type_usage' => true, 'cosine_operator_execute' => true,
-            'statement_timeout_ms' => 10000, 'has_role_memberships' => false,
+            'statement_timeout_ms' => 10000, 'has_role_memberships' => false, 'has_untrusted_runtime_memberships' => false,
         ]);
         $connection->shouldReceive('select')->once()->andReturn($relations);
         DB::shouldReceive('connection')->once()->with('pgsql_rag_runtime')->andReturn($connection);

@@ -4,6 +4,9 @@ return [
     'connection' => 'pgsql_rag',
     'runtime_connection' => 'pgsql_rag_runtime',
     'runtime_role' => 'rag_runtime',
+    'automatic_sync' => [
+        'enabled' => env('RAG_AUTO_SYNC_ENABLED', false),
+    ],
     'semantic_search' => [
         'profile_key' => 'gemini-embedding-2-text-v1-1536',
         'top_k' => 5,

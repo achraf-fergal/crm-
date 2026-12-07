@@ -10,6 +10,7 @@ use App\Models\PropertyType;
 use App\Models\Rag\PublicKnowledgeDocument;
 use App\Models\Rag\PublicKnowledgeEmbedding;
 use App\Models\Rag\RagEmbeddingProfile;
+use App\Services\Chatbot\PublicKnowledgeDocumentBuilder;
 use App\Services\Chatbot\Rag\GeminiEmbedding2InputFormatter;
 use App\Services\Chatbot\Rag\GeminiEmbeddingClient;
 use App\Services\Chatbot\Rag\RagDocumentService;
@@ -219,6 +220,35 @@ class RagInfrastructureTest extends TestCase
         $this->assertFalse($firstDocument->is_eligible);
     }
 
+    public function test_interrupted_full_scan_keeps_previous_documents_active(): void
+    {
+        $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
+        $profile->update(['status' => 'active']);
+        $property = $this->publicProperty();
+        Artisan::call('chatbot:rag:sync', ['--limit' => 3]);
+        $document = PublicKnowledgeDocument::query()
+            ->where('document_key', 'project:'.$property->phase->project_id)
+            ->firstOrFail();
+
+        $this->mock(PublicKnowledgeDocumentBuilder::class)
+            ->shouldReceive('iterateEligibleDocuments')
+            ->once()
+            ->andReturnUsing(static function (): \Generator {
+                throw new \RuntimeException('Simulated interrupted source scan.');
+                yield [];
+            });
+
+        try {
+            Artisan::call('chatbot:rag:sync', ['--limit' => 0, '--full-scan' => true]);
+            $this->fail('The simulated interruption should fail the full scan.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('Simulated interrupted source scan.', $exception->getMessage());
+        }
+
+        $this->assertSame('pending', $document->refresh()->index_status);
+        $this->assertTrue($document->is_eligible);
+    }
+
     public function test_embed_command_does_not_regenerate_indexed_vectors(): void
     {
         $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
@@ -236,6 +266,26 @@ class RagInfrastructureTest extends TestCase
         $this->assertSame(3, PublicKnowledgeEmbedding::query()->where('status', 'indexed')->count());
         $this->artisan('chatbot:rag:embed', ['--limit' => 3])->assertSuccessful();
         $this->assertSame(3, PublicKnowledgeEmbedding::query()->where('status', 'indexed')->count());
+    }
+
+    public function test_embed_command_processes_more_than_three_documents_in_bounded_batches(): void
+    {
+        $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
+        $profile->update(['status' => 'active']);
+        $this->publicProperty();
+        $this->publicProperty();
+        Artisan::call('chatbot:rag:sync', ['--limit' => 6]);
+
+        $this->mock(GeminiEmbeddingClient::class)
+            ->shouldReceive('generate')
+            ->times(3)
+            ->withArgs(fn (array $inputs, int $dimensions, string $model): bool => count($inputs) <= 2 && $dimensions === 1536 && $model === 'gemini-embedding-2')
+            ->andReturnUsing(fn (array $inputs): array => array_fill(0, count($inputs), array_fill(0, 1536, 0.125)));
+
+        $this->artisan('chatbot:rag:embed', ['--limit' => 6, '--batch-size' => 2])->assertSuccessful();
+        $this->assertSame(6, PublicKnowledgeEmbedding::query()->where('status', 'indexed')->count());
+        $this->artisan('chatbot:rag:embed', ['--limit' => 101])->assertExitCode(2);
+        $this->artisan('chatbot:rag:embed', ['--limit' => 6, '--batch-size' => 101])->assertExitCode(2);
     }
 
     public function test_embed_command_retries_failed_documents_and_marks_provider_errors_safely(): void
