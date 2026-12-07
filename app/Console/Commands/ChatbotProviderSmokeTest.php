@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Ai\Agents\PublicRealEstateAssistant;
+use GuzzleHttp\Exception\ConnectException;
 use Illuminate\Console\Command;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Event;
@@ -101,6 +102,8 @@ class ChatbotProviderSmokeTest extends Command
                 'provider_response_received' => false,
                 'exception_class' => null,
                 'http_status' => null,
+                'previous_exception_classes' => [],
+                'transport_error_code' => null,
                 'tool_names' => [],
                 'tool_results' => [],
                 'tool_failure_exception_classes' => [],
@@ -171,6 +174,11 @@ class ChatbotProviderSmokeTest extends Command
                 }
             } catch (Throwable $exception) {
                 $trace['exception_class'] = $exception::class;
+
+                $failureDetails = $this->connectionFailureDetails($exception);
+                $trace['previous_exception_classes'] = $failureDetails['previous_exception_classes'];
+                $trace['transport_error_code'] = $failureDetails['transport_error_code'];
+
                 $httpStatus = $this->httpStatusFromException($exception);
 
                 if ($httpStatus !== null) {
@@ -199,6 +207,12 @@ class ChatbotProviderSmokeTest extends Command
             $this->line('  Provider request started: '.($trace['request_started'] ? 'yes' : 'no'));
             $this->line('  Provider response received: '.($trace['provider_response_received'] ? 'yes' : 'no'));
             $this->line('  Exception: '.($trace['exception_class'] ?? 'none'));
+            $this->line('  Previous exception classes: '.($trace['previous_exception_classes'] === []
+                ? 'none'
+                : implode(', ', $trace['previous_exception_classes'])));
+            $this->line('  Transport error code: '.($trace['transport_error_code'] === null
+                ? 'unavailable'
+                : $trace['transport_error_code']));
             $this->line('  Actual HTTP status: '.($trace['http_status'] === null ? 'unavailable' : $trace['http_status']));
             $this->line('  Requested tools: '.($trace['tool_names'] === [] ? 'none' : implode(', ', $trace['tool_names'])));
             $this->line('  Expected tool selected: '.($expectedTool === null ? 'not applicable' : ($selectedExpectedTool ? 'yes' : 'no')));
@@ -221,6 +235,8 @@ class ChatbotProviderSmokeTest extends Command
                     'tool_failure_exception_classes' => $trace['tool_failure_exception_classes'],
                     'provider_response_received' => $trace['provider_response_received'],
                     'exception' => $trace['exception_class'],
+                    'previous_exception_classes' => $trace['previous_exception_classes'],
+                    'transport_error_code' => $trace['transport_error_code'],
                     'http_status' => $trace['http_status'],
                     'requested_tools' => $trace['tool_names'],
                     'expected_tool_selected' => $selectedExpectedTool,
@@ -244,6 +260,34 @@ class ChatbotProviderSmokeTest extends Command
         }
 
         return null;
+    }
+
+    /**
+     * @return array{previous_exception_classes: list<class-string>, transport_error_code: int|null}
+     */
+    private function connectionFailureDetails(Throwable $exception): array
+    {
+        $previousClasses = [];
+        $transportErrorCode = null;
+
+        for ($current = $exception->getPrevious(); $current !== null; $current = $current->getPrevious()) {
+            $previousClasses[] = $current::class;
+
+            if (! $current instanceof ConnectException) {
+                continue;
+            }
+
+            $errno = $current->getHandlerContext()['errno'] ?? null;
+
+            if (is_int($errno) || (is_string($errno) && ctype_digit($errno))) {
+                $transportErrorCode = (int) $errno;
+            }
+        }
+
+        return [
+            'previous_exception_classes' => array_values(array_unique($previousClasses)),
+            'transport_error_code' => $transportErrorCode,
+        ];
     }
 
     private function safeToolName(string $name): string

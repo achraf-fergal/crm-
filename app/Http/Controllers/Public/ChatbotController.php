@@ -12,6 +12,8 @@ use Throwable;
 
 class ChatbotController extends Controller
 {
+    private const CHATBOT_EXECUTION_LIMIT_SECONDS = 180;
+
     public function message(Request $request): JsonResponse
     {
         $input = $request->input('message');
@@ -63,6 +65,12 @@ class ChatbotController extends Controller
                 'success' => false,
                 'message' => 'Le service de discussion est temporairement indisponible. Veuillez réessayer.',
             ], 503);
+        }
+
+        // A public turn can make two Gemini generation requests and one embedding request.
+        // Allow that bounded chain to finish instead of hitting PHP's usual 30-second limit.
+        if (function_exists('set_time_limit')) {
+            set_time_limit(self::CHATBOT_EXECUTION_LIMIT_SECONDS);
         }
 
         try {

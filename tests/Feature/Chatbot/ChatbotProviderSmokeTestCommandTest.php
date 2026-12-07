@@ -4,7 +4,10 @@ namespace Tests\Feature\Chatbot;
 
 use App\Ai\Agents\PublicRealEstateAssistant;
 use App\Services\Chatbot\PublicPropertySearchService;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response as HttpResponse;
 use Illuminate\Support\Facades\Artisan;
@@ -203,14 +206,20 @@ class ChatbotProviderSmokeTestCommandTest extends TestCase
             ->assertFailed();
     }
 
-    public function test_connection_exception_is_classified_without_inventing_http_status_or_logging_secrets(): void
+    public function test_provider_connection_exception_reports_nested_illuminate_connection_exception(): void
     {
         Log::shouldReceive('warning')->once()->with('Chatbot provider smoke test failed.', \Mockery::on(
             fn (array $context): bool => $context['exception'] === ProviderConnectionException::class
+                && $context['previous_exception_classes'] === [ConnectionException::class]
+                && $context['transport_error_code'] === null
                 && $context['http_status'] === null,
         ));
         PublicRealEstateAssistant::fake(function (): never {
-            throw ProviderConnectionException::forProvider('gemini', 7, new RuntimeException('secret key and prompt'));
+            throw ProviderConnectionException::forProvider(
+                'gemini',
+                7,
+                new ConnectionException('private connection message and request details')
+            );
         });
 
         $exitCode = Artisan::call('chatbot:provider-smoke-test', [
@@ -223,11 +232,68 @@ class ChatbotProviderSmokeTestCommandTest extends TestCase
         $this->assertSame(1, $exitCode);
         $this->assertStringContainsString('Provider response received: no', $output);
         $this->assertStringContainsString('Exception: '.ProviderConnectionException::class, $output);
+        $this->assertStringContainsString('Previous exception classes: '.ConnectionException::class, $output);
+        $this->assertStringContainsString('Transport error code: unavailable', $output);
         $this->assertStringContainsString('Actual HTTP status: unavailable', $output);
         $this->assertStringContainsString('provider connection failed before a completed provider response', $output);
-        $this->assertStringNotContainsString('secret key', $output);
+        $this->assertStringNotContainsString('private connection message', $output);
+        $this->assertStringNotContainsString('request details', $output);
 
         PublicRealEstateAssistant::assertPromptedTimes(1);
+    }
+
+    public function test_nested_guzzle_connect_exception_reports_only_synthetic_errno(): void
+    {
+        $requestDetails = 'https://private.example.test/path?key=secret-api-key';
+        $connectException = new ConnectException(
+            'private transport message '.$requestDetails,
+            new Request('POST', $requestDetails),
+            null,
+            [
+                'errno' => 77,
+                'url' => $requestDetails,
+                'headers' => ['Authorization' => 'Bearer secret-api-key'],
+            ],
+        );
+        $connectionException = new ConnectionException(
+            'private Illuminate connection message',
+            0,
+            $connectException,
+        );
+
+        Log::shouldReceive('warning')->once()->with('Chatbot provider smoke test failed.', \Mockery::on(
+            fn (array $context): bool => $context['previous_exception_classes'] === [
+                ConnectionException::class,
+                ConnectException::class,
+            ]
+                && $context['transport_error_code'] === 77
+                && $context['http_status'] === null
+                && ! str_contains(json_encode($context), 'secret-api-key')
+                && ! str_contains(json_encode($context), 'private.example.test'),
+        ));
+        PublicRealEstateAssistant::fake(function () use ($connectionException): never {
+            throw ProviderConnectionException::forProvider('gemini', 7, $connectionException);
+        });
+
+        $exitCode = Artisan::call('chatbot:provider-smoke-test', [
+            '--live' => true,
+            '--provider' => 'gemini',
+            '--model' => 'test-gemini-model',
+            '--check' => 'text',
+        ]);
+        $output = Artisan::output();
+
+        $this->assertSame(1, $exitCode);
+        $this->assertStringContainsString(
+            'Previous exception classes: '.ConnectionException::class.', '.ConnectException::class,
+            $output,
+        );
+        $this->assertStringContainsString('Transport error code: 77', $output);
+        $this->assertStringContainsString('Actual HTTP status: unavailable', $output);
+        $this->assertStringNotContainsString('private transport message', $output);
+        $this->assertStringNotContainsString('private.example.test', $output);
+        $this->assertStringNotContainsString('secret-api-key', $output);
+        $this->assertStringNotContainsString('Authorization', $output);
     }
 
     public function test_overloaded_exception_reports_status_only_when_previous_http_response_exists(): void
