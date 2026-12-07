@@ -49,6 +49,7 @@ class RagRuntimeConnectionGuard
             'status',
         ],
     ];
+
     /**
      * Text columns used in the approved RLS policy expressions.
      *
@@ -69,7 +70,7 @@ class RagRuntimeConnectionGuard
         'current_profile_key',
         'document_key',
     ];
-    
+
     /**
      * Relations used by the approved policy subqueries.
      *
@@ -80,14 +81,15 @@ class RagRuntimeConnectionGuard
         'rag_embedding_profiles',
         'public_knowledge_documents',
     ];
+
     /** @return Connection<Builder> */
     public function connection(): Connection
     {
         $connectionName = config('chatbot-rag.runtime_connection');
-        $runtime = config('database.connections.' . self::CONNECTION);
+        $runtime = config('database.connections.'.self::CONNECTION);
         $admin = config('database.connections.pgsql_rag');
 
-        if ($connectionName !== self::CONNECTION || !is_array($runtime)) {
+        if ($connectionName !== self::CONNECTION || ! is_array($runtime)) {
             throw new RagRuntimeAccessException('The restricted RAG runtime connection is not configured.');
         }
 
@@ -99,16 +101,16 @@ class RagRuntimeConnectionGuard
         ];
         $missing = [];
         foreach ($required as $key => $environmentName) {
-            if (!is_string($runtime[$key] ?? null) || trim($runtime[$key]) === '') {
+            if (! is_string($runtime[$key] ?? null) || trim($runtime[$key]) === '') {
                 $missing[] = $environmentName;
             }
         }
 
         if ($missing !== []) {
-            throw new RagRuntimeAccessException('Restricted runtime configuration is incomplete. Set: ' . implode(', ', $missing) . '.');
+            throw new RagRuntimeAccessException('Restricted runtime configuration is incomplete. Set: '.implode(', ', $missing).'.');
         }
 
-        if (!is_array($admin) || !$this->isSafeRuntimeLoginConfiguration($runtime, $admin)) {
+        if (! is_array($admin) || ! $this->isSafeRuntimeLoginConfiguration($runtime, $admin)) {
             throw new RagRuntimeAccessException('The RAG runtime connection must use the dedicated read-only PostgreSQL role.');
         }
 
@@ -136,15 +138,15 @@ class RagRuntimeConnectionGuard
         if (
             ($runtime['driver'] ?? null) !== 'pgsql'
             || ($runtime['url'] ?? null) !== null
-            || !is_string($runtime['schema'] ?? null)
-            || !preg_match('/\A[a-zA-Z_][a-zA-Z0-9_]*\z/', $runtime['schema'])
-            || !is_string($runtime['host'] ?? null)
-            || !is_string($runtime['username'] ?? null)
+            || ! is_string($runtime['schema'] ?? null)
+            || ! preg_match('/\A[a-zA-Z_][a-zA-Z0-9_]*\z/', $runtime['schema'])
+            || ! is_string($runtime['host'] ?? null)
+            || ! is_string($runtime['username'] ?? null)
             || (string) ($runtime['port'] ?? '') !== '5432'
             || ($runtime['database'] ?? null) !== ($admin['database'] ?? null)
             || ($runtime['database'] ?? null) !== 'postgres'
-            || !is_string($admin['host'] ?? null)
-            || !is_string($admin['username'] ?? null)
+            || ! is_string($admin['host'] ?? null)
+            || ! is_string($admin['username'] ?? null)
             || (string) ($admin['port'] ?? '') !== '5432'
         ) {
             return false;
@@ -159,7 +161,7 @@ class RagRuntimeConnectionGuard
         $adminUsername = trim($admin['username']);
 
         if ($this->isSharedPoolerHost($runtimeHost)) {
-            return $runtime['username'] === self::ROLE . '.' . $projectReference
+            return $runtime['username'] === self::ROLE.'.'.$projectReference
                 && $runtime['username'] !== $adminUsername;
         }
 
@@ -177,7 +179,7 @@ class RagRuntimeConnectionGuard
         $adminHost = strtolower(trim((string) $admin['host']));
         $adminUsername = trim((string) $admin['username']);
         $usernameReference = null;
-        if (preg_match('/\Apostgres\.(' . self::PROJECT_REFERENCE_PATTERN . ')\z/', $adminUsername, $matches)) {
+        if (preg_match('/\Apostgres\.('.self::PROJECT_REFERENCE_PATTERN.')\z/', $adminUsername, $matches)) {
             $usernameReference = $matches[1];
         }
 
@@ -200,7 +202,7 @@ class RagRuntimeConnectionGuard
 
     private function directEndpointProjectReference(string $host): ?string
     {
-        return preg_match('/\Adb\.(' . self::PROJECT_REFERENCE_PATTERN . ')\.supabase\.co\z/i', $host, $matches)
+        return preg_match('/\Adb\.('.self::PROJECT_REFERENCE_PATTERN.')\.supabase\.co\z/i', $host, $matches)
             ? strtolower($matches[1])
             : null;
     }
@@ -222,6 +224,17 @@ class RagRuntimeConnectionGuard
                        has_schema_privilege(current_user, ?, 'CREATE') AS can_create_in_schema,
                        has_schema_privilege(current_user, 'extensions', 'USAGE') AS extensions_usage,
                        has_schema_privilege(current_user, 'extensions', 'CREATE') AS can_create_in_extensions,
+                       COALESCE(has_type_privilege(current_user, to_regtype('extensions.vector'), 'USAGE'), false) AS vector_type_usage,
+                       EXISTS (
+                           SELECT 1
+                           FROM pg_operator vector_operator
+                           JOIN pg_namespace operator_schema ON operator_schema.oid = vector_operator.oprnamespace
+                           WHERE operator_schema.nspname = 'extensions'
+                             AND vector_operator.oprname = '<=>'
+                             AND vector_operator.oprleft = to_regtype('extensions.vector')
+                             AND vector_operator.oprright = to_regtype('extensions.vector')
+                             AND has_function_privilege(current_user, vector_operator.oprcode, 'EXECUTE')
+                       ) AS cosine_operator_execute,
                        (extract(epoch FROM current_setting('statement_timeout')::interval) * 1000)::integer AS statement_timeout_ms,
                        EXISTS (
                            SELECT 1 FROM pg_auth_members membership
@@ -231,17 +244,30 @@ class RagRuntimeConnectionGuard
                 WHERE role.rolname = current_user
             SQL, [$schema, $schema]);
 
-            if (
-                !$role || $role->role_name !== self::ROLE || !$role->can_login
-                || $role->is_superuser || $role->can_create_database || $role->can_create_roles
-                || $role->inherits_roles || $role->can_replicate || $role->bypasses_rls
-                || $role->can_create_in_database
-                || !$role->schema_usage || $role->can_create_in_schema
-                || !$role->extensions_usage || $role->can_create_in_extensions
-                || (int) $role->statement_timeout_ms < 1 || (int) $role->statement_timeout_ms > 10000
-                || $role->has_role_memberships
-            ) {
-                throw new RagRuntimeAccessException('The configured PostgreSQL role does not meet restricted runtime requirements.');
+            if (! $role || $role->role_name !== self::ROLE) {
+                throw new RagRuntimeAccessException('Wrong runtime role: the restricted connection must resolve to rag_runtime.');
+            }
+
+            $roleRequirements = [
+                'LOGIN' => (bool) $role->can_login,
+                'NOSUPERUSER' => ! (bool) $role->is_superuser,
+                'NOCREATEDB' => ! (bool) $role->can_create_database,
+                'NOCREATEROLE' => ! (bool) $role->can_create_roles,
+                'NOINHERIT' => ! (bool) $role->inherits_roles,
+                'NOREPLICATION' => ! (bool) $role->can_replicate,
+                'NOBYPASSRLS' => ! (bool) $role->bypasses_rls,
+                'no database CREATE privilege' => ! (bool) $role->can_create_in_database,
+                'schema USAGE without CREATE' => (bool) $role->schema_usage && ! (bool) $role->can_create_in_schema,
+                'extensions USAGE without CREATE' => (bool) $role->extensions_usage && ! (bool) $role->can_create_in_extensions,
+                'extensions.vector USAGE' => (bool) $role->vector_type_usage,
+                'cosine operator EXECUTE' => (bool) $role->cosine_operator_execute,
+                'statement_timeout between 1 and 10000 ms' => (int) $role->statement_timeout_ms >= 1 && (int) $role->statement_timeout_ms <= 10000,
+                'no roles granted to rag_runtime' => ! (bool) $role->has_role_memberships,
+            ];
+            $failedRequirements = array_keys(array_filter($roleRequirements, static fn (bool $passes): bool => ! $passes));
+
+            if ($failedRequirements !== []) {
+                throw new RagRuntimeAccessException('Runtime role policy failed: '.implode('; ', $failedRequirements).'.');
             }
 
             $relations = $connection->select(<<<'SQL'
@@ -273,7 +299,7 @@ class RagRuntimeConnectionGuard
 
             foreach ($relations as $relation) {
                 if (
-                    !$relation->not_owner || !$relation->rls_enabled || !$relation->rls_applies
+                    ! $relation->not_owner || ! $relation->rls_enabled || ! $relation->rls_applies
                     || $relation->table_select || $relation->can_insert || $relation->can_update
                     || $relation->can_delete || $relation->can_truncate || $relation->can_reference
                     || $relation->can_column_reference
@@ -323,11 +349,11 @@ class RagRuntimeConnectionGuard
                   AND has_column_privilege(current_user, relation.oid, attribute.attnum, 'SELECT')
                 ORDER BY relation.relname, attribute.attname
             SQL, [$schema]);
-            $actualColumns = array_map(fn(object $column): string => $column->table_name . '.' . $column->column_name, $columns);
+            $actualColumns = array_map(fn (object $column): string => $column->table_name.'.'.$column->column_name, $columns);
             $expectedColumns = [];
             foreach (self::SELECT_COLUMNS as $table => $tableColumns) {
                 foreach ($tableColumns as $column) {
-                    $expectedColumns[] = $table . '.' . $column;
+                    $expectedColumns[] = $table.'.'.$column;
                 }
             }
             sort($actualColumns);
@@ -353,46 +379,60 @@ class RagRuntimeConnectionGuard
 
             foreach ($policies as $policy) {
                 $key = $policy->tablename.':'.$policy->policyname;
-            
+
                 if (! array_key_exists($key, $expectedPolicies)) {
                     throw new RagRuntimeAccessException(
-                        'An unexpected RAG runtime row security policy was found.'
+                        'Unexpected RLS policy: '.$key.'.'
                     );
                 }
-            
-                if (
-                    $policy->permissive !== 'PERMISSIVE'
-                    || $policy->cmd !== 'SELECT'
-                    || ! $policy->exact_runtime_role
-                    || $policy->with_check !== null
-                ) {
+
+                if ($policy->permissive !== 'PERMISSIVE') {
                     throw new RagRuntimeAccessException(
-                        'A RAG runtime policy has an invalid role scope or command.'
+                        'Unexpected RLS policy mode for '.$key.': expected PERMISSIVE.'
                     );
                 }
-            
+
+                if ($policy->cmd !== 'SELECT') {
+                    throw new RagRuntimeAccessException(
+                        'Wrong RLS command for '.$key.': expected SELECT.'
+                    );
+                }
+
+                if (! $policy->exact_runtime_role) {
+                    throw new RagRuntimeAccessException(
+                        'Wrong RLS role for '.$key.': expected only rag_runtime.'
+                    );
+                }
+
+                if ($policy->with_check !== null) {
+                    throw new RagRuntimeAccessException(
+                        'Unexpected WITH CHECK expression for '.$key.'.'
+                    );
+                }
+
                 if (! is_string($policy->qual)) {
                     throw new RagRuntimeAccessException(
-                        'A RAG runtime policy is missing its USING expression.'
+                        'Missing USING expression for '.$key.'.'
                     );
                 }
-            
+
                 if (
                     $this->canonicalPolicyExpression($policy->qual)
                     !== $this->canonicalPolicyExpression($expectedPolicies[$key])
                 ) {
                     throw new RagRuntimeAccessException(
-                        'A RAG runtime policy expression does not match the approved definition.'
+                        'USING expression differs from the approved definition for '.$key.'.'
                     );
                 }
-            
+
                 $actualPolicies[] = $key;
             }
             $expectedPolicyNames = array_keys($expectedPolicies);
             sort($actualPolicies);
             sort($expectedPolicyNames);
             if ($actualPolicies !== $expectedPolicyNames) {
-                throw new RagRuntimeAccessException('RAG runtime row security policies are missing or unexpected.');
+                $missingPolicies = array_values(array_diff($expectedPolicyNames, $actualPolicies));
+                throw new RagRuntimeAccessException('Missing RLS policy: '.implode(', ', $missingPolicies).'.');
             }
         } catch (RagRuntimeAccessException $exception) {
             throw $exception;
@@ -401,8 +441,6 @@ class RagRuntimeConnectionGuard
         }
     }
 
-    /** Normalize unquoted SQL identifiers while preserving grouping and quoted values. */
-    
     /**
      * Normalize PostgreSQL's deparsed policy expressions
      * without weakening the policy validation.
@@ -425,7 +463,7 @@ class RagRuntimeConnectionGuard
             trim($expression),
             $matches,
         );
-    
+
         $tokens = array_map(static function (string $token): string {
             if (
                 $token[0] === "'"
@@ -434,20 +472,20 @@ class RagRuntimeConnectionGuard
             ) {
                 return $token;
             }
-    
+
             return strtolower($token);
         }, $matches[0]);
-    
+
         $normalizedTokens = [];
         $tokenCount = count($tokens);
-    
+
         for ($index = 0; $index < $tokenCount; $index++) {
             $token = $tokens[$index];
-    
+
             $previous = $normalizedTokens === []
                 ? null
                 : $normalizedTokens[array_key_last($normalizedTokens)];
-    
+
             /*
              * 1. Normalize same-schema relation references.
              *
@@ -471,10 +509,10 @@ class RagRuntimeConnectionGuard
             ) {
                 // Skip chatbot and its qualification dot.
                 $index++;
-    
+
                 continue;
             }
-    
+
             /*
              * 2. Normalize parenthesized text column casts.
              *
@@ -489,7 +527,7 @@ class RagRuntimeConnectionGuard
              */
             if ($token === '(') {
                 $closing = $this->matchingParenthesis($tokens, $index);
-    
+
                 if (
                     $closing !== null
                     && ($tokens[$closing + 1] ?? null) === '::'
@@ -500,18 +538,18 @@ class RagRuntimeConnectionGuard
                         $index + 1,
                         $closing - $index - 1,
                     );
-    
+
                     if ($this->isPolicyTextColumnReference($referenceTokens)) {
                         array_push($normalizedTokens, ...$referenceTokens);
-    
+
                         // Skip the closing parenthesis, cast operator and text type.
                         $index = $closing + 2;
-    
+
                         continue;
                     }
                 }
             }
-    
+
             /*
              * 3. Normalize harmless casts on string literals,
              * numeric literals and explicitly approved text columns.
@@ -523,24 +561,24 @@ class RagRuntimeConnectionGuard
                         '/\A[0-9]+(?:\.[0-9]+)?\z/',
                         $previous,
                     ) === 1;
-    
+
                 $isApprovedTextColumn = in_array(
                     $previous,
                     self::POLICY_TEXT_COLUMNS,
                     true,
                 );
-    
+
                 $type = $tokens[$index + 1] ?? null;
-    
+
                 if (
                     $type === 'text'
                     && ($isLiteralOrNumber || $isApprovedTextColumn)
                 ) {
                     $index++;
-    
+
                     continue;
                 }
-    
+
                 // Preserve existing support for unbounded varchar casts
                 // on literal and numeric values.
                 if (
@@ -549,10 +587,10 @@ class RagRuntimeConnectionGuard
                     && ($tokens[$index + 2] ?? null) !== '('
                 ) {
                     $index++;
-    
+
                     continue;
                 }
-    
+
                 if (
                     $isLiteralOrNumber
                     && $type === 'character'
@@ -560,14 +598,14 @@ class RagRuntimeConnectionGuard
                     && ($tokens[$index + 3] ?? null) !== '('
                 ) {
                     $index += 2;
-    
+
                     continue;
                 }
             }
-    
+
             $normalizedTokens[] = $token;
         }
-    
+
         /*
          * 4. Preserve SQL precedence while removing redundant
          * PostgreSQL deparser grouping.
@@ -575,10 +613,10 @@ class RagRuntimeConnectionGuard
         $normalizedTokens = $this->removeRedundantPolicyGrouping(
             $normalizedTokens,
         );
-    
+
         return implode(' ', $normalizedTokens);
     }
-    
+
     /**
      * Determine whether the tokens represent one approved text column.
      *
@@ -592,7 +630,7 @@ class RagRuntimeConnectionGuard
      *   arbitrary expressions
      *   multi-column expressions
      *
-     * @param array<int, string> $tokens
+     * @param  array<int, string>  $tokens
      */
     private function isPolicyTextColumnReference(array $tokens): bool
     {
@@ -603,19 +641,19 @@ class RagRuntimeConnectionGuard
                 true,
             );
         }
-    
+
         if (
             count($tokens) !== 3
             || $tokens[1] !== '.'
         ) {
             return false;
         }
-    
+
         $validQualifier = preg_match(
             '/\A[a-z_][a-z0-9_]*\z/',
             $tokens[0],
         ) === 1;
-    
+
         return $validQualifier
             && in_array(
                 $tokens[2],
@@ -623,7 +661,6 @@ class RagRuntimeConnectionGuard
                 true,
             );
     }
-    
 
     /** @param array<int, string> $tokens
      * @return array<int, string>
@@ -661,7 +698,7 @@ class RagRuntimeConnectionGuard
     private function isRedundantPolicyGrouping(array $tokens, int $opening, int $closing): bool
     {
         $previous = $tokens[$opening - 1] ?? null;
-        if ($previous !== null && !in_array($previous, ['and', 'or', 'not', 'where', 'having', '(', '=', '<>', '!=', '<', '>', '<=', '>='], true)) {
+        if ($previous !== null && ! in_array($previous, ['and', 'or', 'not', 'where', 'having', '(', '=', '<>', '!=', '<', '>', '<=', '>='], true)) {
             return false;
         }
 
@@ -685,7 +722,7 @@ class RagRuntimeConnectionGuard
             return true;
         }
 
-        return !$containsTopLevelBoolean;
+        return ! $containsTopLevelBoolean;
     }
 
     /** @param array<int, string> $tokens */

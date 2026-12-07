@@ -59,7 +59,7 @@ class RagRuntimeAccessTest extends TestCase
         $this->assertRoleMembershipRejected('runtime_is_member');
     }
 
-    public function test_granting_runtime_role_to_another_login_is_not_runtime_membership(): void
+    public function test_granting_runtime_role_to_postgres_admin_does_not_grant_roles_to_runtime(): void
     {
         $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
         $connection = $this->validRuntimeConnection(
@@ -70,7 +70,7 @@ class RagRuntimeAccessTest extends TestCase
         $this->assertSame($connection, app(RagRuntimeConnectionGuard::class)->connection());
     }
 
-    public function test_runtime_without_any_inbound_or_outbound_role_memberships_is_accepted(): void
+    public function test_runtime_without_roles_granted_to_it_is_accepted(): void
     {
         $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
         $connection = $this->validRuntimeConnection();
@@ -191,8 +191,12 @@ class RagRuntimeAccessTest extends TestCase
         $connection->shouldReceive('selectOne')->once()->andReturn((object) ['role_name' => 'postgres']);
         DB::shouldReceive('connection')->once()->with('pgsql_rag_runtime')->andReturn($connection);
 
-        $this->expectException(RagRuntimeAccessException::class);
-        app(RagRuntimeConnectionGuard::class)->connection();
+        try {
+            app(RagRuntimeConnectionGuard::class)->connection();
+            $this->fail('The runtime login must resolve to rag_runtime.');
+        } catch (RagRuntimeAccessException $exception) {
+            $this->assertStringContainsString('Wrong runtime role', $exception->getMessage());
+        }
     }
 
     public function test_policy_with_unrestricted_using_expression_is_rejected(): void
@@ -203,12 +207,52 @@ class RagRuntimeAccessTest extends TestCase
         $this->assertPoliciesRejected($policies);
     }
 
+    public function test_wrong_policy_command_has_a_specific_failure_reason(): void
+    {
+        $policies = $this->validPolicies();
+        $policies[0]->cmd = 'ALL';
+
+        $this->assertPoliciesRejected($policies, 'Wrong RLS command');
+    }
+
+    public function test_wrong_policy_role_has_a_specific_failure_reason(): void
+    {
+        $policies = $this->validPolicies();
+        $policies[0]->exact_runtime_role = false;
+
+        $this->assertPoliciesRejected($policies, 'Wrong RLS role');
+    }
+
+    public function test_unexpected_with_check_has_a_specific_failure_reason(): void
+    {
+        $policies = $this->validPolicies();
+        $policies[0]->with_check = 'true';
+
+        $this->assertPoliciesRejected($policies, 'Unexpected WITH CHECK');
+    }
+
+    public function test_missing_using_expression_has_a_specific_failure_reason(): void
+    {
+        $policies = $this->validPolicies();
+        $policies[0]->qual = null;
+
+        $this->assertPoliciesRejected($policies, 'Missing USING expression');
+    }
+
+    public function test_changed_using_expression_has_a_specific_failure_reason(): void
+    {
+        $policies = $this->validPolicies();
+        $policies[0]->qual = 'true';
+
+        $this->assertPoliciesRejected($policies, 'USING expression differs');
+    }
+
     public function test_policy_with_broader_or_expression_is_rejected(): void
     {
         $policies = $this->validPolicies();
         $policies[1]->qual = "is_eligible IS TRUE OR index_status = 'indexed'";
 
-        $this->assertPoliciesRejected($policies);
+        $this->assertPoliciesRejected($policies, 'USING expression differs');
     }
 
     public function test_policy_parentheses_are_preserved_when_comparing_precedence(): void
@@ -216,7 +260,7 @@ class RagRuntimeAccessTest extends TestCase
         $policies = $this->validPolicies();
         $policies[1]->qual = str_replace(['(', ')'], '', $policies[1]->qual);
 
-        $this->assertPoliciesRejected($policies);
+        $this->assertPoliciesRejected($policies, 'USING expression differs');
     }
 
     public function test_policy_string_literals_are_case_sensitive(): void
@@ -224,7 +268,7 @@ class RagRuntimeAccessTest extends TestCase
         $policies = $this->validPolicies();
         $policies[0]->qual = str_replace('gemini-embedding-2-text-v1-1536', 'GEMINI-EMBEDDING-2-TEXT-V1-1536', $policies[0]->qual);
 
-        $this->assertPoliciesRejected($policies);
+        $this->assertPoliciesRejected($policies, 'USING expression differs');
     }
 
     public function test_unexpected_public_policy_is_rejected(): void
@@ -236,7 +280,7 @@ class RagRuntimeAccessTest extends TestCase
             'exact_runtime_role' => false,
         ];
 
-        $this->assertPoliciesRejected($policies);
+        $this->assertPoliciesRejected($policies, 'Unexpected RLS policy');
     }
 
     public function test_missing_runtime_policy_is_rejected(): void
@@ -244,7 +288,7 @@ class RagRuntimeAccessTest extends TestCase
         $policies = $this->validPolicies();
         array_pop($policies);
 
-        $this->assertPoliciesRejected($policies);
+        $this->assertPoliciesRejected($policies, 'Missing RLS policy');
     }
 
     public function test_restrictive_or_write_check_policy_definition_is_rejected(): void
@@ -300,6 +344,8 @@ class RagRuntimeAccessTest extends TestCase
             'can_create_in_schema' => false,
             'extensions_usage' => true,
             'can_create_in_extensions' => false,
+            'vector_type_usage' => true,
+            'cosine_operator_execute' => true,
             'statement_timeout_ms' => 10000,
             'has_role_memberships' => false,
         ]);
@@ -321,6 +367,7 @@ class RagRuntimeAccessTest extends TestCase
             'can_replicate' => false, 'bypasses_rls' => false, 'can_create_in_database' => false,
             'schema_usage' => true, 'can_create_in_schema' => false,
             'extensions_usage' => false, 'can_create_in_extensions' => false,
+            'vector_type_usage' => true, 'cosine_operator_execute' => true,
             'statement_timeout_ms' => 10000,
             'has_role_memberships' => false,
         ]);
@@ -342,12 +389,39 @@ class RagRuntimeAccessTest extends TestCase
             'can_replicate' => false, 'bypasses_rls' => false, 'can_create_in_database' => false,
             'schema_usage' => true, 'can_create_in_schema' => false,
             'extensions_usage' => true, 'can_create_in_extensions' => true,
+            'vector_type_usage' => true, 'cosine_operator_execute' => true,
             'statement_timeout_ms' => 10000, 'has_role_memberships' => false,
         ]);
         DB::shouldReceive('connection')->once()->with('pgsql_rag_runtime')->andReturn($connection);
 
         $this->expectException(RagRuntimeAccessException::class);
         app(RagRuntimeConnectionGuard::class)->connection();
+    }
+
+    public function test_runtime_without_pgvector_type_usage_is_rejected_with_a_specific_reason(): void
+    {
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
+        $connection = $this->validRuntimeConnection(vectorTypeUsage: false);
+
+        try {
+            app(RagRuntimeConnectionGuard::class)->connection();
+            $this->fail('Runtime without pgvector type USAGE must be rejected.');
+        } catch (RagRuntimeAccessException $exception) {
+            $this->assertStringContainsString('extensions.vector USAGE', $exception->getMessage());
+        }
+    }
+
+    public function test_runtime_without_cosine_operator_execute_is_rejected_with_a_specific_reason(): void
+    {
+        $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
+        $connection = $this->validRuntimeConnection(cosineOperatorExecute: false);
+
+        try {
+            app(RagRuntimeConnectionGuard::class)->connection();
+            $this->fail('Runtime without cosine operator EXECUTE must be rejected.');
+        } catch (RagRuntimeAccessException $exception) {
+            $this->assertStringContainsString('cosine operator EXECUTE', $exception->getMessage());
+        }
     }
 
     public function test_provisioning_and_preflight_check_extensions_create_privilege(): void
@@ -361,6 +435,19 @@ class RagRuntimeAccessTest extends TestCase
         $this->assertIsString($preflight);
         $this->assertStringContainsString("has_schema_privilege('rag_runtime', 'extensions', 'CREATE') AS extensions_create", $preflight);
         $this->assertStringContainsString('$role->extensions_create ? \'yes\' : \'no\'', $preflight);
+    }
+
+    public function test_preflight_reports_both_membership_directions_and_role_options(): void
+    {
+        $preflight = file_get_contents(app_path('Console/Commands/ChatbotRagPreflight.php'));
+
+        $this->assertIsString($preflight);
+        $this->assertStringContainsString('current_database() AS database_name', $preflight);
+        $this->assertStringContainsString("WHERE member_role.rolname = 'rag_runtime'", $preflight);
+        $this->assertStringContainsString("OR granted_role.rolname = 'rag_runtime'", $preflight);
+        $this->assertStringContainsString("jsonb_exists(to_jsonb(membership), 'inherit_option')", $preflight);
+        $this->assertStringContainsString("jsonb_exists(to_jsonb(membership), 'set_option')", $preflight);
+        $this->assertStringContainsString('membership.admin_option', $preflight);
     }
 
     public function test_runtime_role_with_any_write_privilege_is_rejected(): void
@@ -383,6 +470,8 @@ class RagRuntimeAccessTest extends TestCase
             'can_create_in_schema' => false,
             'extensions_usage' => true,
             'can_create_in_extensions' => false,
+            'vector_type_usage' => true,
+            'cosine_operator_execute' => true,
             'statement_timeout_ms' => 10000,
             'has_role_memberships' => false,
         ]);
@@ -449,6 +538,8 @@ class RagRuntimeAccessTest extends TestCase
             'can_create_in_schema' => false,
             'extensions_usage' => true,
             'can_create_in_extensions' => false,
+            'vector_type_usage' => true,
+            'cosine_operator_execute' => true,
             'statement_timeout_ms' => 10000,
             'has_role_memberships' => false,
         ]);
@@ -472,11 +563,13 @@ class RagRuntimeAccessTest extends TestCase
         bool $hasSequencePrivileges = false,
         bool $hasRoleMemberships = false,
         ?array $simulatedMembershipRow = null,
+        bool $vectorTypeUsage = true,
+        bool $cosineOperatorExecute = true,
     ): Connection {
         $connection = Mockery::mock(Connection::class);
         $connection->shouldReceive('getPdo')->once()->andReturn(new PDO('sqlite::memory:'));
         $connection->shouldReceive('getDriverName')->once()->andReturn('pgsql');
-        $connection->shouldReceive('selectOne')->zeroOrMoreTimes()->andReturnUsing(function (string $sql) use ($hasRoleMemberships, $hasSequencePrivileges, $simulatedMembershipRow): object {
+        $connection->shouldReceive('selectOne')->zeroOrMoreTimes()->andReturnUsing(function (string $sql) use ($hasRoleMemberships, $hasSequencePrivileges, $simulatedMembershipRow, $vectorTypeUsage, $cosineOperatorExecute): object {
             if (str_contains($sql, 'has_role_memberships')) {
                 $this->assertStringContainsString('membership.member = role.oid', $sql);
                 $this->assertStringNotContainsString('membership.roleid = role.oid', $sql);
@@ -493,6 +586,8 @@ class RagRuntimeAccessTest extends TestCase
                     'can_replicate' => false, 'bypasses_rls' => false, 'can_create_in_database' => false,
                     'schema_usage' => true, 'can_create_in_schema' => false,
                     'extensions_usage' => true, 'can_create_in_extensions' => false,
+                    'vector_type_usage' => $vectorTypeUsage,
+                    'cosine_operator_execute' => $cosineOperatorExecute,
                     'statement_timeout_ms' => 10000, 'has_role_memberships' => $hasRoleMemberships,
                 ];
             }
@@ -559,11 +654,10 @@ class RagRuntimeAccessTest extends TestCase
     }
 
     /** @return array<int, object> */
-    
     private function postgresRenderedPolicies(): array
     {
         $policies = $this->validPolicies();
-    
+
         $textColumns = [
             'status',
             'profile_key',
@@ -578,7 +672,7 @@ class RagRuntimeAccessTest extends TestCase
             'current_profile_key',
             'document_key',
         ];
-    
+
         foreach ($policies as $policy) {
             /*
              * Simulate PostgreSQL's column-side text casts.
@@ -593,14 +687,14 @@ class RagRuntimeAccessTest extends TestCase
                     .'((?:[a-z_][a-z0-9_]*\.)?'
                     .preg_quote($column, '/')
                     .')(?=\s*=)/i';
-    
+
                 $policy->qual = preg_replace(
                     $pattern,
                     '($1)::text',
                     $policy->qual,
                 ) ?? $policy->qual;
             }
-    
+
             /*
              * Simulate PostgreSQL's literal text casts.
              */
@@ -609,7 +703,7 @@ class RagRuntimeAccessTest extends TestCase
                 "'$1'::text",
                 $policy->qual,
             ) ?? $policy->qual;
-    
+
             /*
              * Simulate same-schema relation dequalification.
              *
@@ -622,19 +716,18 @@ class RagRuntimeAccessTest extends TestCase
                 '$1 ',
                 $policy->qual,
             ) ?? $policy->qual;
-    
+
             /*
              * PostgreSQL may wrap the complete expression.
              */
             $policy->qual = '('.$policy->qual.')';
         }
-    
+
         return $policies;
     }
-    
 
     /** @param array<int, object> $policies */
-    private function assertPoliciesRejected(array $policies): void
+    private function assertPoliciesRejected(array $policies, ?string $message = null): void
     {
         $this->setRuntimeConfiguration(host: 'aws-1-eu-central-1.pooler.supabase.com', database: 'postgres', username: 'rag_runtime.ahfhbjybwqtrzbxfowby', password: 'test-secret');
         $connection = Mockery::mock(Connection::class);
@@ -646,6 +739,7 @@ class RagRuntimeAccessTest extends TestCase
             'can_replicate' => false, 'bypasses_rls' => false, 'can_create_in_database' => false,
             'schema_usage' => true, 'can_create_in_schema' => false,
             'extensions_usage' => true, 'can_create_in_extensions' => false,
+            'vector_type_usage' => true, 'cosine_operator_execute' => true,
             'statement_timeout_ms' => 10000, 'has_role_memberships' => false,
         ]);
         $connection->shouldReceive('select')->once()->andReturn([
@@ -657,8 +751,14 @@ class RagRuntimeAccessTest extends TestCase
         $connection->shouldReceive('select')->once()->andReturn($policies);
         DB::shouldReceive('connection')->once()->with('pgsql_rag_runtime')->andReturn($connection);
 
-        $this->expectException(RagRuntimeAccessException::class);
-        app(RagRuntimeConnectionGuard::class)->connection();
+        try {
+            app(RagRuntimeConnectionGuard::class)->connection();
+            $this->fail('The invalid RLS policy configuration must be rejected.');
+        } catch (RagRuntimeAccessException $exception) {
+            if ($message !== null) {
+                $this->assertStringContainsString($message, $exception->getMessage());
+            }
+        }
     }
 
     private function assertRoleMembershipRejected(string $direction): void
@@ -673,8 +773,12 @@ class RagRuntimeAccessTest extends TestCase
             simulatedMembershipRow: $simulatedMembershipRow,
         );
 
-        $this->expectException(RagRuntimeAccessException::class);
-        app(RagRuntimeConnectionGuard::class)->connection();
+        try {
+            app(RagRuntimeConnectionGuard::class)->connection();
+            $this->fail('A runtime role with inherited role memberships must be rejected.');
+        } catch (RagRuntimeAccessException $exception) {
+            $this->assertStringContainsString('no roles granted to rag_runtime', $exception->getMessage());
+        }
     }
 
     private function assertSequencePrivilegeRejected(bool $usage = false, bool $select = false, bool $update = false): void
@@ -689,6 +793,7 @@ class RagRuntimeAccessTest extends TestCase
             'can_replicate' => false, 'bypasses_rls' => false, 'can_create_in_database' => false,
             'schema_usage' => true, 'can_create_in_schema' => false,
             'extensions_usage' => true, 'can_create_in_extensions' => false,
+            'vector_type_usage' => true, 'cosine_operator_execute' => true,
             'statement_timeout_ms' => 10000, 'has_role_memberships' => false,
         ]);
         $connection->shouldReceive('select')->once()->andReturn([
@@ -737,6 +842,7 @@ class RagRuntimeAccessTest extends TestCase
             'can_replicate' => false, 'bypasses_rls' => false, 'can_create_in_database' => false,
             'schema_usage' => true, 'can_create_in_schema' => false,
             'extensions_usage' => true, 'can_create_in_extensions' => false,
+            'vector_type_usage' => true, 'cosine_operator_execute' => true,
             'statement_timeout_ms' => 10000, 'has_role_memberships' => false,
         ]);
         $connection->shouldReceive('select')->once()->andReturn($relations);

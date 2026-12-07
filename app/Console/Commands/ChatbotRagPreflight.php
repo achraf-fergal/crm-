@@ -33,7 +33,10 @@ class ChatbotRagPreflight extends Command
         try {
             $connection = DB::connection('pgsql_rag');
             $role = $connection->selectOne(<<<'SQL'
-                SELECT current_user AS role_name, role.rolsuper AS is_superuser, role.rolbypassrls AS bypasses_rls
+                SELECT current_user AS role_name,
+                       current_database() AS database_name,
+                       role.rolsuper AS is_superuser,
+                       role.rolbypassrls AS bypasses_rls
                 FROM pg_roles AS role
                 WHERE role.rolname = current_user
             SQL);
@@ -57,7 +60,7 @@ class ChatbotRagPreflight extends Command
             $schemaAccessReady = $schemaExists ? $schemaUsage : $canCreateSchema;
             $roleName = $role?->role_name ?? 'unknown';
             $this->line('Administrative PostgreSQL connection: available.');
-            $this->line('Administrative role: '.$roleName.'; superuser: '.($role->is_superuser ? 'yes' : 'no').'; BYPASSRLS: '.($role->bypasses_rls ? 'yes' : 'no').'.');
+            $this->line('Administrative current_user: '.$roleName.'; current_database: '.$role->database_name.'; superuser: '.($role->is_superuser ? 'yes' : 'no').'; BYPASSRLS: '.($role->bypasses_rls ? 'yes' : 'no').'.');
             $this->line('Schema chatbot: '.($schemaExists ? 'present' : 'missing').'; USAGE: '.($schemaUsage ? 'yes' : 'no').'; CREATE privilege: '.($canCreateSchema ? 'yes' : 'no').'.');
             $this->line('pgvector: '.(is_string($extension) ? 'present in '.$extension.'; search_path '.($vectorVisible ? 'visible' : 'not visible') : 'missing').'.');
 
@@ -203,26 +206,47 @@ class ChatbotRagPreflight extends Command
         if (! $role) {
             $this->line('Provisioned runtime role: rag_runtime is absent.');
         } else {
-            $memberships = (int) $connection->selectOne(<<<'SQL'
-                SELECT count(*) AS total
+            $memberships = $connection->select(<<<'SQL'
+                SELECT member_role.rolname AS member_role,
+                       granted_role.rolname AS granted_role,
+                       membership.admin_option,
+                       CASE WHEN jsonb_exists(to_jsonb(membership), 'inherit_option')
+                            THEN (to_jsonb(membership)->>'inherit_option')::boolean END AS inherit_option,
+                       CASE WHEN jsonb_exists(to_jsonb(membership), 'set_option')
+                            THEN (to_jsonb(membership)->>'set_option')::boolean END AS set_option
                 FROM pg_auth_members membership
-                JOIN pg_roles role
-                  ON role.oid = membership.member
-                WHERE role.rolname = 'rag_runtime'
-            SQL)->total;
+                JOIN pg_roles member_role ON member_role.oid = membership.member
+                JOIN pg_roles granted_role ON granted_role.oid = membership.roleid
+                WHERE member_role.rolname = 'rag_runtime'
+                   OR granted_role.rolname = 'rag_runtime'
+                ORDER BY member_role.rolname, granted_role.rolname
+            SQL);
+            $rolesGrantedToRuntime = array_filter($memberships, static fn (object $membership): bool => $membership->member_role === 'rag_runtime');
+            $runtimeGrantedToRoles = array_filter($memberships, static fn (object $membership): bool => $membership->granted_role === 'rag_runtime');
             $this->line(sprintf(
-                'Provisioned runtime role rag_runtime: LOGIN %s; SUPERUSER %s; NOINHERIT %s; BYPASSRLS %s; roles granted to runtime %d; database CREATE %s; chatbot USAGE %s; chatbot CREATE %s; extensions USAGE %s; extensions CREATE %s.',
+                'Provisioned runtime role rag_runtime: LOGIN %s; SUPERUSER %s; NOINHERIT %s; BYPASSRLS %s; roles granted to Runtime %d; Runtime granted to roles %d; database CREATE %s; chatbot USAGE %s; chatbot CREATE %s; extensions USAGE %s; extensions CREATE %s.',
                 $role->can_login ? 'yes' : 'no',
                 $role->is_superuser ? 'yes' : 'no',
                 ! $role->inherits_roles ? 'yes' : 'no',
                 $role->bypasses_rls ? 'yes' : 'no',
-                $memberships,
+                count($rolesGrantedToRuntime),
+                count($runtimeGrantedToRoles),
                 $role->database_create ? 'yes' : 'no',
                 $role->schema_usage ? 'yes' : 'no',
                 $role->schema_create ? 'yes' : 'no',
                 $role->extensions_usage ? 'yes' : 'no',
                 $role->extensions_create ? 'yes' : 'no',
             ));
+            foreach ($memberships as $membership) {
+                $this->line(sprintf(
+                    'Role membership: member %s; granted role %s; ADMIN %s; INHERIT %s; SET %s.',
+                    $membership->member_role,
+                    $membership->granted_role,
+                    $this->postgresBooleanLabel($membership->admin_option),
+                    $this->postgresBooleanLabel($membership->inherit_option),
+                    $this->postgresBooleanLabel($membership->set_option),
+                ));
+            }
 
             foreach (['rag_embedding_profiles', 'public_knowledge_documents', 'public_knowledge_embeddings'] as $table) {
                 $qualifiedTable = $schema.'.'.$table;
@@ -312,6 +336,7 @@ class ChatbotRagPreflight extends Command
             $connection = app(RagRuntimeConnectionGuard::class)->connection();
             $role = $connection->selectOne(<<<'SQL'
                 SELECT current_user AS role_name,
+                       current_database() AS database_name,
                        role.rolcanlogin AS can_login,
                        role.rolsuper AS is_superuser,
                        role.rolinherit AS inherits_roles,
@@ -325,8 +350,9 @@ class ChatbotRagPreflight extends Command
             SQL, [config('database.connections.pgsql_rag_runtime.schema'), config('database.connections.pgsql_rag_runtime.schema')]);
 
             $this->line(sprintf(
-                'Runtime role: %s; LOGIN %s; SUPERUSER %s; NOINHERIT %s; BYPASSRLS %s; schema USAGE %s; schema CREATE %s; extensions USAGE %s; statement timeout %d ms.',
+                'Runtime current_user: %s; current_database: %s; LOGIN %s; SUPERUSER %s; NOINHERIT %s; BYPASSRLS %s; schema USAGE %s; schema CREATE %s; extensions USAGE %s; statement timeout %d ms.',
                 $role->role_name,
+                $role->database_name,
                 $role->can_login ? 'yes' : 'no',
                 $role->is_superuser ? 'yes' : 'no',
                 ! $role->inherits_roles ? 'yes' : 'no',
@@ -464,5 +490,14 @@ class ChatbotRagPreflight extends Command
     private function defaultDriver(): string
     {
         return DB::connection()->getDriverName();
+    }
+
+    private function postgresBooleanLabel(mixed $value): string
+    {
+        if ($value === null) {
+            return 'n/a';
+        }
+
+        return in_array($value, [true, 1, '1', 't', 'true', 'TRUE'], true) ? 'yes' : 'no';
     }
 }
