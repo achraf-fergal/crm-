@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Chatbot;
 
+use App\Ai\Tools\SearchAvailableProperties;
 use App\Ai\Tools\SearchPublicKnowledge;
 use App\Console\Commands\ChatbotRagSearch;
 use App\Models\Phase;
@@ -204,6 +205,7 @@ class RagSemanticVectorSearchTest extends TestCase
 
     public function test_search_public_knowledge_failure_is_sanitized_and_exposes_sql_fallback(): void
     {
+        $property = $this->publicProperty();
         $search = Mockery::mock(RagSemanticVectorSearchService::class);
         $search->shouldReceive('search')->once()->andThrow(new \RuntimeException('secret credential and provider response'));
         $this->app->instance(RagSemanticVectorSearchService::class, $search);
@@ -215,6 +217,13 @@ class RagSemanticVectorSearchTest extends TestCase
         $this->assertSame('semantic_search_unavailable', $response['status']);
         $this->assertStringContainsString('SQL tools', $response['instruction']);
         $this->assertStringNotContainsString('secret credential', (string) json_encode($response));
+
+        $sqlResponse = json_decode((string) (new SearchAvailableProperties)->handle(new Request([
+            'search' => $property->reference,
+        ])), true, flags: JSON_THROW_ON_ERROR);
+
+        $this->assertSame(1, $sqlResponse['result_count']);
+        $this->assertSame($property->reference, $sqlResponse['properties'][0]['reference']);
     }
 
     public function test_search_public_knowledge_rejects_an_unknown_or_deleted_source(): void
