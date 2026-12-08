@@ -57,6 +57,52 @@ class PublicChatbotControllerTest extends TestCase
         PublicRealEstateAssistant::assertPromptedTimes(1);
     }
 
+    public function test_agent_timeout_and_step_budget_are_configurable_and_bounded(): void
+    {
+        config([
+            'chatbot.ai.request_timeout_seconds' => 42,
+            'chatbot.ai.max_steps' => 4,
+        ]);
+
+        $agent = new PublicRealEstateAssistant;
+
+        $this->assertSame(42, $agent->timeout());
+        $this->assertSame(4, $agent->maxSteps());
+
+        config([
+            'chatbot.ai.request_timeout_seconds' => 999,
+            'chatbot.ai.max_steps' => 999,
+        ]);
+
+        $this->assertSame(60, $agent->timeout());
+        $this->assertSame(5, $agent->maxSteps());
+    }
+
+    public function test_optional_turn_diagnostics_exclude_prompt_and_response_content(): void
+    {
+        config(['chatbot.diagnostics.enabled' => true]);
+        $privatePrompt = 'private visitor question that must not be logged';
+        $privateAnswer = 'private CRM evidence that must not be logged';
+
+        Log::shouldReceive('info')
+            ->once()
+            ->with('Public chatbot turn diagnostics.', \Mockery::on(function (array $context) use ($privatePrompt, $privateAnswer): bool {
+                $serialized = json_encode($context, JSON_UNESCAPED_UNICODE);
+
+                $this->assertStringNotContainsString($privatePrompt, $serialized);
+                $this->assertStringNotContainsString($privateAnswer, $serialized);
+                $this->assertSame(true, $context['summary']['final_answer_present']);
+                $this->assertSame([], $context['summary']['tool_names_selected']);
+
+                return true;
+            }));
+
+        PublicRealEstateAssistant::fake([$privateAnswer]);
+
+        $this->postJson(route('public.chatbot.message'), ['message' => $privatePrompt])
+            ->assertOk();
+    }
+
     public function test_missing_selected_provider_key_returns_a_safe_error_without_prompting(): void
     {
         config(['ai.providers.openai.key' => '']);

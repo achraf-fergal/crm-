@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Public;
 
 use App\Ai\Agents\PublicRealEstateAssistant;
 use App\Http\Controllers\Controller;
+use App\Services\Chatbot\ChatbotTurnDiagnostics;
+use Illuminate\Http\Client\RequestException as HttpRequestException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -12,8 +14,6 @@ use Throwable;
 
 class ChatbotController extends Controller
 {
-    private const CHATBOT_EXECUTION_LIMIT_SECONDS = 180;
-
     public function message(Request $request): JsonResponse
     {
         $input = $request->input('message');
@@ -67,25 +67,37 @@ class ChatbotController extends Controller
             ], 503);
         }
 
-        // A public turn can make two Gemini generation requests and one embedding request.
-        // Allow that bounded chain to finish instead of hitting PHP's usual 30-second limit.
+        $diagnostics = app(ChatbotTurnDiagnostics::class);
+        $diagnostics->begin();
+
+        // PHP execution time is a server-side request limit, separate from provider HTTP timeouts.
         if (function_exists('set_time_limit')) {
-            set_time_limit(self::CHATBOT_EXECUTION_LIMIT_SECONDS);
+            $executionLimit = min(300, max(30, (int) config('chatbot.execution.php_max_execution_seconds', 180)));
+            set_time_limit($executionLimit);
         }
 
         try {
             // The agent reads session history. Save the current user turn only after
             // prompt() so it is included once, as the current prompt, not twice.
-            $answer = trim((string) (new PublicRealEstateAssistant)->prompt(
+            $agentResponse = (new PublicRealEstateAssistant)->prompt(
                 $message,
                 provider: $provider,
                 model: trim($model),
-            )->text);
+            );
+            $answer = trim($agentResponse->text);
 
             if ($answer === '') {
                 throw new \RuntimeException('The chatbot provider returned an empty response.');
             }
         } catch (Throwable $exception) {
+            $diagnostics->finish([
+                'provider' => $provider,
+                'model' => trim($model),
+                'exception_class' => $exception::class,
+                'provider_http_statuses' => $this->providerHttpStatuses($exception),
+                'final_answer_present' => false,
+            ]);
+
             Log::warning('Chatbot provider request failed.', [
                 'provider' => $provider,
                 'model' => trim($model),
@@ -97,6 +109,27 @@ class ChatbotController extends Controller
                 'message' => 'Le service de discussion est temporairement indisponible. Veuillez réessayer.',
             ], 503);
         }
+
+        $diagnostics->finish([
+            'provider' => $provider,
+            'model' => trim($model),
+            'provider_http_statuses' => $agentResponse->steps
+                ->map(fn ($step): ?int => $step->raw?->status())
+                ->filter(fn ($status): bool => is_int($status))
+                ->values()
+                ->all(),
+            'tool_names_selected' => $agentResponse->toolCalls->pluck('name')->unique()->values()->all(),
+            'tool_results' => $agentResponse->toolResults->map(fn ($result): array => [
+                'name' => $result->name,
+                'successful' => $result->successful(),
+            ])->values()->all(),
+            'search_public_knowledge_outcomes' => $agentResponse->toolResults
+                ->where('name', 'SearchPublicKnowledge')
+                ->map(fn ($result): array => $diagnostics->safeSemanticToolOutcome($result->result))
+                ->values()
+                ->all(),
+            'final_answer_present' => true,
+        ]);
 
         $history[] = ['role' => 'user', 'content' => mb_substr($message, 0, 4000)];
         $history[] = ['role' => 'assistant', 'content' => mb_substr($answer, 0, 4000)];
@@ -155,5 +188,19 @@ class ChatbotController extends Controller
         }
 
         return array_slice($normalized, -12);
+    }
+
+    /** @return array<int, int> */
+    private function providerHttpStatuses(Throwable $exception): array
+    {
+        $statuses = [];
+
+        for ($current = $exception; $current !== null; $current = $current->getPrevious()) {
+            if ($current instanceof HttpRequestException && $current->response !== null) {
+                $statuses[] = $current->response->status();
+            }
+        }
+
+        return array_values(array_unique($statuses));
     }
 }

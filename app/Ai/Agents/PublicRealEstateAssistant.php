@@ -19,6 +19,16 @@ class PublicRealEstateAssistant implements Agent, Conversational, HasTools
 
     private bool $sessionHistoryEnabled = true;
 
+    public function timeout(): int
+    {
+        return min(60, max(5, (int) config('chatbot.ai.request_timeout_seconds', 30)));
+    }
+
+    public function maxSteps(): int
+    {
+        return min(5, max(1, (int) config('chatbot.ai.max_steps', 3)));
+    }
+
     public function withoutSessionHistory(): static
     {
         $this->sessionHistoryEnabled = false;

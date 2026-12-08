@@ -22,14 +22,15 @@ use App\Policies\ClientPolicy;
 use App\Policies\DocumentPolicy;
 use App\Policies\InquiryPolicy;
 use App\Policies\PhasePolicy;
-use App\Policies\ProjectPolicy;
 use App\Policies\ProjectApiConnectionPolicy;
+use App\Policies\ProjectPolicy;
 use App\Policies\PropertyPolicy;
 use App\Policies\RolePolicy;
 use App\Policies\TaskPolicy;
 use App\Policies\TransactionPolicy;
 use App\Policies\UserPolicy;
 use App\Policies\VisitReportPolicy;
+use App\Services\Chatbot\ChatbotTurnDiagnostics;
 use Database\Seeders\ClientSourceSeeder;
 use Database\Seeders\PaymentMethodSeeder;
 use Database\Seeders\PropertyStatusSeeder;
@@ -46,7 +47,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->scoped(ChatbotTurnDiagnostics::class);
     }
 
     /**

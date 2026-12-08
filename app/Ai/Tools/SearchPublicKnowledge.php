@@ -2,6 +2,7 @@
 
 namespace App\Ai\Tools;
 
+use App\Services\Chatbot\ChatbotTurnDiagnostics;
 use App\Services\Chatbot\Rag\RagCandidateRevalidationService;
 use App\Services\Chatbot\Rag\RagSemanticVectorSearchService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -68,6 +69,10 @@ class SearchPublicKnowledge implements Tool
             $candidates = app(RagSemanticVectorSearchService::class)->search($query, $limit);
             $evidence = app(RagCandidateRevalidationService::class)->filterEligibleWithEvidence($candidates);
         } catch (Throwable $exception) {
+            app(ChatbotTurnDiagnostics::class)->record('search_public_knowledge', [
+                'status' => 'semantic_search_unavailable',
+                'exception_class' => $exception::class,
+            ]);
             Log::warning('Public semantic knowledge search failed.', ['exception' => $exception::class]);
 
             return $this->encode([
@@ -78,8 +83,14 @@ class SearchPublicKnowledge implements Tool
             ]);
         }
 
+        $status = $evidence === [] ? 'no_current_public_evidence' : 'ok';
+        app(ChatbotTurnDiagnostics::class)->record('search_public_knowledge', [
+            'status' => $status,
+            'result_count' => count($evidence),
+        ]);
+
         return $this->encode([
-            'status' => $evidence === [] ? 'no_current_public_evidence' : 'ok',
+            'status' => $status,
             'result_count' => count($evidence),
             'evidence' => $evidence,
         ]);

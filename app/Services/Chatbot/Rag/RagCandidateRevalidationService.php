@@ -2,6 +2,7 @@
 
 namespace App\Services\Chatbot\Rag;
 
+use App\Services\Chatbot\ChatbotTurnDiagnostics;
 use App\Services\Chatbot\PublicKnowledgeDocumentBuilder;
 
 class RagCandidateRevalidationService
@@ -88,6 +89,12 @@ class RagCandidateRevalidationService
                 'content' => $currentDocument['content'],
             ];
         }
+
+        app(ChatbotTurnDiagnostics::class)->record('sqlite_revalidation', [
+            'candidate_count' => count($candidates),
+            'accepted_count' => count($validated),
+            'rejected_count' => max(0, count($candidates) - count($validated)),
+        ]);
 
         return $validated;
     }

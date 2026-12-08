@@ -40,6 +40,16 @@ php artisan config:clear
 
 The selected provider key and a model are required. The public chatbot returns its generic French 503 response if either is missing or if the provider call fails.
 
+## Public request timeouts and bounded agent steps
+
+The public agent uses a 30-second HTTP timeout for each provider generation request and a maximum of three SDK generation steps by default. Both are configurable with `CHATBOT_AI_REQUEST_TIMEOUT_SECONDS` (bounded to 5–60 seconds) and `CHATBOT_AI_MAX_STEPS` (bounded to 1–5). A semantic embedding request has its separate `RAG` timeout in `config/chatbot-rag.php` (20 seconds by default).
+
+`CHATBOT_PHP_MAX_EXECUTION_SECONDS` controls PHP's per-request execution limit separately (180 seconds by default, bounded to 30–300). The normal upper budget at defaults is three generation requests plus at most two tool-result rounds; a semantic tool call can add its separate embedding request. Provider or database latency and multiple tool calls in one provider step still affect wall time, so this is a bounded request budget, not a response-time guarantee. The SDK's maximum steps bound the generation loop; they do not guarantee the model will choose the correct tools.
+
+The serving stack must permit the PHP request to finish first. For a 180-second application limit, configure PHP `max_execution_time` to at least 180 seconds, PHP-FPM `request_terminate_timeout` above that (for example 210 seconds), and any outer proxy timeout above the FPM limit. For Nginx FastCGI deployments, set `fastcgi_read_timeout` above the FPM limit; for Apache deployments, ensure `Timeout` and any `ProxyTimeout` are also higher. These are deployment settings and are not changed by Laravel's `set_time_limit()` call. Validate the effective values in the actual hosting environment.
+
+Optional safe per-turn diagnostics are disabled by default. Set `CHATBOT_DIAGNOSTICS_ENABLED=true` temporarily when investigating. Logs then contain provider status codes, tool names and success flags, semantic search outcome, embedding/retrieval outcomes, and SQLite accepted/rejected counts. They do not include the visitor message, tool arguments/results, CRM text, provider exception messages, request bodies, or credentials. Turn diagnostics are request-scoped and do not register global event listeners.
+
 ## Optional provider smoke test
 
 The command is opt-in and refuses to run in production. It makes real provider requests only when explicitly invoked with `--live`:

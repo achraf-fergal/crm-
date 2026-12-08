@@ -2,8 +2,10 @@
 
 namespace App\Services\Chatbot\Rag;
 
+use App\Services\Chatbot\ChatbotTurnDiagnostics;
 use InvalidArgumentException;
 use RuntimeException;
+use Throwable;
 
 class RagSemanticVectorSearchService
 {
@@ -81,7 +83,18 @@ class RagSemanticVectorSearchService
         }
 
         $queryInput = $this->formatter->formatQuery($question, $activeProfile['query_format_version']);
-        $vectors = $this->embeddings->generate([$queryInput], 1536, $activeProfile['model'], $embeddingTimeout);
+        try {
+            $vectors = $this->embeddings->generate([$queryInput], 1536, $activeProfile['model'], $embeddingTimeout);
+            app(ChatbotTurnDiagnostics::class)->record('embedding', ['successful' => true]);
+        } catch (Throwable $exception) {
+            app(ChatbotTurnDiagnostics::class)->record('embedding', [
+                'successful' => false,
+                'exception_class' => $exception::class,
+            ]);
+
+            throw $exception;
+        }
+
         $queryVector = $this->validator->validate($vectors, 1, 1536)[0];
         $vectorLiteral = $this->toVectorLiteral($queryVector);
         $documents = '"'.$schema.'"."public_knowledge_documents"';
@@ -89,7 +102,8 @@ class RagSemanticVectorSearchService
         $profiles = '"'.$schema.'"."rag_embedding_profiles"';
         $distance = 'embedding.embedding OPERATOR(extensions.<=>) CAST(? AS extensions.vector)';
 
-        $rows = $connection->select(<<<SQL
+        try {
+            $rows = $connection->select(<<<SQL
             SELECT document.document_key,
                    document.document_type,
                    document.source_type,
@@ -112,7 +126,20 @@ class RagSemanticVectorSearchService
               AND document.current_profile_key = profile.profile_key
             ORDER BY {$distance} ASC
             LIMIT CAST(? AS integer)
-        SQL, [$vectorLiteral, $profileKey, $vectorLiteral, $topK]);
+            SQL, [$vectorLiteral, $profileKey, $vectorLiteral, $topK]);
+        } catch (Throwable $exception) {
+            app(ChatbotTurnDiagnostics::class)->record('supabase_retrieval', [
+                'successful' => false,
+                'exception_class' => $exception::class,
+            ]);
+
+            throw $exception;
+        }
+
+        app(ChatbotTurnDiagnostics::class)->record('supabase_retrieval', [
+            'successful' => true,
+            'candidate_count' => count($rows),
+        ]);
 
         return array_map(static function (object $row): array {
             if (! is_numeric($row->similarity) || ! is_finite((float) $row->similarity)) {
