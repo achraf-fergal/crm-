@@ -116,6 +116,31 @@ class PublicPropertySearchServiceTest extends TestCase
         $this->assertContains($similarReference->reference, array_column($service->search(['search' => 'PROP-EXACT-01']), 'reference'));
     }
 
+    public function test_verified_multilingual_city_aliases_return_the_same_exact_property_results(): void
+    {
+        $cities = [
+            'Casablanca' => ['Casablanca', 'Casa', 'الدار البيضاء'],
+            'Marrakech' => ['Marrakech', 'Marrakesh', 'مراكش'],
+            'Tanger' => ['Tanger', 'Tangier', 'طنجة'],
+        ];
+
+        foreach (array_keys($cities) as $city) {
+            $this->property(['city' => $city]);
+        }
+
+        $service = app(PublicPropertySearchService::class);
+
+        foreach ($cities as $canonicalCity => $aliases) {
+            $expected = array_column($service->search(['exact_city' => $canonicalCity]), 'reference');
+
+            foreach ($aliases as $alias) {
+                $this->assertSame($expected, array_column($service->search(['exact_city' => $alias]), 'reference'));
+            }
+        }
+
+        $this->assertSame([], $service->search(['exact_city' => 'Unknown City']));
+    }
+
     public function test_search_filters_confirmed_dynamic_fields_and_handles_typed_values(): void
     {
         $match = $this->property(['dynamic_fields' => [

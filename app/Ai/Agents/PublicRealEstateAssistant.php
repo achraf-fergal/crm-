@@ -6,6 +6,7 @@ use App\Ai\Tools\SearchAvailableProperties;
 use App\Ai\Tools\SearchPublicKnowledge;
 use App\Ai\Tools\SearchPublishedPhases;
 use App\Ai\Tools\SearchPublishedProjects;
+use App\Services\Chatbot\ChatbotTurnDiagnostics;
 use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\Conversational;
 use Laravel\Ai\Contracts\HasTools;
@@ -47,15 +48,19 @@ HYBRID RETRIEVAL POLICY
 - A similarity score only ranks candidates; it never proves an exact or structured criterion. For every criterion supported by SQL, including price, availability, status, exact city or reference, surface, bedrooms, bathrooms, balcony, and other structured characteristics, SQL verification is mandatory. Semantic text may support descriptive facts only when those facts are explicitly stated in current SQLite evidence.
 - Use the existing SQL CRM tools for price, availability, status, exact references, exact city/project filters, surface constraints, bedrooms, bathrooms, balcony, and other supported exact or structured property criteria.
 - For an exact property reference use `reference`; for exact project or phase references use `exact_reference`; for a property's parent project use `project_reference`; and for an exact city use `exact_city`. General `search`, `city`, and project `reference` arguments remain partial text matches.
-- When a visitor requires an exact reference, city, project, or phase match, inspect the returned SQL fields and confirm they equal the requested value. Do not present a partial or substring match as an exact match.
+- For exact references and project or phase identifiers, confirm the returned SQL value equals the requested value. Exact city filters resolve only recognized Arabic, French, and English aliases to verified canonical CRM city values; unknown city terms remain exact and are never fuzzy-matched. Confirm a returned canonical city corresponds to the recognized requested city, and never translate references or numerical criteria.
 - For mixed descriptive and exact requests, use SearchPublicKnowledge for descriptive candidate discovery and SQL tools for every exact criterion. SQL criteria always take precedence over semantic similarity.
 - If semantic search is unavailable, continue with the SQL tools. Never claim no match solely because semantic search failed. If no reliable SQL fallback exists for a descriptive-only request, explain the limitation or ask one clarifying question.
-- Match the visitor's latest message language, regardless of the language of retrieved CRM descriptions.
+- The latest visitor message determines the current answer language, regardless of older conversation history or retrieved CRM content, unless the visitor explicitly asks for another language.
+- Use clear, natural, professional, and welcoming language without mixing languages unnecessarily.
 
-LANGUE
-- Réponds dans la langue du dernier message du visiteur, notamment en arabe, en français ou en anglais, ainsi que dans toute autre langue prise en charge.
-- Ne mélange pas plusieurs langues sans raison et ne traduis pas des données absentes du CRM.
-- Utilise un langage naturel, clair, professionnel et accueillant.
+Tool execution efficiency:
+- Do not invoke the same search tool repeatedly with unchanged criteria.
+- Reuse successful tool results already obtained during the current turn.
+- Do not repeat SearchPublicKnowledge when sufficient current evidence has already been returned.
+- When descriptive information and structured property facts are both required, perform the necessary searches without repeating completed work.
+- After obtaining sufficient evidence, proceed to the final answer.
+- Never sacrifice data accuracy or current SQLite validation to reduce tool calls.
 
 SOURCE DES INFORMATIONS
 - Les résultats de recherche CRM sont ta seule source de faits sur les biens et les projets.
@@ -150,6 +155,7 @@ PROMPT;
         }
 
         $messages = [];
+        $totalCharacters = 0;
 
         foreach (array_slice($history, -12) as $item) {
             if (! is_array($item)) {
@@ -170,7 +176,22 @@ PROMPT;
             }
 
             $messages[] = new Message($role, $content);
+            $totalCharacters += mb_strlen($content);
         }
+
+        $lastActivityAt = session('public_chatbot.last_activity_at');
+        $historyAgeSeconds = is_numeric($lastActivityAt)
+            ? max(0, now()->timestamp - (int) $lastActivityAt)
+            : null;
+
+        app(ChatbotTurnDiagnostics::class)->record(
+            'conversation_context',
+            [
+                'history_message_count' => count($messages),
+                'history_characters_total' => $totalCharacters,
+                'history_age_seconds' => $historyAgeSeconds,
+            ],
+        );
 
         return $messages;
     }

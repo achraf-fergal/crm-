@@ -70,6 +70,14 @@ class PublicChatbotWidgetTest extends TestCase
         $this->assertStringContainsString('function setBusy(busy, statusMessage = \'\')', $script);
         $this->assertStringContainsString('Réinitialisation de la conversation…', $script);
         $this->assertStringContainsString('paragraph.textContent = content', $script);
+        $this->assertStringContainsString("paragraph.setAttribute('dir', 'auto')", $script);
         $this->assertStringNotContainsString('.innerHTML', $script);
+
+        $widget = file_get_contents(resource_path('views/public/components/chatbot-widget.blade.php'));
+        $styles = file_get_contents(resource_path('css/public.css'));
+        $this->assertStringContainsString('<p dir="auto">', $widget);
+        $this->assertStringContainsString('id="public-chatbot-input"', $widget);
+        $this->assertMatchesRegularExpression('/id="public-chatbot-input"[\s\S]*?dir="auto"/', $widget);
+        $this->assertStringContainsString('text-align: start;', $styles);
     }
 }

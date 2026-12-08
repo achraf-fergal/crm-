@@ -4,6 +4,7 @@ namespace App\Services\Chatbot;
 
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Throwable;
 
 class ChatbotTurnDiagnostics
 {
@@ -34,20 +35,20 @@ class ChatbotTurnDiagnostics
     /** @param array<string, mixed> $safeSummary */
     public function finish(array $safeSummary): void
     {
-        if (! $this->enabled()) {
+        try {
+            if ($this->enabled()) {
+                Log::info('Public chatbot turn diagnostics.', [
+                    'turn_id' => $this->turnId,
+                    'summary' => $safeSummary,
+                    'stages' => $this->events,
+                ]);
+            }
+        } catch (Throwable) {
+            // Diagnostics must never interrupt a public chatbot response.
+        } finally {
             $this->events = [];
-
-            return;
+            $this->turnId = null;
         }
-
-        Log::info('Public chatbot turn diagnostics.', [
-            'turn_id' => $this->turnId,
-            'summary' => $safeSummary,
-            'stages' => $this->events,
-        ]);
-
-        $this->events = [];
-        $this->turnId = null;
     }
 
     /** @return array{status: string, result_count: int|null} */
@@ -79,6 +80,7 @@ class ChatbotTurnDiagnostics
 
     private function enabled(): bool
     {
-        return (bool) config('chatbot.diagnostics.enabled', false);
+        return app()->environment(['local', 'testing'])
+            && (bool) config('chatbot.diagnostics.enabled', false);
     }
 }

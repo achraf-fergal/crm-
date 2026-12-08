@@ -4,6 +4,7 @@ namespace App\Services\Chatbot\Rag;
 
 use App\Services\Chatbot\ChatbotTurnDiagnostics;
 use App\Services\Chatbot\PublicKnowledgeDocumentBuilder;
+use Throwable;
 
 class RagCandidateRevalidationService
 {
@@ -47,50 +48,63 @@ class RagCandidateRevalidationService
     {
         $validated = [];
         $seenSources = [];
-        foreach ($candidates as $candidate) {
-            $documentKey = $candidate['document_key'] ?? null;
-            if (! is_string($documentKey) || ! preg_match('/\A(project|phase|property):([1-9][0-9]*)\z/', $documentKey, $matches)) {
-                continue;
-            }
+        try {
+            foreach ($candidates as $candidate) {
+                $documentKey = $candidate['document_key'] ?? null;
+                if (! is_string($documentKey) || ! preg_match('/\A(project|phase|property):([1-9][0-9]*)\z/', $documentKey, $matches)) {
+                    continue;
+                }
 
-            $sourceType = $matches[1];
-            $sourceId = filter_var($matches[2], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-            $similarity = $candidate['similarity'] ?? null;
-            $candidateHash = $candidate['content_hash'] ?? null;
-            if ($sourceId === false || ($candidate['document_type'] ?? null) !== $sourceType
-                || ($candidate['source_type'] ?? null) !== $sourceType
-                || (int) ($candidate['source_id'] ?? 0) !== $sourceId
-                || ! is_string($candidateHash) || ! preg_match('/\A[a-f0-9]{64}\z/', $candidateHash)
-                || (! is_int($similarity) && ! is_float($similarity))
-                || ! is_finite((float) $similarity)) {
-                continue;
-            }
+                $sourceType = $matches[1];
+                $sourceId = filter_var($matches[2], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                $similarity = $candidate['similarity'] ?? null;
+                $candidateHash = $candidate['content_hash'] ?? null;
+                if ($sourceId === false || ($candidate['document_type'] ?? null) !== $sourceType
+                    || ($candidate['source_type'] ?? null) !== $sourceType
+                    || (int) ($candidate['source_id'] ?? 0) !== $sourceId
+                    || ! is_string($candidateHash) || ! preg_match('/\A[a-f0-9]{64}\z/', $candidateHash)
+                    || (! is_int($similarity) && ! is_float($similarity))
+                    || ! is_finite((float) $similarity)) {
+                    continue;
+                }
 
-            // buildForCandidate applies the authoritative SQLite publication/availability scopes.
-            // Reuse that load instead of running a separate eligibility query for every candidate.
-            $currentDocument = $this->documents->buildForCandidate($documentKey);
-            if ($currentDocument === null || ! hash_equals($currentDocument['content_hash'], $candidateHash)) {
-                continue;
-            }
+                // buildForCandidate applies the authoritative SQLite publication/availability scopes.
+                // Reuse that load instead of running a separate eligibility query for every candidate.
+                $currentDocument = $this->documents->buildForCandidate($documentKey);
+                if ($currentDocument === null || ! hash_equals($currentDocument['content_hash'], $candidateHash)) {
+                    continue;
+                }
 
-            $sourceIdentity = $sourceType.':'.$sourceId;
-            if (isset($seenSources[$sourceIdentity])) {
-                continue;
-            }
-            $seenSources[$sourceIdentity] = true;
+                $sourceIdentity = $sourceType.':'.$sourceId;
+                if (isset($seenSources[$sourceIdentity])) {
+                    continue;
+                }
+                $seenSources[$sourceIdentity] = true;
 
-            $validated[] = [
-                'document_key' => $documentKey,
-                'document_type' => $sourceType,
-                'source_type' => $sourceType,
-                'source_id' => $sourceId,
-                'similarity' => (float) $similarity,
-                'title' => $currentDocument['title'],
-                'content' => $currentDocument['content'],
-            ];
+                $validated[] = [
+                    'document_key' => $documentKey,
+                    'document_type' => $sourceType,
+                    'source_type' => $sourceType,
+                    'source_id' => $sourceId,
+                    'similarity' => (float) $similarity,
+                    'title' => $currentDocument['title'],
+                    'content' => $currentDocument['content'],
+                ];
+            }
+        } catch (Throwable $exception) {
+            app(ChatbotTurnDiagnostics::class)->record('sqlite_revalidation', [
+                'successful' => false,
+                'candidate_count' => count($candidates),
+                'accepted_count' => count($validated),
+                'rejected_count' => max(0, count($candidates) - count($validated)),
+                'exception_class' => $exception::class,
+            ]);
+
+            throw $exception;
         }
 
         app(ChatbotTurnDiagnostics::class)->record('sqlite_revalidation', [
+            'successful' => true,
             'candidate_count' => count($candidates),
             'accepted_count' => count($validated),
             'rejected_count' => max(0, count($candidates) - count($validated)),

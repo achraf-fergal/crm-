@@ -30,10 +30,15 @@ class PublicRealEstateAssistantTest extends TestCase
         $instructions = (string) (new PublicRealEstateAssistant)->instructions();
 
         foreach ([
-            'langue du dernier message du visiteur', 'arabe', 'français', 'anglais', 'SearchAvailableProperties',
+            'The latest visitor message determines the current answer language', 'regardless of older conversation history or retrieved CRM content', 'unless the visitor explicitly asks for another language',
+            'Use clear, natural, professional, and welcoming language without mixing languages unnecessarily',
+
             'SearchPublishedProjects', 'SearchPublishedPhases', 'SearchPublicKnowledge',
             'Use the existing SQL CRM tools for price', 'availability', 'mixed descriptive and exact requests',
-            'SQL verification is mandatory', 'confirm they equal the requested value',
+            'SQL verification is mandatory', 'For exact references and project or phase identifiers',
+            'recognized Arabic, French, and English aliases',
+            'unknown city terms remain exact and are never fuzzy-matched',
+            'never translate references or numerical criteria',
             'exact property reference use `reference`', 'project or phase references use `exact_reference`',
             'exact city use `exact_city`', 'remain partial text matches',
             'SQL criteria always take precedence over semantic similarity', 'semantic search is unavailable',
@@ -49,6 +54,8 @@ class PublicRealEstateAssistantTest extends TestCase
         }
 
         $this->assertStringNotContainsString('Réponds toujours en français', $instructions);
+        $this->assertSame(1, substr_count($instructions, 'The latest visitor message determines the current answer language'));
+        $this->assertStringNotContainsString("LANGUE\n", $instructions);
     }
 
     public function test_agent_can_be_exercised_with_the_sdk_fake_without_provider_calls(): void

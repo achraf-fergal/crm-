@@ -23,6 +23,7 @@ if (chatbot) {
         message.className = `public-chatbot__message public-chatbot__message--${role}`;
 
         const paragraph = document.createElement('p');
+        paragraph.setAttribute('dir', 'auto');
         paragraph.textContent = content;
         message.append(paragraph);
         transcript.append(message);

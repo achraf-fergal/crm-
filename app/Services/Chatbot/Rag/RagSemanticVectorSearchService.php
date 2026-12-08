@@ -85,7 +85,7 @@ class RagSemanticVectorSearchService
         $queryInput = $this->formatter->formatQuery($question, $activeProfile['query_format_version']);
         try {
             $vectors = $this->embeddings->generate([$queryInput], 1536, $activeProfile['model'], $embeddingTimeout);
-            app(ChatbotTurnDiagnostics::class)->record('embedding', ['successful' => true]);
+            $queryVector = $this->validator->validate($vectors, 1, 1536)[0];
         } catch (Throwable $exception) {
             app(ChatbotTurnDiagnostics::class)->record('embedding', [
                 'successful' => false,
@@ -95,7 +95,7 @@ class RagSemanticVectorSearchService
             throw $exception;
         }
 
-        $queryVector = $this->validator->validate($vectors, 1, 1536)[0];
+        app(ChatbotTurnDiagnostics::class)->record('embedding', ['successful' => true]);
         $vectorLiteral = $this->toVectorLiteral($queryVector);
         $documents = '"'.$schema.'"."public_knowledge_documents"';
         $storedEmbeddings = '"'.$schema.'"."public_knowledge_embeddings"';

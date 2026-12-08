@@ -3,7 +3,28 @@
 namespace Tests\Feature\Chatbot;
 
 use App\Ai\Agents\PublicRealEstateAssistant;
+use App\Exceptions\Chatbot\AgentStepLimitExceeded;
+use App\Http\Controllers\Public\ChatbotController;
+use App\Services\Chatbot\ChatbotTurnDiagnostics;
+use App\Services\Chatbot\PublicProjectSearchService;
+use App\Services\Chatbot\PublicPropertySearchService;
+use App\Services\Chatbot\Rag\RagCandidateRevalidationService;
+use App\Services\Chatbot\Rag\RagSemanticVectorSearchService;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Psr7\Request;
+use GuzzleHttp\Psr7\Response;
+use Illuminate\Http\Client\RequestException;
+use Illuminate\Http\Client\Response as HttpResponse;
 use Illuminate\Support\Facades\Log;
+use Laravel\Ai\Exceptions\ProviderConnectionException;
+use Laravel\Ai\Exceptions\ProviderOverloadedException;
+use Laravel\Ai\Responses\AgentResponse;
+use Laravel\Ai\Responses\Data\FinishReason;
+use Laravel\Ai\Responses\Data\Meta;
+use Laravel\Ai\Responses\Data\Step;
+use Laravel\Ai\Responses\Data\TextUsage;
+use Laravel\Ai\Responses\Data\ToolCall;
+use Laravel\Ai\Responses\Data\ToolResult;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -78,6 +99,15 @@ class PublicChatbotControllerTest extends TestCase
         $this->assertSame(5, $agent->maxSteps());
     }
 
+    public function test_agent_instructions_discourage_repeating_successful_searches(): void
+    {
+        $instructions = (string) (new PublicRealEstateAssistant)->instructions();
+
+        $this->assertStringContainsString('Do not invoke the same search tool repeatedly with unchanged criteria.', $instructions);
+        $this->assertStringContainsString('Reuse successful tool results already obtained during the current turn.', $instructions);
+        $this->assertStringContainsString('Never sacrifice data accuracy or current SQLite validation to reduce tool calls.', $instructions);
+    }
+
     public function test_optional_turn_diagnostics_exclude_prompt_and_response_content(): void
     {
         config(['chatbot.diagnostics.enabled' => true]);
@@ -101,6 +131,373 @@ class PublicChatbotControllerTest extends TestCase
 
         $this->postJson(route('public.chatbot.message'), ['message' => $privatePrompt])
             ->assertOk();
+    }
+
+    public function test_diagnostics_logging_failure_does_not_fail_or_prevent_saving_a_successful_turn(): void
+    {
+        config(['chatbot.diagnostics.enabled' => true]);
+        Log::shouldReceive('info')
+            ->once()
+            ->andThrow(new RuntimeException('private log transport details'));
+        PublicRealEstateAssistant::fake(['Valid answer.']);
+
+        $this->postJson(route('public.chatbot.message'), ['message' => 'Question with valid answer.'])
+            ->assertOk()
+            ->assertJsonPath('message', 'Valid answer.');
+
+        $this->assertSame('Valid answer.', session('public_chatbot.history.1.content'));
+    }
+
+    public function test_enabled_flag_cannot_turn_on_chatbot_diagnostics_in_production(): void
+    {
+        config(['chatbot.diagnostics.enabled' => true]);
+        $this->app['env'] = 'production';
+        Log::shouldReceive('info')->never();
+
+        $diagnostics = app(ChatbotTurnDiagnostics::class);
+        $diagnostics->begin();
+        $diagnostics->record('test_stage', ['successful' => true]);
+        $diagnostics->finish(['final_answer_present' => true]);
+    }
+
+    public function test_widget_transport_diagnostics_report_only_exception_classes_and_errno(): void
+    {
+        config([
+            'chatbot.diagnostics.enabled' => true,
+            'chatbot.ai.provider' => 'gemini',
+            'chatbot.ai.model' => 'test-gemini-model',
+        ]);
+        $connectException = new ConnectException(
+            'private request URL and secret token',
+            new Request('POST', 'https://example.invalid/private-token'),
+            null,
+            ['errno' => 7, 'url' => 'https://example.invalid/private-token'],
+        );
+        $providerException = ProviderConnectionException::forProvider('gemini', 0, $connectException);
+
+        Log::shouldReceive('info')
+            ->once()
+            ->with('Public chatbot turn diagnostics.', \Mockery::on(function (array $context): bool {
+                $summary = $context['summary'];
+                $serialized = json_encode($context, JSON_UNESCAPED_UNICODE);
+
+                $this->assertSame([ConnectException::class], $summary['previous_exception_classes']);
+                $this->assertSame(7, $summary['transport_error_code']);
+                $this->assertFalse($summary['agent_response_returned']);
+                $this->assertSame([], $summary['agent_step_http_statuses']);
+                $this->assertSame([], $summary['exception_chain_http_statuses']);
+                $this->assertStringNotContainsString('private request URL and secret token', $serialized);
+                $this->assertStringNotContainsString('private-token', $serialized);
+
+                return true;
+            }));
+        Log::shouldReceive('warning')
+            ->once()
+            ->with('Public chatbot turn failed.', [
+                'provider' => 'gemini',
+                'model' => 'test-gemini-model',
+                'failure_reason' => 'provider_connection_failed',
+                'exception' => ProviderConnectionException::class,
+            ]);
+        PublicRealEstateAssistant::fake(function () use ($providerException): never {
+            throw $providerException;
+        });
+
+        $this->postJson(route('public.chatbot.message'), ['message' => 'Transient connection error.'])
+            ->assertStatus(503)
+            ->assertJsonPath('success', false);
+    }
+
+    public function test_widget_keeps_provider_http_503_distinct_from_transport_and_step_limit_failures(): void
+    {
+        config([
+            'chatbot.diagnostics.enabled' => true,
+            'chatbot.ai.provider' => 'gemini',
+            'chatbot.ai.model' => 'test-gemini-model',
+        ]);
+        $requestException = new RequestException(new HttpResponse(new Response(503)));
+        $providerException = ProviderOverloadedException::forProvider('gemini', 503, $requestException);
+
+        Log::shouldReceive('info')
+            ->once()
+            ->with('Public chatbot turn diagnostics.', \Mockery::on(function (array $context): bool {
+                $summary = $context['summary'];
+
+                $this->assertSame('provider_overloaded', $summary['failure_reason']);
+                $this->assertFalse($summary['agent_response_returned']);
+                $this->assertSame([], $summary['agent_step_http_statuses']);
+                $this->assertSame([503], $summary['exception_chain_http_statuses']);
+                $this->assertSame([RequestException::class], $summary['previous_exception_classes']);
+                $this->assertNull($summary['transport_error_code']);
+                $this->assertSame(0, $summary['final_step_unexecuted_tool_count']);
+
+                return true;
+            }));
+        Log::shouldReceive('warning')
+            ->once()
+            ->with('Public chatbot turn failed.', [
+                'provider' => 'gemini',
+                'model' => 'test-gemini-model',
+                'failure_reason' => 'provider_overloaded',
+                'exception' => ProviderOverloadedException::class,
+            ]);
+        PublicRealEstateAssistant::fake(function () use ($providerException): never {
+            throw $providerException;
+        });
+
+        $this->postJson(route('public.chatbot.message'), ['message' => 'Temporary provider failure.'])
+            ->assertStatus(503)
+            ->assertJsonPath('success', false);
+    }
+
+    public function test_conversation_context_diagnostics_record_counts_and_age_without_content(): void
+    {
+        config(['chatbot.diagnostics.enabled' => true]);
+        $history = [
+            ['role' => 'user', 'content' => 'private old question'],
+            ['role' => 'assistant', 'content' => 'private old answer'],
+        ];
+        $lastActivityAt = now()->subMinutes(2)->timestamp;
+
+        Log::shouldReceive('info')
+            ->once()
+            ->with('Public chatbot turn diagnostics.', \Mockery::on(function (array $context) use ($history): bool {
+                $stage = collect($context['stages'])->firstWhere('stage', 'conversation_context')['details'];
+                $serialized = json_encode($context, JSON_UNESCAPED_UNICODE);
+
+                $this->assertSame(2, $stage['history_message_count']);
+                $this->assertSame(mb_strlen($history[0]['content'].$history[1]['content']), $stage['history_characters_total']);
+                $this->assertGreaterThanOrEqual(120, $stage['history_age_seconds']);
+                $this->assertLessThan(130, $stage['history_age_seconds']);
+                $this->assertStringNotContainsString('private old question', $serialized);
+                $this->assertStringNotContainsString('private old answer', $serialized);
+
+                return true;
+            }));
+        PublicRealEstateAssistant::fake(function (): string {
+            collect((new PublicRealEstateAssistant)->messages())->all();
+
+            return 'Safe answer.';
+        });
+
+        $this->withSession(['public_chatbot' => [
+            'history' => $history,
+            'last_activity_at' => $lastActivityAt,
+        ]])->postJson(route('public.chatbot.message'), ['message' => 'Current question'])
+            ->assertOk();
+    }
+
+    public function test_two_tool_rounds_followed_by_a_final_answer_are_accepted(): void
+    {
+        config(['chatbot.ai.max_steps' => 3]);
+
+        $semanticSearch = \Mockery::mock(RagSemanticVectorSearchService::class);
+        $semanticSearch->shouldReceive('search')
+            ->twice()
+            ->with('description', 1)
+            ->andReturn([]);
+        app()->instance(RagSemanticVectorSearchService::class, $semanticSearch);
+
+        $revalidation = \Mockery::mock(RagCandidateRevalidationService::class);
+        $revalidation->shouldReceive('filterEligibleWithEvidence')
+            ->twice()
+            ->with([])
+            ->andReturn([]);
+        app()->instance(RagCandidateRevalidationService::class, $revalidation);
+
+        PublicRealEstateAssistant::fake([
+            new ToolCall('call-1', 'SearchPublicKnowledge', ['query' => 'description', 'limit' => 1]),
+            new ToolCall('call-2', 'SearchPublicKnowledge', ['query' => 'description', 'limit' => 1]),
+            'Final answer after both tool rounds.',
+        ]);
+
+        $this->postJson(route('public.chatbot.message'), ['message' => 'Describe a quiet project.'])
+            ->assertOk()
+            ->assertJsonPath('message', 'Final answer after both tool rounds.');
+
+        $this->assertSame('Final answer after both tool rounds.', session('public_chatbot.history.1.content'));
+    }
+
+    public function test_three_tool_rounds_followed_by_a_final_answer_fit_a_four_step_budget(): void
+    {
+        config(['chatbot.diagnostics.enabled' => true]);
+        config(['chatbot.ai.max_steps' => 4]);
+
+        $semanticSearch = \Mockery::mock(RagSemanticVectorSearchService::class);
+        $semanticSearch->shouldReceive('search')->once()->with('green project', 1)->andReturn([]);
+        app()->instance(RagSemanticVectorSearchService::class, $semanticSearch);
+
+        $revalidation = \Mockery::mock(RagCandidateRevalidationService::class);
+        $revalidation->shouldReceive('filterEligibleWithEvidence')->once()->with([])->andReturn([]);
+        app()->instance(RagCandidateRevalidationService::class, $revalidation);
+
+        $projects = \Mockery::mock(PublicProjectSearchService::class);
+        $projects->shouldReceive('validateCriteria')->once()->with(['search' => 'project'])->andReturn(['search' => 'project']);
+        $projects->shouldReceive('search')->once()->with(['search' => 'project'])->andReturn([]);
+        app()->instance(PublicProjectSearchService::class, $projects);
+
+        $properties = \Mockery::mock(PublicPropertySearchService::class);
+        $properties->shouldReceive('validateCriteria')->once()->with(['project_reference' => 'PRJ-1'])->andReturn(['project_reference' => 'PRJ-1']);
+        $properties->shouldReceive('search')->once()->with(['project_reference' => 'PRJ-1'])->andReturn([]);
+        app()->instance(PublicPropertySearchService::class, $properties);
+
+        PublicRealEstateAssistant::fake([
+            new ToolCall('semantic', 'SearchPublicKnowledge', ['query' => 'green project', 'limit' => 1]),
+            new ToolCall('project', 'SearchPublishedProjects', ['search' => 'project']),
+            new ToolCall('property', 'SearchAvailableProperties', ['project_reference' => 'PRJ-1']),
+            'Final answer after three required tool rounds.',
+        ]);
+
+        Log::shouldReceive('info')
+            ->once()
+            ->with('Public chatbot turn diagnostics.', \Mockery::on(function (array $context): bool {
+                $steps = $context['summary']['agent_step_summaries'];
+
+                $this->assertCount(4, $steps);
+                $this->assertSame([
+                    ['SearchPublicKnowledge'],
+                    ['SearchPublishedProjects'],
+                    ['SearchAvailableProperties'],
+                    [],
+                ], array_column($steps, 'tool_names'));
+                $this->assertSame('stop', $steps[3]['finish_reason']);
+
+                return true;
+            }));
+
+        $this->postJson(route('public.chatbot.message'), ['message' => 'Find green project listings.'])
+            ->assertOk()
+            ->assertJsonPath('message', 'Final answer after three required tool rounds.');
+    }
+
+    public function test_additional_tool_after_two_rounds_fails_with_a_typed_reason_without_saving_a_turn(): void
+    {
+        config(['chatbot.diagnostics.enabled' => true]);
+        config(['chatbot.ai.max_steps' => 3]);
+
+        $semanticSearch = \Mockery::mock(RagSemanticVectorSearchService::class);
+        $semanticSearch->shouldReceive('search')
+            ->twice()
+            ->with('description', 1)
+            ->andReturn([]);
+        app()->instance(RagSemanticVectorSearchService::class, $semanticSearch);
+
+        $revalidation = \Mockery::mock(RagCandidateRevalidationService::class);
+        $revalidation->shouldReceive('filterEligibleWithEvidence')
+            ->twice()
+            ->with([])
+            ->andReturn([]);
+        app()->instance(RagCandidateRevalidationService::class, $revalidation);
+
+        PublicRealEstateAssistant::fake([
+            new ToolCall('call-1', 'SearchPublicKnowledge', ['query' => 'description', 'limit' => 1]),
+            new ToolCall('call-2', 'SearchPublicKnowledge', ['query' => 'description', 'limit' => 1]),
+            new ToolCall('call-at-limit', 'SearchPublicKnowledge', ['query' => 'description', 'limit' => 1]),
+        ]);
+
+        Log::shouldReceive('info')
+            ->once()
+            ->with('Public chatbot turn diagnostics.', \Mockery::on(function (array $context): bool {
+                $summary = $context['summary'];
+
+                $this->assertSame('agent_step_limit_exceeded', $summary['failure_reason']);
+                $this->assertSame(AgentStepLimitExceeded::class, $summary['exception_class']);
+                $this->assertTrue($summary['agent_response_returned']);
+                $this->assertSame(3, $summary['configured_max_steps']);
+                $this->assertSame(3, $summary['agent_steps_count']);
+                $this->assertSame([], $summary['agent_step_http_statuses']);
+                $this->assertSame([], $summary['exception_chain_http_statuses']);
+                $this->assertSame('tool_calls', $summary['last_step_finish_reason']);
+                $this->assertSame(1, $summary['last_step_tool_call_count']);
+                $this->assertSame(1, $summary['last_step_failed_tool_result_count']);
+                $this->assertSame(1, $summary['final_step_unexecuted_tool_count']);
+                $this->assertSame(['SearchPublicKnowledge'], $summary['last_step_tool_names']);
+                $this->assertSame([
+                    ['name' => 'SearchPublicKnowledge', 'successful' => false],
+                ], $summary['last_step_tool_results']);
+
+                return true;
+            }));
+        Log::shouldReceive('warning')
+            ->once()
+            ->with('Public chatbot turn failed.', [
+                'provider' => 'openai',
+                'model' => 'test-openai-model',
+                'failure_reason' => 'agent_step_limit_exceeded',
+                'exception' => AgentStepLimitExceeded::class,
+            ]);
+
+        $priorHistory = [['role' => 'user', 'content' => 'Existing completed turn.']];
+        $this->withSession(['public_chatbot' => [
+            'history' => $priorHistory,
+            'last_activity_at' => now()->timestamp,
+        ]])->postJson(route('public.chatbot.message'), ['message' => 'Find a quiet project.'])
+            ->assertStatus(503)
+            ->assertJsonPath('success', false);
+
+        $this->assertSame($priorHistory, session('public_chatbot.history'));
+    }
+
+    public function test_nonempty_text_does_not_hide_an_sdk_final_step_tool_exhaustion_marker(): void
+    {
+        $response = new AgentResponse('test-invocation', 'Partial answer text.', new TextUsage, new Meta);
+        $step = new Step(
+            text: 'Partial answer text.',
+            toolCalls: [new ToolCall('tool-call-1', 'SearchAvailableProperties', [])],
+            toolResults: [new ToolResult(
+                id: 'tool-call-1',
+                name: 'SearchAvailableProperties',
+                arguments: [],
+                result: 'The agent reached its maximum number of steps without running this tool call.',
+                failed: true,
+            )],
+            finishReason: FinishReason::ToolCalls,
+            usage: new TextUsage,
+            meta: new Meta,
+            reasoning: '',
+            replayBlocks: [],
+        );
+        $step->withRawResponse(new HttpResponse(new Response(200)));
+        $response->withSteps(collect([$step]));
+
+        $this->assertNotSame('', $response->text);
+        $detector = new \ReflectionMethod(ChatbotController::class, 'unexecutedFinalStepToolCount');
+        $this->assertSame(1, $detector->invoke(new ChatbotController, $response));
+
+        $summarizer = new \ReflectionMethod(ChatbotController::class, 'safeAgentResponseSummary');
+        $summary = $summarizer->invoke(new ChatbotController, $response);
+        $this->assertTrue($summary['agent_response_returned']);
+        $this->assertSame([200], $summary['agent_step_http_statuses']);
+        $this->assertSame(1, $summary['last_step_tool_call_count']);
+        $this->assertSame(1, $summary['last_step_failed_tool_result_count']);
+    }
+
+    public function test_single_semantic_tool_round_followed_by_final_answer_is_accepted(): void
+    {
+        config(['chatbot.ai.max_steps' => 2]);
+
+        $semanticSearch = \Mockery::mock(RagSemanticVectorSearchService::class);
+        $semanticSearch->shouldReceive('search')
+            ->once()
+            ->with('description', 1)
+            ->andReturn([]);
+        app()->instance(RagSemanticVectorSearchService::class, $semanticSearch);
+
+        $revalidation = \Mockery::mock(RagCandidateRevalidationService::class);
+        $revalidation->shouldReceive('filterEligibleWithEvidence')
+            ->once()
+            ->with([])
+            ->andReturn([]);
+        app()->instance(RagCandidateRevalidationService::class, $revalidation);
+
+        PublicRealEstateAssistant::fake([
+            new ToolCall('call-1', 'SearchPublicKnowledge', ['query' => 'description', 'limit' => 1]),
+            'Final answer after one tool round.',
+        ]);
+
+        $this->postJson(route('public.chatbot.message'), ['message' => 'Describe a quiet project.'])
+            ->assertOk()
+            ->assertJsonPath('message', 'Final answer after one tool round.');
     }
 
     public function test_missing_selected_provider_key_returns_a_safe_error_without_prompting(): void
@@ -260,13 +657,53 @@ class PublicChatbotControllerTest extends TestCase
         PublicRealEstateAssistant::assertPromptedTimes(0);
     }
 
+    public function test_empty_agent_response_has_a_distinct_failure_classification(): void
+    {
+        config([
+            'chatbot.diagnostics.enabled' => true,
+            'chatbot.ai.provider' => 'gemini',
+            'chatbot.ai.model' => 'test-gemini-model',
+        ]);
+
+        Log::shouldReceive('info')
+            ->once()
+            ->with('Public chatbot turn diagnostics.', \Mockery::on(function (array $context): bool {
+                $summary = $context['summary'];
+
+                $this->assertSame('empty_agent_response', $summary['failure_reason']);
+                $this->assertTrue($summary['agent_response_returned']);
+                $this->assertSame(1, $summary['agent_steps_count']);
+                $this->assertSame('stop', $summary['last_step_finish_reason']);
+                $this->assertSame(0, $summary['last_step_tool_call_count']);
+                $this->assertSame(0, $summary['last_step_failed_tool_result_count']);
+                $this->assertSame([], $summary['exception_chain_http_statuses']);
+
+                return true;
+            }));
+        Log::shouldReceive('warning')
+            ->once()
+            ->with('Public chatbot turn failed.', [
+                'provider' => 'gemini',
+                'model' => 'test-gemini-model',
+                'failure_reason' => 'empty_agent_response',
+                'exception' => RuntimeException::class,
+            ]);
+
+        PublicRealEstateAssistant::fake(['']);
+
+        $this->postJson(route('public.chatbot.message'), ['message' => 'Answer without text.'])
+            ->assertStatus(503)
+            ->assertJsonPath('success', false);
+    }
+
     public function test_provider_failure_returns_generic_error_and_does_not_save_a_turn(): void
     {
         Log::shouldReceive('warning')
             ->once()
-            ->with('Chatbot provider request failed.', [
+            ->with('Public chatbot turn failed.', [
                 'provider' => 'openai',
                 'model' => 'test-openai-model',
+                'failure_reason' => 'unexpected_agent_failure',
                 'exception' => RuntimeException::class,
             ]);
         PublicRealEstateAssistant::fake(function () {

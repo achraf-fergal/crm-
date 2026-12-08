@@ -63,7 +63,7 @@
         <div class="public-chatbot__transcript" role="log" aria-live="polite" aria-relevant="additions text" tabindex="0">
             @if($chatbotHistory === [])
                 <div class="public-chatbot__message public-chatbot__message--assistant">
-                    <p>Bonjour ! Je suis votre assistant immobilier. Je peux vous aider à trouver les biens disponibles et à découvrir nos projets.</p>
+                    <p dir="auto">Bonjour ! Je suis votre assistant immobilier. Je peux vous aider à trouver les biens disponibles et à découvrir nos projets.</p>
                 </div>
             @endif
         </div>
@@ -76,6 +76,7 @@
                 id="public-chatbot-input"
                 name="message"
                 type="text"
+                dir="auto"
                 maxlength="2000"
                 autocomplete="off"
                 placeholder="Écrivez votre message…"

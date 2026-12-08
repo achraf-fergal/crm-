@@ -78,6 +78,31 @@ class PublicPhaseSearchServiceTest extends TestCase
         $this->assertContains($similarCity->reference, array_column($service->search(['city' => 'Casablanca']), 'reference'));
     }
 
+    public function test_verified_multilingual_city_aliases_return_the_same_exact_phase_results(): void
+    {
+        $cities = [
+            'Casablanca' => ['Casablanca', 'Casa', 'الدار البيضاء'],
+            'Marrakech' => ['Marrakech', 'Marrakesh', 'مراكش'],
+            'Tanger' => ['Tanger', 'Tangier', 'طنجة'],
+        ];
+
+        foreach (array_keys($cities) as $city) {
+            $this->phase($this->project(['city' => $city]));
+        }
+
+        $service = app(PublicPhaseSearchService::class);
+
+        foreach ($cities as $canonicalCity => $aliases) {
+            $expected = array_column($service->search(['exact_city' => $canonicalCity]), 'reference');
+
+            foreach ($aliases as $alias) {
+                $this->assertSame($expected, array_column($service->search(['exact_city' => $alias]), 'reference'));
+            }
+        }
+
+        $this->assertSame([], $service->search(['exact_city' => 'Unknown City']));
+    }
+
     public function test_results_are_bounded_and_only_contain_public_fields(): void
     {
         $project = $this->project();

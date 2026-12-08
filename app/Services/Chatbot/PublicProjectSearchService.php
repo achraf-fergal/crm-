@@ -47,7 +47,8 @@ class PublicProjectSearchService
         }
 
         if (filled($criteria['exact_city'] ?? null)) {
-            $query->where('city', $criteria['exact_city']);
+            $exactCity = app(PublicCityResolver::class)->resolve($criteria['exact_city']);
+            $query->where('city', $exactCity);
         }
 
         if (filled($criteria['exact_reference'] ?? null)) {

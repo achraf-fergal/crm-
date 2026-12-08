@@ -83,6 +83,31 @@ class PublicProjectSearchServiceTest extends TestCase
         $this->assertContains($similarReference->reference, array_column($service->search(['search' => 'PRJ-CASA-01']), 'reference'));
     }
 
+    public function test_verified_multilingual_city_aliases_return_the_same_exact_project_results(): void
+    {
+        $cities = [
+            'Casablanca' => ['Casablanca', 'Casa', 'الدار البيضاء'],
+            'Marrakech' => ['Marrakech', 'Marrakesh', 'مراكش'],
+            'Tanger' => ['Tanger', 'Tangier', 'طنجة'],
+        ];
+
+        foreach (array_keys($cities) as $city) {
+            $this->project(['city' => $city, 'label' => 'Projet '.$city]);
+        }
+
+        $service = app(PublicProjectSearchService::class);
+
+        foreach ($cities as $canonicalCity => $aliases) {
+            $expected = array_column($service->search(['exact_city' => $canonicalCity]), 'reference');
+
+            foreach ($aliases as $alias) {
+                $this->assertSame($expected, array_column($service->search(['exact_city' => $alias]), 'reference'));
+            }
+        }
+
+        $this->assertSame([], $service->search(['exact_city' => 'Unknown City']));
+    }
+
     public function test_counts_only_published_and_available_properties_and_keeps_zero_count_projects(): void
     {
         $project = $this->project();

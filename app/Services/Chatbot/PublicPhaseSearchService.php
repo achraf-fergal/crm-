@@ -38,8 +38,9 @@ class PublicPhaseSearchService
         }
 
         if (filled($criteria['exact_city'] ?? null)) {
+            $exactCity = app(PublicCityResolver::class)->resolve($criteria['exact_city']);
             $query->whereHas('project', fn (Builder $project) => $project
-                ->where('city', $criteria['exact_city']));
+                ->where('city', $exactCity));
         }
 
         if (filled($criteria['exact_reference'] ?? null)) {
