@@ -2,6 +2,7 @@
 
 namespace App\Services\Chatbot;
 
+use App\Models\Project;
 use Illuminate\Support\Str;
 
 class PublicCityResolver
@@ -9,13 +10,29 @@ class PublicCityResolver
     /** @var array<string, list<string>> */
     private const VERIFIED_CITY_ALIASES = [
         'Casablanca' => ['casablanca', 'casa', 'الدار البيضاء'],
-        'Marrakech' => ['marrakech', 'marrakesh', 'مراكش'],
+        'Marrakech' => [
+            'marrakech', 'marrakesh', 'مراكش', 'مراكشة',
+        ],
         'Tanger' => ['tanger', 'tangier', 'طنجة'],
     ];
 
     public function resolve(string $city): string
     {
-        $normalized = $this->normalize($city);
+        $candidate = $this->stripCityQualifier(trim($city));
+        $normalized = $this->normalize($candidate);
+
+        $canonicalCities = Project::query()
+            ->published()
+            ->whereNotNull('city')
+            ->where('city', '<>', '')
+            ->distinct()
+            ->pluck('city');
+
+        foreach ($canonicalCities as $canonicalCity) {
+            if ($normalized === $this->normalize($canonicalCity)) {
+                return trim($canonicalCity);
+            }
+        }
 
         foreach (self::VERIFIED_CITY_ALIASES as $canonicalCity => $aliases) {
             foreach ($aliases as $alias) {
@@ -23,6 +40,25 @@ class PublicCityResolver
                     return $canonicalCity;
                 }
             }
+        }
+
+        return $candidate;
+    }
+
+    private function stripCityQualifier(string $city): string
+    {
+        $prefixPatterns = [
+            '/^(?:(?:في|ب|إلى|الى)\s+)?(?:ال)?مدينة\s+/u',
+            '/^(?:(?:في|ب)\s+)?(?:ال)?مدينه\s+/u',
+            '/^(?:(?:dans|à|de)\s+)?la\s+ville\s+de\s+/iu',
+            '/^(?:(?:dans|à|de)\s+)?ville\s+de\s+/iu',
+            '/^(?:(?:in|at|from)\s+)?(?:the\s+)?city\s+of\s+/iu',
+            '/^(?:في|ب|إلى|الى)\s+/u',
+            '/^(?:in|at|from|à|au|aux|en|dans)\s+/iu',
+        ];
+
+        foreach ($prefixPatterns as $pattern) {
+            $city = preg_replace($pattern, '', $city, limit: 1) ?? $city;
         }
 
         return trim($city);

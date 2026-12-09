@@ -34,6 +34,8 @@ class PublicRealEstateAssistantTest extends TestCase
             'Use clear, natural, professional, and welcoming language without mixing languages unnecessarily',
             'When a visitor challenges a previous availability or location answer, run a fresh relevant SQL search',
             'zero results for one property type does not mean there are no properties or projects in the city',
+            'alternative_types_search', 'Never present alternative property types as matching the',
+            'returned CRM `property_type` values',
             'Never claim the CRM changed over time without historical evidence',
 
             'SearchPublishedProjects', 'SearchPublishedPhases', 'SearchPublicKnowledge',

@@ -87,7 +87,7 @@ class PublicProjectSearchServiceTest extends TestCase
     {
         $cities = [
             'Casablanca' => ['Casablanca', 'Casa', 'الدار البيضاء'],
-            'Marrakech' => ['Marrakech', 'Marrakesh', 'مراكش'],
+            'Marrakech' => ['Marrakech', 'Marrakesh', 'مراكش', 'مراكشة', 'مدينة مراكش'],
             'Tanger' => ['Tanger', 'Tangier', 'طنجة'],
         ];
 

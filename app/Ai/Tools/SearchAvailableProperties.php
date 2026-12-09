@@ -17,6 +17,8 @@ class SearchAvailableProperties implements Tool
             .'Use it for verified property prices, location, type, surface, rooms, bathrooms, balcony, '
             .'terrace and other registered characteristics. Use exact reference/project/city filters for exact matches. '
             .'Common Arabic, French, and English apartment/house type names are normalized to CRM types. '
+            .'If a requested type has no matches, one separate search without the type may return alternatives; '
+            .'these do not match the requested type. '
             .'Returns public details and a public page link when safely resolvable.';
     }
 
@@ -45,8 +47,7 @@ class SearchAvailableProperties implements Tool
     {
         try {
             $service = app(PublicPropertySearchService::class);
-            $criteria = $service->validateCriteria($request->all());
-            $properties = $service->search($criteria);
+            $result = $service->searchWithTypeFallback($request->all());
         } catch (ValidationException $exception) {
             return $this->encode([
                 'error' => 'invalid_criteria',
@@ -54,14 +55,11 @@ class SearchAvailableProperties implements Tool
                 'criteria' => [],
                 'result_count' => 0,
                 'properties' => [],
+                'alternative_types_search' => null,
             ]);
         }
 
-        return $this->encode([
-            'criteria' => $criteria,
-            'result_count' => count($properties),
-            'properties' => $properties,
-        ]);
+        return $this->encode($result);
     }
 
     /** @param array<string, mixed> $data */

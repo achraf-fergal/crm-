@@ -235,6 +235,42 @@ class PublicPropertySearchService
             ->all();
     }
 
+    /**
+     * Search for a requested property type, then run one bounded alternative
+     * search without that type only when the typed search has no matches.
+     * Alternatives are kept separate from the requested results.
+     *
+     * @param  array<string, mixed>  $criteria
+     * @return array<string, mixed>
+     *
+     * @throws ValidationException
+     */
+    public function searchWithTypeFallback(array $criteria = []): array
+    {
+        $criteria = $this->validateCriteria($criteria);
+        $properties = $this->search($criteria);
+        $alternativeTypesSearch = null;
+
+        if (filled($criteria['property_type'] ?? null) && $properties === []) {
+            $alternativeCriteria = $criteria;
+            unset($alternativeCriteria['property_type']);
+
+            $alternatives = $this->search($alternativeCriteria);
+            $alternativeTypesSearch = [
+                'criteria' => $alternativeCriteria,
+                'result_count' => count($alternatives),
+                'properties' => $alternatives,
+            ];
+        }
+
+        return [
+            'criteria' => $criteria,
+            'result_count' => count($properties),
+            'properties' => $properties,
+            'alternative_types_search' => $alternativeTypesSearch,
+        ];
+    }
+
     /** @param array<string, mixed> $criteria
      * @return array<string, mixed>
      */

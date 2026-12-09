@@ -8,6 +8,7 @@ use App\Models\Project;
 use App\Models\Property;
 use App\Models\PropertyStatus;
 use App\Models\PropertyType;
+use App\Services\Chatbot\PublicCityResolver;
 use App\Services\Chatbot\PublicPropertySearchService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Validation\ValidationException;
@@ -77,6 +78,104 @@ class PublicPropertySearchServiceTest extends TestCase
         ]);
 
         $this->assertSame([$match->reference], array_column($results, 'reference'));
+    }
+
+    public function test_marrakech_searches_distinguish_city_aliases_and_property_types(): void
+    {
+        $apartment = $this->property(['city' => 'Marrakech']);
+        $house = $this->property(['city' => 'Marrakech', 'type' => 'Maison']);
+        $otherCity = $this->property(['city' => 'Casablanca']);
+        $service = app(PublicPropertySearchService::class);
+
+        $allReferences = array_column($service->search(['exact_city' => 'Marrakech']), 'reference');
+
+        foreach ([
+            'Marrakech', 'Marrakesh', 'مراكش', 'مراكشة',
+            'مدينة مراكش', 'مدينة مراكشة',
+        ] as $city) {
+            $this->assertSame(
+                $allReferences,
+                array_column($service->search(['exact_city' => $city]), 'reference'),
+                "City alias [{$city}] should resolve to the same Marrakech records.",
+            );
+        }
+
+        foreach (['Maison', 'house', 'منازل'] as $type) {
+            $this->assertSame(
+                [$house->reference],
+                array_column($service->search(['exact_city' => 'Marrakech', 'property_type' => $type]), 'reference'),
+            );
+        }
+
+        foreach (['Appartement', 'apartment', 'شقق'] as $type) {
+            $this->assertSame(
+                [$apartment->reference],
+                array_column($service->search(['exact_city' => 'Marrakech', 'property_type' => $type]), 'reference'),
+            );
+        }
+
+        $this->assertNotContains($otherCity->reference, $allReferences);
+    }
+
+    public function test_city_qualifiers_resolve_against_any_published_crm_city(): void
+    {
+        $rabatProperty = $this->property(['city' => 'Rabat']);
+        $service = app(PublicPropertySearchService::class);
+        $expected = [$rabatProperty->reference];
+
+        foreach ([
+            'Rabat',
+            'مدينة Rabat',
+            'في مدينة Rabat',
+            'ville de Rabat',
+            'dans la ville de Rabat',
+            'city of Rabat',
+            'in the city of Rabat',
+        ] as $city) {
+            $this->assertSame(
+                $expected,
+                array_column($service->search(['exact_city' => $city]), 'reference'),
+                "City phrase [{$city}] should resolve to the published CRM city.",
+            );
+        }
+
+        $this->assertSame('Unknown City', app(PublicCityResolver::class)
+            ->resolve('the city of Unknown City'));
+    }
+
+    public function test_type_fallback_returns_other_types_separately_and_preserves_city_filter(): void
+    {
+        $house = $this->property(['city' => 'Marrakech', 'type' => 'Maison']);
+        $this->property(['city' => 'Marrakech']);
+        $this->property(['city' => 'Casablanca']);
+        $service = app(PublicPropertySearchService::class);
+
+        $result = $service->searchWithTypeFallback([
+            'exact_city' => 'Marrakech',
+            'property_type' => 'Villa',
+        ]);
+
+        $this->assertSame(0, $result['result_count']);
+        $this->assertSame([], $result['properties']);
+        $this->assertSame('Villa', $result['criteria']['property_type']);
+        $this->assertSame(['exact_city' => 'Marrakech'], $result['alternative_types_search']['criteria']);
+        $this->assertSame(2, $result['alternative_types_search']['result_count']);
+        $this->assertEqualsCanonicalizing(
+            ['Appartement', 'Maison'],
+            array_column($result['alternative_types_search']['properties'], 'property_type'),
+        );
+        $this->assertContains(
+            $house->reference,
+            array_column($result['alternative_types_search']['properties'], 'reference'),
+        );
+
+        $emptyCity = $service->searchWithTypeFallback([
+            'exact_city' => 'Marrakech Nord',
+            'property_type' => 'Maison',
+        ]);
+        $this->assertSame(0, $emptyCity['result_count']);
+        $this->assertSame(0, $emptyCity['alternative_types_search']['result_count']);
+        $this->assertSame([], $emptyCity['alternative_types_search']['properties']);
     }
 
     public function test_verified_multilingual_property_type_aliases_return_the_same_results(): void
@@ -154,7 +253,7 @@ class PublicPropertySearchServiceTest extends TestCase
     {
         $cities = [
             'Casablanca' => ['Casablanca', 'Casa', 'الدار البيضاء'],
-            'Marrakech' => ['Marrakech', 'Marrakesh', 'مراكش'],
+            'Marrakech' => ['Marrakech', 'Marrakesh', 'مراكش', 'مراكشة', 'مدينة مراكش'],
             'Tanger' => ['Tanger', 'Tangier', 'طنجة'],
         ];
 
@@ -343,6 +442,25 @@ class PublicPropertySearchServiceTest extends TestCase
         $this->assertSame(0, $invalid['result_count']);
         $this->assertSame(0, $empty['result_count']);
         $this->assertSame([], $empty['properties']);
+    }
+
+    public function test_ai_tool_keeps_empty_requested_type_and_available_alternatives_separate(): void
+    {
+        $this->property(['city' => 'Marrakech', 'type' => 'Maison']);
+
+        $payload = json_decode((string) (new SearchAvailableProperties)->handle(new Request([
+            'exact_city' => 'مدينة مراكش',
+            'property_type' => 'Appartement',
+        ])), true, flags: JSON_THROW_ON_ERROR);
+
+        $this->assertSame(0, $payload['result_count']);
+        $this->assertSame([], $payload['properties']);
+        $this->assertSame('Appartement', $payload['criteria']['property_type']);
+        $this->assertSame(1, $payload['alternative_types_search']['result_count']);
+        $this->assertSame(
+            ['Maison'],
+            array_column($payload['alternative_types_search']['properties'], 'property_type'),
+        );
     }
 
     private function property(array $overrides = []): Property
