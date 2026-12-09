@@ -16,6 +16,7 @@ class SearchAvailableProperties implements Tool
         return 'Search the CRM for properties that are publicly published and currently available. '
             .'Use it for verified property prices, location, type, surface, rooms, bathrooms, balcony, '
             .'terrace and other registered characteristics. Use exact reference/project/city filters for exact matches. '
+            .'Common Arabic, French, and English apartment/house type names are normalized to CRM types. '
             .'Returns public details and a public page link when safely resolvable.';
     }
 
@@ -27,7 +28,7 @@ class SearchAvailableProperties implements Tool
             'project_reference' => $schema->string()->description('Match the associated project reference exactly.'),
             'exact_city' => $schema->string()->description('Match the associated project city exactly.'),
             'city' => $schema->string()->description('Partial text match against the associated project city.'),
-            'property_type' => $schema->string()->description('Property type name, such as Appartement or Maison.'),
+            'property_type' => $schema->string()->description('Property type in Arabic, French, or English; apartment/flat and house aliases are normalized to CRM types.'),
             'min_price' => $schema->number()->min(0)->description('Minimum listed price, inclusive.'),
             'max_price' => $schema->number()->min(0)->description('Maximum listed price, inclusive.'),
             'min_surface' => $schema->number()->min(0)->description('Minimum habitable surface in square metres, inclusive.'),

@@ -32,6 +32,9 @@ class PublicRealEstateAssistantTest extends TestCase
         foreach ([
             'The latest visitor message determines the current answer language', 'regardless of older conversation history or retrieved CRM content', 'unless the visitor explicitly asks for another language',
             'Use clear, natural, professional, and welcoming language without mixing languages unnecessarily',
+            'When a visitor challenges a previous availability or location answer, run a fresh relevant SQL search',
+            'zero results for one property type does not mean there are no properties or projects in the city',
+            'Never claim the CRM changed over time without historical evidence',
 
             'SearchPublishedProjects', 'SearchPublishedPhases', 'SearchPublicKnowledge',
             'Use the existing SQL CRM tools for price', 'availability', 'mixed descriptive and exact requests',

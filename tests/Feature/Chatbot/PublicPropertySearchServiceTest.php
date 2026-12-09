@@ -79,6 +79,40 @@ class PublicPropertySearchServiceTest extends TestCase
         $this->assertSame([$match->reference], array_column($results, 'reference'));
     }
 
+    public function test_verified_multilingual_property_type_aliases_return_the_same_results(): void
+    {
+        $house = $this->property(['city' => 'Marrakech', 'type' => 'Maison']);
+        $apartment = $this->property(['city' => 'Marrakech']);
+        $service = app(PublicPropertySearchService::class);
+
+        foreach ([
+            'Maison', 'house', 'houses', 'home', 'homes',
+            "\u{0645}\u{0646}\u{0632}\u{0644}", "\u{0645}\u{0646}\u{0627}\u{0632}\u{0644}",
+        ] as $alias) {
+            $this->assertSame(
+                [$house->reference],
+                array_column($service->search(['exact_city' => 'Marrakech', 'property_type' => $alias]), 'reference'),
+                "House alias [{$alias}] should resolve to Maison.",
+            );
+        }
+
+        foreach ([
+            'Appartement', 'apartment', 'apartments', 'flat', 'appartment', 'appartemnt',
+            "\u{0634}\u{0642}\u{0629}", "\u{0634}\u{0642}\u{0642}",
+        ] as $alias) {
+            $this->assertSame(
+                [$apartment->reference],
+                array_column($service->search(['exact_city' => 'Marrakech', 'property_type' => $alias]), 'reference'),
+                "Apartment alias [{$alias}] should resolve to Appartement.",
+            );
+        }
+
+        $this->assertSame([], $service->search([
+            'exact_city' => 'Marrakech',
+            'property_type' => 'townhouse',
+        ]));
+    }
+
     public function test_exact_reference_project_and_city_filters_do_not_match_similar_values(): void
     {
         $exact = $this->property([

@@ -70,7 +70,7 @@ class PublicPropertySearchService
         }
 
         if (filled($criteria['property_type'] ?? null)) {
-            $type = trim($criteria['property_type']);
+            $type = app(PublicPropertyTypeResolver::class)->resolve($criteria['property_type']);
             $query->whereHas('propertyType', fn (Builder $propertyType) => $propertyType->where('name', 'like', '%'.$type.'%'));
         }
 
