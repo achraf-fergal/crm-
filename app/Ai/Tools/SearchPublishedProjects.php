@@ -25,7 +25,7 @@ class SearchPublishedProjects implements Tool
             'city' => $schema->string()->description('Partial text match against the project city.'),
             'reference' => $schema->string()->description('Partial text match against project references.'),
             'exact_reference' => $schema->string()->description('Match a project reference exactly.'),
-            'exact_city' => $schema->string()->description('Match a project city exactly.'),
+            'exact_city' => $schema->string()->description('Use the canonical city spelling from the live CRM vocabulary in the assistant instructions; translate the visitor meaning across Arabic, Darija, French, English, typos, or transliteration before exact matching.'),
             'limit' => $schema->integer()->min(1)->max(5)->description('Maximum number of projects to return (1 to 5).'),
         ];
     }

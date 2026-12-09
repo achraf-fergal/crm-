@@ -24,7 +24,7 @@ class SearchPublishedPhases implements Tool
             'search' => $schema->string()->description('Search phase name, reference or description, and parent project name/reference/city.'),
             'exact_reference' => $schema->string()->description('Match a phase reference exactly.'),
             'project_reference' => $schema->string()->description('Match the parent project reference exactly.'),
-            'exact_city' => $schema->string()->description('Match the parent project city exactly.'),
+            'exact_city' => $schema->string()->description('Use the canonical city spelling from the live CRM vocabulary in the assistant instructions; translate the visitor meaning across Arabic, Darija, French, English, typos, or transliteration before exact matching.'),
             'city' => $schema->string()->description('Partial text match against the parent project city.'),
             'limit' => $schema->integer()->min(1)->max(5)->description('Maximum number of phases to return (1 to 5).'),
         ];

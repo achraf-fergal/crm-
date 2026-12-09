@@ -6,6 +6,7 @@ use App\Ai\Agents\PublicRealEstateAssistant;
 use App\Exceptions\Chatbot\AgentStepLimitExceeded;
 use App\Http\Controllers\Controller;
 use App\Services\Chatbot\ChatbotTurnDiagnostics;
+use App\Services\Chatbot\ChatbotLanguageResolver;
 use GuzzleHttp\Exception\ConnectException;
 use Illuminate\Http\Client\RequestException as HttpRequestException;
 use Illuminate\Http\JsonResponse;
@@ -87,7 +88,11 @@ class ChatbotController extends Controller
         try {
             // The agent reads session history. Save the current user turn only after
             // prompt() so it is included once, as the current prompt, not twice.
-            $agentResponse = (new PublicRealEstateAssistant)->prompt(
+            $assistant = (new PublicRealEstateAssistant)->withCurrentTurnLanguage(
+                app(ChatbotLanguageResolver::class)->resolve($message),
+            );
+
+            $agentResponse = $assistant->prompt(
                 $message,
                 provider: $provider,
                 model: trim($model),
