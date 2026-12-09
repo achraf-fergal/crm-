@@ -70,6 +70,9 @@ class PublicChatbotWidgetTest extends TestCase
         $this->assertStringContainsString('function setBusy(busy, statusMessage = \'\')', $script);
         $this->assertStringContainsString('Réinitialisation de la conversation…', $script);
         $this->assertStringContainsString('paragraph.textContent = content', $script);
+        $this->assertStringContainsString('function renderAssistantContent(container, content)', $script);
+        $this->assertStringContainsString("document.createElement(heading ? 'h3' : 'p')", $script);
+        $this->assertStringContainsString("link.rel = 'noopener noreferrer'", $script);
         $this->assertStringContainsString("paragraph.setAttribute('dir', 'auto')", $script);
         $this->assertStringNotContainsString('.innerHTML', $script);
 

@@ -5,7 +5,7 @@ return [
         'provider' => env('CHATBOT_AI_PROVIDER', 'gemini'),
         'model' => env('CHATBOT_AI_MODEL'),
         'request_timeout_seconds' => (int) env('CHATBOT_AI_REQUEST_TIMEOUT_SECONDS', 30),
-        'max_steps' => (int) env('CHATBOT_AI_MAX_STEPS', 3),
+        'max_steps' => (int) env('CHATBOT_AI_MAX_STEPS', 4),
     ],
 
     'execution' => [

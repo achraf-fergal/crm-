@@ -18,14 +18,60 @@ if (chatbot) {
         transcript.scrollTop = transcript.scrollHeight;
     }
 
+    function appendAssistantInline(parent, text) {
+        const pattern = /\*\*(.+?)\*\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<]+)/g;
+        let cursor = 0;
+
+        for (const match of text.matchAll(pattern)) {
+            const start = match.index ?? 0;
+            parent.append(document.createTextNode(text.slice(cursor, start)));
+
+            if (match[1] !== undefined) {
+                const strong = document.createElement('strong');
+                strong.textContent = match[1];
+                parent.append(strong);
+            } else {
+                const rawUrl = match[3] ?? match[4];
+                const punctuation = rawUrl.match(/[.,!?;:]+$/)?.[0] ?? '';
+                const url = rawUrl.slice(0, rawUrl.length - punctuation.length);
+                const link = document.createElement('a');
+                link.href = url;
+                link.textContent = match[2] ?? url;
+                link.target = '_blank';
+                link.rel = 'noopener noreferrer';
+                parent.append(link, document.createTextNode(punctuation));
+            }
+
+            cursor = start + match[0].length;
+        }
+
+        parent.append(document.createTextNode(text.slice(cursor)));
+    }
+
+    function renderAssistantContent(container, content) {
+        content.split(/\r?\n/).forEach((line) => {
+            if (!line.trim()) return;
+
+            const heading = line.match(/^\s{0,3}#{1,3}\s+(.+)$/);
+            const block = document.createElement(heading ? 'h3' : 'p');
+            block.setAttribute('dir', 'auto');
+            appendAssistantInline(block, heading ? heading[1] : line);
+            container.append(block);
+        });
+    }
+
     function addMessage(role, content) {
         const message = document.createElement('div');
         message.className = `public-chatbot__message public-chatbot__message--${role}`;
 
-        const paragraph = document.createElement('p');
-        paragraph.setAttribute('dir', 'auto');
-        paragraph.textContent = content;
-        message.append(paragraph);
+        if (role === 'assistant') {
+            renderAssistantContent(message, content);
+        } else {
+            const paragraph = document.createElement('p');
+            paragraph.setAttribute('dir', 'auto');
+            paragraph.textContent = content;
+            message.append(paragraph);
+        }
         transcript.append(message);
         scrollToLatest();
     }
