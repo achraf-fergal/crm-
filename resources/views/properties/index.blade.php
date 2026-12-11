@@ -575,6 +575,14 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fermer"></button>
             </div>
             <div class="modal-body">
+                  <div class="mb-3">
+                      <label for="properties-import-mode" class="form-label">Mode</label>
+                      <select name="mode" id="properties-import-mode" class="form-select" required>
+                          <option value="create">Créer de nouveaux biens</option>
+                          <option value="update">Mettre à jour les biens correspondants</option>
+                      </select>
+                      <div class="form-text">Le mode mise à jour identifie un bien par référence et tranche. Le statut et la publication restent inchangés.</div>
+                  </div>
                 <p class="small text-muted">
                     Formats acceptés : XLSX, XLS et CSV. Le modèle standard reste disponible ci-dessous.
                     Les fichiers d’appartements avec les colonnes ID, IMMEBLE, APP, ETAGE, TYPE, SUR_APP, SUR_TER, SUR_CAD, T360, ID GESIMO, D2 et D3 sont aussi reconnus avec leurs variantes.<br>
@@ -617,6 +625,22 @@
                     <li>{{ $error }}</li>
                 @endforeach
             </ul>
+        </div>
+    </div>
+</div>
+@endif
+
+@if(session('pending_attribute_summary'))
+<div class="toast-container position-fixed bottom-0 end-0 p-3" style="z-index:1090">
+    <div class="toast show" role="status" aria-live="polite">
+        <div class="toast-header"><strong class="me-auto">Colonnes en attente de validation</strong></div>
+        <div class="toast-body">
+            @foreach(session('pending_attribute_summary') as $pending)
+                <div class="mb-2"><strong>{{ $pending['column_name'] }}</strong> · {{ $pending['row_count'] }} ligne(s)<br>
+                    <small>Exemples : {{ implode(', ', $pending['sample_values']) ?: 'aucune valeur' }}</small></div>
+            @endforeach
+            <p>Le fichier n’a pas été importé. Approuvez les définitions puis réimportez-le en mode création.</p>
+            <a href="{{ route('property-attributes.index') }}">Examiner les définitions</a>
         </div>
     </div>
 </div>

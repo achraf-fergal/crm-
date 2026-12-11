@@ -432,6 +432,36 @@
     Paramètres spécifiques
 </h5>
 
+@if(isset($propertyAttributes) && $propertyAttributes->isNotEmpty())
+    <div class="row" id="approved-property-attributes">
+        @foreach($propertyAttributes as $attribute)
+            @php
+                $applicableTypes = $attribute->propertyTypes->pluck('id')->all();
+                $attributeValue = old('attributes.'.$attribute->column_key, $currentAttributeValues[$attribute->column_key] ?? '');
+            @endphp
+            <div class="col-md-6 mb-3 approved-attribute" data-property-types="{{ json_encode($applicableTypes) }}">
+                <label class="form-label fw-semibold" for="attribute-{{ $attribute->id }}">{{ $attribute->column_name }}</label>
+                @if($attribute->data_type === 'boolean')
+                    <select class="form-select" id="attribute-{{ $attribute->id }}" name="attributes[{{ $attribute->column_key }}]">
+                        <option value="">—</option>
+                        <option value="1" @selected((string) $attributeValue === '1')>Oui</option>
+                        <option value="0" @selected((string) $attributeValue === '0')>Non</option>
+                    </select>
+                @elseif($attribute->data_type === 'select')
+                    <select class="form-select" id="attribute-{{ $attribute->id }}" name="attributes[{{ $attribute->column_key }}]">
+                        <option value="">—</option>
+                        @foreach($attribute->options->where('is_active', true) as $option)
+                            <option value="{{ $option->option_value }}" @selected((string) $attributeValue === $option->option_value)>{{ $option->option_label }}</option>
+                        @endforeach
+                    </select>
+                @else
+                    <input class="form-control" id="attribute-{{ $attribute->id }}" name="attributes[{{ $attribute->column_key }}]" value="{{ $attributeValue }}" type="{{ in_array($attribute->data_type, ['integer', 'decimal'], true) ? 'number' : 'text' }}" @if($attribute->data_type === 'decimal') step="any" @elseif($attribute->data_type === 'integer') step="1" @endif>
+                @endif
+            </div>
+        @endforeach
+    </div>
+@endif
+
 <div
     id="dynamic-fields"
     data-property-types="{{ json_encode(
@@ -559,6 +589,11 @@ function renderFields(typeId)
 select.addEventListener('change',function(){
 
     renderFields(this.value);
+    document.querySelectorAll('.approved-attribute').forEach(function (field) {
+        const applicable = JSON.parse(field.dataset.propertyTypes || '[]');
+        field.hidden = applicable.length > 0 && !applicable.map(String).includes(String(select.value));
+        field.querySelectorAll('input, select, textarea').forEach(input => input.disabled = field.hidden);
+    });
 
 });
 
@@ -566,6 +601,11 @@ select.addEventListener('change',function(){
 if(select.value){
 
     renderFields(select.value);
+    document.querySelectorAll('.approved-attribute').forEach(function (field) {
+        const applicable = JSON.parse(field.dataset.propertyTypes || '[]');
+        field.hidden = applicable.length > 0 && !applicable.map(String).includes(String(select.value));
+        field.querySelectorAll('input, select, textarea').forEach(input => input.disabled = field.hidden);
+    });
 
 }
 

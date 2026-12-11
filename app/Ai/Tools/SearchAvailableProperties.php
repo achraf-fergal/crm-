@@ -39,6 +39,11 @@ class SearchAvailableProperties implements Tool
             'bathrooms' => $schema->integer()->min(0)->max(20)->description('Exact bathroom count from the CRM field “Nombre de salles de bain”.'),
             'balcony' => $schema->boolean()->description('Whether the CRM field “Balcon” is true or false.'),
             'min_terrace_surface' => $schema->number()->min(0)->description('Minimum terrace surface in square metres.'),
+            'attribute_filters' => $schema->array()->items($schema->object([
+                'code' => $schema->string()->description('Stable attribute column_key supplied by the assistant definition list.'),
+                'operator' => $schema->string()->description('Permitted operator for that attribute type.'),
+                'value' => $schema->union(['string', 'number', 'boolean'])->description('Exact value; the CRM validates and converts it by attribute type.'),
+            ]))->description('Optional exact SQL filters for approved public attributes. Never invent keys.'),
             'limit' => $schema->integer()->min(1)->max(5)->description('Maximum number of results to return (1 to 5).'),
         ];
     }

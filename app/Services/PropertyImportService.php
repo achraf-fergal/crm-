@@ -2,14 +2,16 @@
 
 namespace App\Services;
 
+use App\Support\AttributeHeadingNormalizer;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
-use PhpOffice\PhpSpreadsheet\RichText\RichText;
-use PhpOffice\PhpSpreadsheet\Reader\Csv as CsvReader;
 use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Reader\Csv as CsvReader;
+use PhpOffice\PhpSpreadsheet\RichText\RichText;
+use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use Throwable;
 
 class PropertyImportService
@@ -85,13 +87,29 @@ class PropertyImportService
 
             $headerRow = null;
             $headerColumns = [];
+            $unknownColumns = [];
+            $sourceHeaders = [];
             $bestScore = 0;
+            $attributeValueService = app(PropertyAttributeValueService::class);
             foreach ($candidateRows as $rowNumber) {
                 $mapped = [];
+                $unknown = [];
+                $sources = [];
                 foreach ($rows[$rowNumber] as $columnIndex => $cell) {
-                    $canonical = $this->canonicalHeader($this->cellText($cell, true));
+                    $label = $this->cellText($cell, true);
+                    if ($label === '') {
+                        continue;
+                    }
+                    $canonical = $this->canonicalHeader($label);
+                    if ($canonical === null) {
+                        $canonical = $attributeValueService->resolve($label)?->column_key;
+                    }
                     if ($canonical !== null) {
                         $mapped[$canonical][] = $columnIndex;
+                        $sources[$canonical] = $label;
+                    } else {
+                        $unknown['_unknown_'.$columnIndex] = $columnIndex;
+                        $sources['_unknown_'.$columnIndex] = $label;
                     }
                 }
 
@@ -100,6 +118,8 @@ class PropertyImportService
                     $bestScore = $score;
                     $headerRow = $rowNumber;
                     $headerColumns = $mapped;
+                    $unknownColumns = $unknown;
+                    $sourceHeaders = $sources;
                 }
             }
 
@@ -108,6 +128,19 @@ class PropertyImportService
             }
 
             $errors = [];
+            $normalizedHeadings = [];
+            foreach ($rows[$headerRow] as $columnIndex => $cell) {
+                $label = $this->cellText($cell, true);
+                if ($label === '') {
+                    continue;
+                }
+                $normalized = $this->normalizeMatch($label);
+                if (isset($normalizedHeadings[$normalized])) {
+                    $errors[] = "En-têtes dupliqués après normalisation : « {$normalizedHeadings[$normalized]} » et « {$label} ».";
+                } else {
+                    $normalizedHeadings[$normalized] = $label;
+                }
+            }
             foreach ($headerColumns as $header => $columns) {
                 if (count($columns) > 1) {
                     $errors[] = "En-tête dupliqué : plusieurs colonnes correspondent à « {$header} ».";
@@ -132,6 +165,9 @@ class PropertyImportService
             foreach ($headerColumns as $header => $indexes) {
                 $columns[$header] = $indexes[0];
             }
+            foreach ($unknownColumns as $key => $columnIndex) {
+                $columns[$key] = $columnIndex;
+            }
 
             $records = [];
             foreach ($rows as $rowNumber => $cells) {
@@ -142,7 +178,9 @@ class PropertyImportService
                 $record = ['_row_number' => (int) $rowNumber];
                 foreach ($columns as $header => $columnIndex) {
                     $cell = $cells[$columnIndex] ?? null;
-                    $record[$header] = $this->cellValue($cell, $header);
+                    $record[$header] = str_starts_with($header, '_unknown_')
+                        ? $this->normalizeText($this->cellText($cell, false))
+                        : $this->cellValue($cell, $header);
                 }
 
                 $hasImportableValue = false;
@@ -162,7 +200,15 @@ class PropertyImportService
                 return $this->failure('Aucune ligne de bien n’a été trouvée après les en-têtes.');
             }
 
-            return ['records' => $records, 'errors' => [], 'schema' => $isMaquetteSheet ? 'maquette' : 'standard'];
+            $unknownHeaders = array_intersect_key($sourceHeaders, $unknownColumns);
+
+            return [
+                'records' => $records,
+                'errors' => [],
+                'schema' => $isMaquetteSheet ? 'maquette' : 'standard',
+                'source_headers' => $sourceHeaders,
+                'unknown_headers' => $unknownHeaders,
+            ];
         } catch (Throwable $exception) {
             Log::warning('Unable to read property import workbook.', [
                 'exception_class' => $exception::class,
@@ -186,11 +232,7 @@ class PropertyImportService
 
     public function normalizeMatch(mixed $value): string
     {
-        $text = $this->normalizeText($value) ?? '';
-        $text = Str::lower(Str::ascii($text));
-        $text = preg_replace('/[^a-z0-9]+/u', ' ', $text) ?? $text;
-
-        return trim(preg_replace('/\s+/u', ' ', $text) ?? $text);
+        return AttributeHeadingNormalizer::normalize($this->normalizeText($value) ?? '');
     }
 
     public function normalizeNumber(mixed $value): ?float
@@ -239,7 +281,7 @@ class PropertyImportService
     }
 
     /** @return array<int, array<int, array{raw: mixed, calculated: mixed, formatted: string, type: string}>> */
-    private function readNonEmptyCells(\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet $sheet): array
+    private function readNonEmptyCells(Worksheet $sheet): array
     {
         $rows = [];
         foreach ($sheet->getCellCollection()->getCoordinates() as $coordinate) {
@@ -250,7 +292,8 @@ class PropertyImportService
                 : $raw;
             $formatted = $cell->getFormattedValue();
 
-            if ($this->normalizeText($raw) === null && $this->normalizeText($formatted) === null) {
+            $isBooleanCell = $cell->getDataType() === DataType::TYPE_BOOL && is_bool($raw);
+            if (! $isBooleanCell && $this->normalizeText($raw) === null && $this->normalizeText($formatted) === null) {
                 continue;
             }
 
@@ -301,6 +344,10 @@ class PropertyImportService
 
         if ($value instanceof RichText) {
             $value = $value->getPlainText();
+        }
+
+        if (is_bool($value)) {
+            return $value;
         }
 
         if (in_array($header, ['surface', 'price', 'surface_habitable', 'surface_terrasse', 'surface_cadastrale', 'floor'], true)) {

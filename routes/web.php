@@ -540,6 +540,9 @@ Route::middleware(['auth', 'account.active', 'mfa', 'maintenance'])->group(funct
     Route::patch('/properties/{property}/status', [PropertyController::class, 'updateStatus'])
         ->name('properties.status.update');
     Route::resource('properties', PropertyController::class);
+    Route::get('/property-attributes', [\App\Http\Controllers\PropertyAttributeController::class, 'index'])->name('property-attributes.index');
+    Route::patch('/property-attributes/{propertyAttribute}/approve', [\App\Http\Controllers\PropertyAttributeController::class, 'approve'])->name('property-attributes.approve');
+    Route::patch('/property-attributes/{propertyAttribute}/disable', [\App\Http\Controllers\PropertyAttributeController::class, 'disable'])->name('property-attributes.disable');
     Route::get('/properties/export/{format}', [PropertyController::class, 'export'])
         ->where('format', 'csv|xlsx')
         ->name('properties.export');

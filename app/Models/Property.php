@@ -90,6 +90,11 @@ class Property extends Model
         return $this->hasMany(PropertyImage::class)->orderBy('sort_order');
     }
 
+    public function attributeValues(): HasMany
+    {
+        return $this->hasMany(PropertyAttributeValue::class);
+    }
+
     public function coverImage()
     {
         return $this->hasOne(PropertyImage::class)->where('is_cover', true);

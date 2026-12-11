@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Phase;
 use App\Models\Property;
+use App\Models\PropertyAttribute;
 use App\Models\PropertyImage;
 use App\Models\PropertyStatus;
 use App\Models\PropertyType;
@@ -128,6 +129,37 @@ class PropertyControllerTest extends TestCase
 
         $this->assertDatabaseHas('audit_logs', [
             'action' => 'property_created',
+        ]);
+    }
+
+    public function test_manual_property_creation_uses_the_typed_attribute_value_service(): void
+    {
+        $this->actingAsSuperAdmin();
+        $phase = Phase::factory()->create();
+        $propertyType = PropertyType::factory()->create();
+        $status = PropertyStatus::factory()->available()->create();
+        PropertyAttribute::create([
+            'column_key' => 'near_sea', 'column_name' => 'Near sea', 'description' => 'Distance to the sea.',
+            'aliases' => ['Près de la mer'], 'data_type' => 'boolean', 'is_active' => true,
+            'is_filterable' => true, 'is_semantic' => false, 'is_chatbot_visible' => true, 'status' => 'approved',
+        ]);
+
+        $this->post(route('properties.store'), [
+            'phase_id' => $phase->id,
+            'property_type_id' => $propertyType->id,
+            'property_status_id' => $status->id,
+            'reference' => 'PROP-ATTRIBUTE-001',
+            'title' => 'Bien avec attribut',
+            'surface' => 80,
+            'price' => 400000,
+            'attributes' => ['near_sea' => '0'],
+        ])->assertRedirect(route('properties.index'));
+
+        $property = Property::where('reference', 'PROP-ATTRIBUTE-001')->firstOrFail();
+        $this->assertDatabaseHas('property_attribute_values', [
+            'property_id' => $property->id,
+            'attribute_key' => 'near_sea',
+            'value_boolean' => 0,
         ]);
     }
 

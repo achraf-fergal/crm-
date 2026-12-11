@@ -7,11 +7,15 @@ use App\Ai\Tools\SearchAvailableProperties;
 use App\Ai\Tools\SearchPublicKnowledge;
 use App\Ai\Tools\SearchPublishedPhases;
 use App\Ai\Tools\SearchPublishedProjects;
+use App\Models\PropertyAttribute;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Ai\Contracts\Tool;
 use Tests\TestCase;
 
 class PublicRealEstateAssistantTest extends TestCase
 {
+    use RefreshDatabase;
+
     public function test_agent_registers_approved_read_only_crm_tools(): void
     {
         $tools = iterator_to_array((new PublicRealEstateAssistant)->tools());
@@ -61,6 +65,23 @@ class PublicRealEstateAssistantTest extends TestCase
         $this->assertStringNotContainsString('Réponds toujours en français', $instructions);
         $this->assertSame(1, substr_count($instructions, 'The latest visitor message determines the current answer language'));
         $this->assertStringNotContainsString("LANGUE\n", $instructions);
+    }
+
+    public function test_agent_receives_approved_attribute_meanings_and_filter_operations(): void
+    {
+        PropertyAttribute::create([
+            'column_key' => 'near_sea', 'column_name' => 'Near the sea',
+            'description' => 'A short walk from the coastline.', 'aliases' => ['près de la mer', 'بالقرب من البحر'],
+            'data_type' => 'boolean', 'is_active' => true, 'is_filterable' => true,
+            'is_semantic' => true, 'is_chatbot_visible' => true, 'status' => 'approved',
+        ]);
+
+        $instructions = (string) (new PublicRealEstateAssistant)->instructions();
+
+        $this->assertStringContainsString('near_sea', $instructions);
+        $this->assertStringContainsString('A short walk from the coastline.', $instructions);
+        $this->assertStringContainsString('près de la mer', $instructions);
+        $this->assertStringContainsString('"permitted_filter_operations":["equals"]', $instructions);
     }
 
     public function test_agent_can_be_exercised_with_the_sdk_fake_without_provider_calls(): void

@@ -3,6 +3,8 @@
 namespace App\Services\Chatbot;
 
 use App\Models\Property;
+use App\Models\PropertyAttribute;
+use App\Services\PropertyAttributeValueService;
 use App\Support\BooleanValueParser;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Validator;
@@ -42,6 +44,7 @@ class PublicPropertySearchService
                 'phase.project:id,reference,label,address,city',
                 'propertyType:id,name',
                 'maquetteApiConnection:id,public_id',
+                'attributeValues.attribute.propertyTypes:id',
             ])
             ->select([
                 'id', 'phase_id', 'property_type_id', 'property_status_id',
@@ -72,6 +75,39 @@ class PublicPropertySearchService
         if (filled($criteria['property_type'] ?? null)) {
             $type = app(PublicPropertyTypeResolver::class)->resolve($criteria['property_type']);
             $query->whereHas('propertyType', fn (Builder $propertyType) => $propertyType->where('name', 'like', '%'.$type.'%'));
+        }
+
+        foreach ($criteria['attribute_filters'] ?? [] as $filter) {
+            $attribute = PropertyAttribute::approved()
+                ->where('column_key', $filter['code'])
+                ->where('is_filterable', true)
+                ->where('is_chatbot_visible', true)
+                ->first();
+            if (! $attribute) {
+                throw ValidationException::withMessages(['attribute_filters' => 'Un attribut filtrable approuvé est requis.']);
+            }
+            $applicableTypeIds = $attribute->propertyTypes()->pluck('property_types.id');
+            if ($applicableTypeIds->isNotEmpty()) {
+                $query->whereIn('property_type_id', $applicableTypeIds);
+            }
+            $valueColumn = match ($attribute->data_type) {
+                'boolean' => 'value_boolean',
+                'integer' => 'value_integer',
+                'decimal' => 'value_number',
+                'select', 'text' => 'value_text',
+                default => throw ValidationException::withMessages(['attribute_filters' => 'Type d’attribut non filtrable.']),
+            };
+            $value = app(PropertyAttributeValueService::class)->normalizeValue($attribute, $filter['value']);
+            $propertyOperator = match ($filter['operator']) {
+                'equals' => '=', 'greater_than_or_equal' => '>=', 'less_than_or_equal' => '<=',
+                'contains' => 'like', default => throw ValidationException::withMessages(['attribute_filters' => 'Opérateur non autorisé.']),
+            };
+            if ($filter['operator'] === 'contains') {
+                $value = '%'.$value.'%';
+            }
+            $query->whereHas('attributeValues', function (Builder $values) use ($attribute, $valueColumn, $propertyOperator, $value): void {
+                $values->where('attribute_key', $attribute->column_key)->where($valueColumn, $propertyOperator, $value);
+            });
         }
 
         if (filled($criteria['search'] ?? null)) {
@@ -280,6 +316,7 @@ class PublicPropertySearchService
             'search', 'city', 'reference', 'project_reference', 'exact_city', 'property_type', 'min_price', 'max_price',
             'min_surface', 'max_surface', 'bedrooms', 'bathrooms',
             'balcony', 'min_terrace_surface', 'limit',
+            'attribute_filters',
         ]);
         $unknown = array_diff_key($criteria, $allowed);
         if ($unknown !== []) {
@@ -304,6 +341,11 @@ class PublicPropertySearchService
             'balcony' => ['nullable', 'boolean'],
             'min_terrace_surface' => ['nullable', 'numeric', 'min:0'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:5'],
+            'attribute_filters' => ['nullable', 'array', 'max:10'],
+            'attribute_filters.*' => ['required', 'array:code,operator,value'],
+            'attribute_filters.*.code' => ['required', 'string', 'max:120'],
+            'attribute_filters.*.operator' => ['required', 'in:equals,greater_than_or_equal,less_than_or_equal,contains'],
+            'attribute_filters.*.value' => ['required'],
         ]);
 
         $validator->after(function ($validator) use ($criteria): void {
@@ -318,6 +360,41 @@ class PublicPropertySearchService
         });
 
         $validated = $validator->validate();
+
+        foreach ($validated['attribute_filters'] ?? [] as $index => $filter) {
+            $attribute = PropertyAttribute::approved()
+                ->where('column_key', $filter['code'])
+                ->where('is_filterable', true)
+                ->where('is_chatbot_visible', true)
+                ->first();
+            if (! $attribute) {
+                $validator->errors()->add("attribute_filters.{$index}.code", 'Attribut inconnu, non approuvé ou non autorisé.');
+
+                continue;
+            }
+            $operators = match ($attribute->data_type) {
+                'boolean' => ['equals'],
+                'integer', 'decimal' => ['equals', 'greater_than_or_equal', 'less_than_or_equal'],
+                'text' => ['equals', 'contains'],
+                'select' => ['equals'],
+                default => [],
+            };
+            if (! in_array($filter['operator'], $operators, true)) {
+                $validator->errors()->add("attribute_filters.{$index}.operator", 'Cet opérateur ne correspond pas au type autorisé.');
+
+                continue;
+            }
+            try {
+                app(PropertyAttributeValueService::class)->normalizeValue($attribute, $filter['value']);
+            } catch (ValidationException $exception) {
+                foreach ($exception->errors() as $messages) {
+                    $validator->errors()->add("attribute_filters.{$index}.value", $messages[0]);
+                }
+            }
+        }
+        if ($validator->errors()->isNotEmpty()) {
+            throw ValidationException::withMessages($validator->errors()->toArray());
+        }
 
         foreach (['search', 'city', 'reference', 'project_reference', 'exact_city', 'property_type'] as $key) {
             if (isset($validated[$key])) {
@@ -496,6 +573,20 @@ class PublicPropertySearchService
             'apartment_number' => $property->apartment_number,
             'floor' => $this->numericValue($property->floor)
                 ?? $this->numericValue($this->dynamicValue($property, 'Étage')),
+            'attributes' => $property->attributeValues
+                ->filter(fn ($value): bool => $value->attribute !== null
+                    && $value->attribute->status === 'approved'
+                    && $value->attribute->is_active
+                    && $value->attribute->is_chatbot_visible
+                    && ($value->attribute->propertyTypes->isEmpty()
+                        || $value->attribute->propertyTypes->contains('id', (int) $property->property_type_id))
+                    && $value->typedValue() !== null)
+                ->map(fn ($value): array => [
+                    'code' => $value->attribute->column_key,
+                    'label' => $value->attribute->column_name,
+                    'value' => $value->typedValue(),
+                    'unit' => $value->attribute->unit,
+                ])->values()->all(),
             'description' => $description !== '' ? Str::limit($description, 400) : null,
             'availability' => 'available',
             'url' => $url,

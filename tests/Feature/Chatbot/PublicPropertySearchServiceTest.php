@@ -6,10 +6,12 @@ use App\Ai\Tools\SearchAvailableProperties;
 use App\Models\Phase;
 use App\Models\Project;
 use App\Models\Property;
+use App\Models\PropertyAttribute;
 use App\Models\PropertyStatus;
 use App\Models\PropertyType;
 use App\Services\Chatbot\PublicCityResolver;
 use App\Services\Chatbot\PublicPropertySearchService;
+use App\Services\PropertyAttributeValueService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Validation\ValidationException;
 use Laravel\Ai\Tools\Request;
@@ -316,6 +318,53 @@ class PublicPropertySearchServiceTest extends TestCase
         $this->assertSame([], $filtered);
     }
 
+    public function test_approved_dynamic_attributes_support_exact_and_numeric_range_sql_filters(): void
+    {
+        $match = $this->property();
+        $outside = $this->property();
+        $attribute = PropertyAttribute::create([
+            'column_key' => 'garden_area', 'column_name' => 'Garden area',
+            'description' => 'Surface du jardin en mètres carrés.', 'aliases' => ['Surface jardin'],
+            'data_type' => 'decimal', 'unit' => 'm²', 'is_active' => true,
+            'is_filterable' => true, 'is_semantic' => false, 'is_chatbot_visible' => true,
+            'status' => 'approved',
+        ]);
+        app(PropertyAttributeValueService::class)->save($match, ['Surface jardin' => '38.5']);
+        app(PropertyAttributeValueService::class)->save($outside, ['garden_area' => '12']);
+
+        $results = app(PublicPropertySearchService::class)->search([
+            'attribute_filters' => [[
+                'code' => $attribute->column_key,
+                'operator' => 'greater_than_or_equal',
+                'value' => 30,
+            ]],
+        ]);
+
+        $this->assertSame([$match->reference], array_column($results, 'reference'));
+    }
+
+    public function test_explicit_false_dynamic_filter_does_not_match_missing_values(): void
+    {
+        $falseValue = $this->property();
+        $this->property();
+        $attribute = PropertyAttribute::create([
+            'column_key' => 'has_lift', 'column_name' => 'Has lift', 'aliases' => ['Ascenseur'],
+            'data_type' => 'boolean', 'is_active' => true, 'is_filterable' => true,
+            'is_semantic' => false, 'is_chatbot_visible' => true, 'status' => 'approved',
+        ]);
+        app(PropertyAttributeValueService::class)->save($falseValue, ['Ascenseur' => false]);
+
+        $results = app(PublicPropertySearchService::class)->search([
+            'attribute_filters' => [[
+                'code' => $attribute->column_key,
+                'operator' => 'equals',
+                'value' => false,
+            ]],
+        ]);
+
+        $this->assertSame([$falseValue->reference], array_column($results, 'reference'));
+    }
+
     public function test_search_returns_empty_results_and_caps_limit(): void
     {
         $this->assertSame([], app(PublicPropertySearchService::class)->search(['city' => 'Absentia']));
@@ -425,7 +474,7 @@ class PublicPropertySearchServiceTest extends TestCase
         $this->assertSame([
             'reference', 'title', 'property_type', 'project', 'price', 'surface_m2',
             'bedrooms', 'bathrooms', 'balcony', 'terrace_m2', 'building',
-            'apartment_number', 'floor', 'description', 'availability', 'url',
+            'apartment_number', 'floor', 'attributes', 'description', 'availability', 'url',
         ], array_keys($payload['properties'][0]));
         $this->assertSame($before, Property::count());
     }

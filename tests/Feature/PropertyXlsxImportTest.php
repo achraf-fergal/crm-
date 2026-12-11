@@ -2,15 +2,17 @@
 
 namespace Tests\Feature;
 
-use App\Models\Client;
 use App\Models\Phase;
 use App\Models\Project;
 use App\Models\Property;
+use App\Models\PropertyAttribute;
+use App\Models\PropertyAttributeValue;
 use App\Models\PropertyStatus;
 use App\Models\PropertyType;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Spatie\Permission\Models\Permission;
@@ -38,7 +40,8 @@ class PropertyXlsxImportTest extends TestCase
         $role = Role::firstOrCreate(['name' => 'Property Import Test Admin']);
         Permission::firstOrCreate(['name' => 'properties.view']);
         Permission::firstOrCreate(['name' => 'properties.create']);
-        $role->givePermissionTo(['properties.view', 'properties.create']);
+        Permission::firstOrCreate(['name' => 'properties.edit']);
+        $role->givePermissionTo(['properties.view', 'properties.create', 'properties.edit']);
 
         $this->availableStatus = PropertyStatus::factory()->available()->create();
         $this->propertyType = PropertyType::factory()->create(['name' => 'Appartement', 'status' => true]);
@@ -86,13 +89,103 @@ class PropertyXlsxImportTest extends TestCase
     public function test_xlsx_import_supports_reordered_columns_and_formatted_extra_columns(): void
     {
         $headers = ['Prix', 'Colonne libre', 'Type', 'Projet', 'Référence', 'Surface', 'Tranche', 'Titre', 'Statut', 'Description'];
-        $rows = [[750000, 'ignored', 'Appartement', 'ATLAS-001', 'REORDER-01', 72, 'PHASE-001', 'Bien réordonné', 'Disponible', 'Texte']];
+        $rows = [[750000, 'extra sample', 'Appartement', 'ATLAS-001', 'REORDER-01', 72, 'PHASE-001', 'Bien réordonné', 'Disponible', 'Texte']];
         $file = $this->workbookUpload($headers, $rows, formats: ['N1:N20' => '0.00']);
 
         $this->actingAs($this->admin)->post(route('properties.import'), ['file' => $file])
             ->assertRedirect(route('properties.index'))
+            ->assertSessionHas('import_summary', ['imported' => 0, 'failed' => 0])
+            ->assertSessionHas('pending_attribute_summary');
+        $this->assertDatabaseMissing('properties', ['reference' => 'REORDER-01']);
+        $this->assertDatabaseHas('property_attributes', ['column_name' => 'Colonne libre', 'status' => 'pending_review', 'is_active' => 0]);
+    }
+
+    public function test_approved_attribute_alias_is_imported_through_the_shared_typed_value_service(): void
+    {
+        PropertyAttribute::create([
+            'column_key' => 'bedroom_count', 'column_name' => 'Bedroom count',
+            'description' => 'Nombre de chambres.', 'aliases' => ['Chambres'], 'data_type' => 'integer',
+            'is_active' => true, 'is_filterable' => true, 'is_semantic' => false,
+            'is_chatbot_visible' => true, 'status' => 'approved',
+        ]);
+        $headers = [...$this->headers(), 'Chambres'];
+        $values = ['EXTRA-01', 'Bien avec chambres', '', 'ATLAS-001', 'PHASE-001', 'Appartement', '', 72, 750000, 3];
+        $file = $this->workbookUpload($headers, [$values]);
+
+        $this->actingAs($this->admin)->post(route('properties.import'), ['file' => $file])
+            ->assertRedirect(route('properties.index'))
             ->assertSessionHas('import_summary', ['imported' => 1, 'failed' => 0]);
-        $this->assertDatabaseHas('properties', ['reference' => 'REORDER-01', 'price' => '750000.00']);
+
+        $property = Property::where('reference', 'EXTRA-01')->firstOrFail();
+        $this->assertDatabaseHas('property_attribute_values', [
+            'property_id' => $property->id,
+            'attribute_key' => 'bedroom_count',
+            'value_integer' => 3,
+            'source_header' => 'Chambres',
+        ]);
+        $this->assertSame(1, PropertyAttributeValue::where('property_id', $property->id)->count());
+
+        $updateFile = $this->workbookUpload(
+            [...$this->headers(), 'Chambres'],
+            [['EXTRA-01', 'Bien mis à jour', '', 'ATLAS-001', 'PHASE-001', 'Appartement', 'unknown protected status', 74, 760000, 4]],
+        );
+        $this->actingAs($this->admin)->post(route('properties.import'), ['file' => $updateFile, 'mode' => 'update'])
+            ->assertSessionHas('import_summary', ['imported' => 1, 'failed' => 0]);
+        $this->assertDatabaseHas('properties', [
+            'id' => $property->id, 'title' => 'Bien mis à jour', 'property_status_id' => $this->availableStatus->id,
+        ]);
+        $this->assertSame(1, PropertyAttributeValue::where('property_id', $property->id)->count());
+    }
+
+    public function test_invalid_dynamic_import_values_report_the_excel_row_and_source_column(): void
+    {
+        PropertyAttribute::create([
+            'column_key' => 'bedroom_count', 'column_name' => 'Bedroom count',
+            'aliases' => ['Chambres'], 'data_type' => 'integer', 'is_active' => true,
+            'is_filterable' => true, 'is_semantic' => false, 'is_chatbot_visible' => true, 'status' => 'approved',
+        ]);
+        $file = $this->workbookUpload(
+            [...$this->headers(), 'Chambres'],
+            [['INVALID-ATTR', 'Bien', '', 'ATLAS-001', 'PHASE-001', 'Appartement', '', 72, 750000, 'trois']],
+            headerRow: 5,
+        );
+
+        $this->actingAs($this->admin)->post(route('properties.import'), ['file' => $file])
+            ->assertSessionHas('import_summary', ['imported' => 0, 'failed' => 1]);
+        $this->assertStringContainsString('Ligne Excel 6, colonne « Chambres »', implode(' ', session('import_errors', [])));
+        $this->assertDatabaseMissing('properties', ['reference' => 'INVALID-ATTR']);
+    }
+
+    public function test_excel_boolean_false_is_preserved_as_false_instead_of_becoming_missing(): void
+    {
+        PropertyAttribute::create([
+            'column_key' => 'near_sea', 'column_name' => 'Near sea',
+            'aliases' => ['Près de la mer'], 'data_type' => 'boolean', 'is_active' => true,
+            'is_filterable' => true, 'is_semantic' => false, 'is_chatbot_visible' => true, 'status' => 'approved',
+        ]);
+        $file = $this->workbookUpload(
+            [...$this->headers(), 'Près de la mer'],
+            [['BOOLEAN-FALSE', 'Bien', '', 'ATLAS-001', 'PHASE-001', 'Appartement', '', 72, 750000, false]],
+        );
+
+        $this->actingAs($this->admin)->post(route('properties.import'), ['file' => $file])
+            ->assertSessionHas('import_summary', ['imported' => 1, 'failed' => 0]);
+        $property = Property::where('reference', 'BOOLEAN-FALSE')->firstOrFail();
+        $this->assertDatabaseHas('property_attribute_values', [
+            'property_id' => $property->id, 'attribute_key' => 'near_sea', 'value_boolean' => 0,
+        ]);
+    }
+
+    public function test_duplicate_normalized_headings_are_rejected(): void
+    {
+        $headers = [...$this->headers(), 'Libre', 'libre'];
+        $row = ['DUP-COL-01', 'Bien', '', 'ATLAS-001', 'PHASE-001', 'Appartement', '', 72, 750000, 'a', 'b'];
+        $file = $this->workbookUpload($headers, [$row]);
+
+        $this->actingAs($this->admin)->post(route('properties.import'), ['file' => $file])
+            ->assertSessionHas('error')
+            ->assertSessionHas('import_errors');
+        $this->assertDatabaseMissing('properties', ['reference' => 'DUP-COL-01']);
     }
 
     public function test_header_detection_skips_leading_blank_rows_and_keeps_excel_row_numbers(): void
@@ -199,7 +292,7 @@ class PropertyXlsxImportTest extends TestCase
 
         $xlsx = $this->actingAs($this->admin)->get(route('properties.import.template', ['format' => 'xlsx']));
         $xlsx->assertOk()->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        $workbook = \PhpOffice\PhpSpreadsheet\IOFactory::load($xlsx->baseResponse->getFile()->getPathname());
+        $workbook = IOFactory::load($xlsx->baseResponse->getFile()->getPathname());
         $this->assertSame('Référence', $workbook->getActiveSheet()->getCell('A1')->getValue());
         $this->assertSame('PROP-0001', $workbook->getActiveSheet()->getCell('A2')->getValue());
         $workbook->disconnectWorksheets();
@@ -277,7 +370,7 @@ class PropertyXlsxImportTest extends TestCase
     /** @param array<int, array<int, mixed>> $rows @param array<string, string> $formats */
     private function workbookUpload(array $headers, array $rows, int $headerRow = 1, array $formats = []): UploadedFile
     {
-        $spreadsheet = new Spreadsheet();
+        $spreadsheet = new Spreadsheet;
         $sheet = $spreadsheet->getActiveSheet();
         foreach ($headers as $column => $header) {
             $sheet->setCellValue([$column + 1, $headerRow], $header);

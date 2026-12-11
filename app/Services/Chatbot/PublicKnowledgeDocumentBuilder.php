@@ -57,6 +57,7 @@ class PublicKnowledgeDocumentBuilder
                 'phase:id,project_id,name',
                 'phase.project:id,reference,label,city',
                 'propertyType:id,name,fields',
+                'attributeValues.attribute.propertyTypes:id',
             ])
             ->orderBy('id')
             ->get();
@@ -177,6 +178,7 @@ class PublicKnowledgeDocumentBuilder
                 'phase:id,project_id,name',
                 'phase.project:id,reference,label,city',
                 'propertyType:id,name,fields',
+                'attributeValues.attribute.propertyTypes:id',
             ])
             ->whereKey($id)
             ->first();
@@ -280,6 +282,7 @@ class PublicKnowledgeDocumentBuilder
 
         $booleanCharacteristics = $this->approvedBooleanCharacteristics($property);
         $numericCharacteristics = $this->approvedNumericCharacteristics($property);
+        $semanticAttributes = $this->approvedSemanticAttributes($property);
 
         $positiveCharacteristics = array_filter($booleanCharacteristics, fn (bool $value): bool => $value);
 
@@ -289,6 +292,16 @@ class PublicKnowledgeDocumentBuilder
 
             foreach ($positiveCharacteristics as $name => $_) {
                 $lines[] = '- '.$name;
+            }
+        }
+
+        if ($semanticAttributes !== []) {
+            $lines[] = '';
+            $lines[] = 'Caractéristiques sémantiques approuvées du CRM :';
+            foreach ($semanticAttributes as $attribute) {
+                $meaning = filled($attribute['description']) ? ' — '.$attribute['description'] : '';
+                $unit = filled($attribute['unit']) ? ' '.$attribute['unit'] : '';
+                $lines[] = '- '.$attribute['label'].$meaning.' : '.(is_bool($attribute['value']) ? ($attribute['value'] ? 'oui' : 'non') : $attribute['value']).$unit;
             }
         }
 
@@ -306,6 +319,7 @@ class PublicKnowledgeDocumentBuilder
                 'phase_name' => $this->nullableText($property->phase?->name),
                 'boolean_characteristics' => $booleanCharacteristics === [] ? null : $booleanCharacteristics,
                 'numeric_characteristics' => $numericCharacteristics === [] ? null : $numericCharacteristics,
+                'semantic_attributes' => $semanticAttributes === [] ? null : $semanticAttributes,
             ], fn ($value): bool => $value !== null),
         );
     }
@@ -368,6 +382,38 @@ class PublicKnowledgeDocumentBuilder
         ksort($characteristics);
 
         return $characteristics;
+    }
+
+    /** Return public, approved semantic values only; structured SQL fields stay out of embeddings. */
+    private function approvedSemanticAttributes(Property $property): array
+    {
+        $attributes = [];
+        foreach ($property->attributeValues as $value) {
+            $definition = $value->attribute;
+            if (! $definition || $definition->status !== 'approved' || ! $definition->is_active
+                || ! $definition->is_chatbot_visible || ! $definition->is_semantic) {
+                continue;
+            }
+            if ($definition->propertyTypes->isNotEmpty()
+                && ! $definition->propertyTypes->contains('id', (int) $property->property_type_id)) {
+                continue;
+            }
+            $typedValue = $value->typedValue();
+            if ($typedValue === null || $typedValue === '') {
+                continue;
+            }
+            $attributes[] = [
+                'column_key' => $definition->column_key,
+                'label' => $definition->column_name,
+                'description' => $definition->description,
+                'data_type' => $definition->data_type,
+                'value' => $typedValue,
+                'unit' => $definition->unit,
+            ];
+        }
+        usort($attributes, fn (array $left, array $right): int => strcmp($left['column_key'], $right['column_key']));
+
+        return $attributes;
     }
 
     private function booleanValue(mixed $value): ?bool

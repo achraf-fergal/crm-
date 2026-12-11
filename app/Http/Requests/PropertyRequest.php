@@ -2,10 +2,11 @@
 
 namespace App\Http\Requests;
 
-use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Rule;
 use App\Models\Phase;
 use App\Models\ProjectApiConnection;
+use App\Models\Property;
+use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class PropertyRequest extends FormRequest
 {
@@ -66,7 +67,7 @@ class PropertyRequest extends FormRequest
                         return;
                     }
                     $connId = $this->input('maquette_api_connection_id');
-                    $query = \App\Models\Property::where('maquette_reference', $value);
+                    $query = Property::where('maquette_reference', $value);
                     if ($property) {
                         $propId = is_object($property) ? $property->getKey() : $property;
                         $query->where('id', '!=', $propId);
@@ -165,6 +166,9 @@ class PropertyRequest extends FormRequest
                 'nullable',
                 'array',
             ],
+
+            'attributes' => ['nullable', 'array'],
+            'attributes.*' => ['nullable', 'string', 'max:5000'],
 
             'images' => [
                 'nullable',

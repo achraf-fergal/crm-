@@ -5,10 +5,12 @@ namespace Tests\Feature\Chatbot;
 use App\Models\Phase;
 use App\Models\Project;
 use App\Models\Property;
+use App\Models\PropertyAttribute;
 use App\Models\PropertyStatus;
 use App\Models\PropertyType;
 use App\Services\Chatbot\PublicKnowledgeDocumentBuilder;
 use App\Services\Chatbot\PublicPropertySearchService;
+use App\Services\PropertyAttributeValueService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -408,6 +410,26 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
         ]);
 
         $this->assertSame($initialHash, $this->propertyDocument($property)['content_hash']);
+    }
+
+    public function test_approved_public_semantic_attribute_changes_the_sqlite_built_rag_document(): void
+    {
+        $property = $this->property();
+        $attribute = PropertyAttribute::create([
+            'column_key' => 'near_sea', 'column_name' => 'Near the sea',
+            'description' => 'Walking distance to the shoreline.', 'aliases' => ['near coast'],
+            'data_type' => 'boolean', 'is_active' => true, 'is_filterable' => false,
+            'is_semantic' => true, 'is_chatbot_visible' => true, 'status' => 'approved',
+        ]);
+        $values = app(PropertyAttributeValueService::class);
+        $before = $this->propertyDocument($property);
+        $values->save($property, [$attribute->column_key => true]);
+        $after = $this->propertyDocument($property);
+
+        $this->assertNotSame($before['content_hash'], $after['content_hash']);
+        $this->assertStringContainsString('Near the sea', $after['content']);
+        $this->assertStringContainsString('Walking distance to the shoreline.', $after['content']);
+        $this->assertSame('sqlite', config('database.default'));
     }
 
     public function test_empty_metadata_and_nullable_display_fields_match_the_document_contract(): void
