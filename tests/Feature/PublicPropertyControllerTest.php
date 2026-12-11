@@ -5,8 +5,10 @@ namespace Tests\Feature;
 use App\Models\Phase;
 use App\Models\Project;
 use App\Models\Property;
+use App\Models\PropertyAttribute;
 use App\Models\PropertyStatus;
 use App\Models\PropertyType;
+use App\Services\PropertyAttributeValueService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -247,5 +249,28 @@ class PublicPropertyControllerTest extends TestCase
         $response->assertOk();
         $response->assertSee('Galerie');
         $response->assertDontSee('plans/BIEN-NO-PLANS-999_3D.jpg');
+    }
+
+    public function test_public_detail_uses_approved_eav_and_core_values_over_legacy_json(): void
+    {
+        $property = $this->createProperty([
+            'reference' => 'PUBLIC-CANONICAL-01',
+            'floor' => 4,
+            'floor' => 4,
+            'dynamic_fields' => ['Étage' => 99, 'Courtyard feature' => 'Old legacy value'],
+        ]);
+        $attribute = PropertyAttribute::create([
+            'column_key' => 'courtyard_feature', 'column_name' => 'Courtyard feature', 'aliases' => ['Courtyard view'],
+            'data_type' => 'text', 'is_active' => true, 'is_filterable' => false,
+            'is_semantic' => false, 'is_chatbot_visible' => false, 'status' => 'approved',
+        ]);
+        app(PropertyAttributeValueService::class)->save($property, [$attribute->column_key => 'New approved value']);
+
+        $this->get(route('public.properties.show', $property->reference))->assertOk()
+            ->assertSee('4')
+            ->assertSee('Étage')
+            ->assertDontSee('>99</div>', false)
+            ->assertSee('New approved value')
+            ->assertDontSee('Old legacy value');
     }
 }

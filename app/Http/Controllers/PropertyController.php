@@ -20,6 +20,8 @@ use App\Services\ExportService;
 use App\Services\PropertyAttributeValueService;
 use App\Services\PropertyImportService;
 use App\Services\PropertyStatusSyncManager;
+use App\Support\AttributeColumnKey;
+use App\Support\PropertyCoreAttributeMap;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Routing\Controllers\Middleware;
@@ -27,7 +29,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
-use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class PropertyController extends Controller implements HasMiddleware
@@ -167,7 +168,9 @@ class PropertyController extends Controller implements HasMiddleware
             ->get();
 
         $propertyStatuses = PropertyStatus::active()->orderBy('sort_order')->orderBy('name')->get();
-        $propertyAttributes = PropertyAttribute::approved()->with('options')->with('propertyTypes:id')->orderBy('column_name')->get();
+        $propertyAttributes = PropertyAttribute::approved()->with('options')->with('propertyTypes:id')->orderBy('column_name')->get()
+            ->reject(fn (PropertyAttribute $attribute) => PropertyCoreAttributeMap::isCoreDefinition($attribute->column_name, $attribute->aliases))
+            ->values();
         $apiConnections = ProjectApiConnection::with('project')
             ->whereIn('project_id', $projectQuery->select('id'))
             ->where('publication_status', '!=', 'archived')
@@ -201,6 +204,10 @@ class PropertyController extends Controller implements HasMiddleware
         if ($request->filled('dynamic_fields')) {
 
             foreach ($request->dynamic_fields as $key => $value) {
+
+                if (is_string($key) && (PropertyCoreAttributeMap::field($key) !== null || $attributeValues->resolve($key) !== null)) {
+                    continue;
+                }
 
                 if ($value !== null && $value !== '') {
 
@@ -330,7 +337,9 @@ class PropertyController extends Controller implements HasMiddleware
             ->get();
 
         $property->load('images');
-        $propertyAttributes = PropertyAttribute::approved()->with('options')->with('propertyTypes:id')->orderBy('column_name')->get();
+        $propertyAttributes = PropertyAttribute::approved()->with('options')->with('propertyTypes:id')->orderBy('column_name')->get()
+            ->reject(fn (PropertyAttribute $attribute) => PropertyCoreAttributeMap::isCoreDefinition($attribute->column_name, $attribute->aliases))
+            ->values();
         $property->load('attributeValues.attribute');
         $currentAttributeValues = $property->attributeValues->mapWithKeys(fn ($value) => [$value->attribute_key => $value->typedValue()])->all();
 
@@ -359,11 +368,21 @@ class PropertyController extends Controller implements HasMiddleware
         $dynamicAttributeValues = $data['attributes'] ?? [];
         unset($data['attributes']);
 
-        $dynamicFields = [];
+        $definedLegacyKeys = array_map('strval', array_keys(is_array($property->propertyType?->fields) ? $property->propertyType->fields : []));
+        $dynamicFields = collect($property->dynamic_fields ?? [])
+            ->filter(fn ($value, $key) => is_string($key)
+                && (PropertyCoreAttributeMap::field($key) !== null
+                    || $attributeValues->resolve($key) !== null
+                    || ! in_array($key, $definedLegacyKeys, true)))
+            ->all();
 
         if ($request->filled('dynamic_fields')) {
 
             foreach ($request->dynamic_fields as $key => $value) {
+
+                if (is_string($key) && (PropertyCoreAttributeMap::field($key) !== null || $attributeValues->resolve($key) !== null)) {
+                    continue;
+                }
 
                 if ($value !== null && $value !== '') {
 
@@ -676,8 +695,7 @@ class PropertyController extends Controller implements HasMiddleware
         $mode = $request->input('mode', 'create');
         $pendingAttributeSummary = [];
         foreach ($parsed['unknown_headers'] ?? [] as $unknownKey => $heading) {
-            $columnKey = Str::slug($heading, '_');
-            $columnKey = mb_substr($columnKey !== '' ? $columnKey : 'attribute', 0, 100).'_'.substr(hash('sha256', mb_strtolower(trim($heading))), 0, 12);
+            $columnKey = AttributeColumnKey::fromHeading($heading);
             $attribute = PropertyAttribute::firstOrCreate(
                 ['column_key' => $columnKey],
                 ['column_name' => $heading, 'aliases' => [$heading], 'data_type' => 'text', 'is_active' => false,
@@ -694,6 +712,8 @@ class PropertyController extends Controller implements HasMiddleware
             return redirect()->route('properties.index')
                 ->with('import_summary', ['imported' => 0, 'failed' => 0])
                 ->with('pending_attribute_summary', $pendingAttributeSummary)
+                ->with('import_mode', $mode)
+                ->with('import_phase_id', $request->input('phase_id'))
                 ->with('success', 'Des colonnes inconnues ont été mises en attente. Aucune ligne de ce fichier n’a été importée. Approuvez leurs définitions puis réimportez le fichier.');
         }
         $isMaquetteSheet = ($parsed['schema'] ?? 'standard') === 'maquette';
@@ -715,11 +735,17 @@ class PropertyController extends Controller implements HasMiddleware
 
         foreach ($parsed['records'] as $row) {
             $line = (int) ($row['_row_number'] ?? 0);
+            if (! empty($row['_cell_errors'])) {
+                array_push($errors, ...$row['_cell_errors']);
+
+                continue;
+            }
             unset($row['_row_number']);
             $dynamicValues = array_diff_key($row, array_flip([
                 'reference', 'title', 'description', 'project', 'phase', 'type', 'status', 'surface', 'price',
                 'building', 'apartment_number', 'floor', 'surface_habitable', 'surface_terrasse', 'surface_cadastrale',
                 't360', 'id_gesimo', 'has_2d', 'has_3d',
+                '_cell_errors',
             ]));
             foreach (array_keys($dynamicValues) as $key) {
                 if (str_starts_with($key, '_unknown_')) {
@@ -738,7 +764,18 @@ class PropertyController extends Controller implements HasMiddleware
                     continue;
                 }
 
-                $existing = Property::where('phase_id', $maquettePhase->id)->where('reference', $reference)->first();
+                $referenceMatches = Property::query()->where('reference', $reference)->get(['id', 'phase_id', 'property_status_id']);
+                if ($referenceMatches->count() > 1) {
+                    $errors[] = "Ligne Excel {$line} : la rÃ©fÃ©rence Â« {$reference} Â» existe plusieurs fois dans la base et doit Ãªtre rÃ©conciliÃ©e manuellement.";
+
+                    continue;
+                }
+                $existing = $referenceMatches->first();
+                if ($existing && (int) $existing->phase_id !== (int) $maquettePhase->id) {
+                    $errors[] = "Ligne Excel {$line} : la rÃ©fÃ©rence Â« {$reference} Â» est dÃ©jÃ  utilisÃ©e dans une autre tranche.";
+
+                    continue;
+                }
                 if ($existing && $mode === 'create') {
                     $errors[] = "Ligne Excel {$line} : la référence « {$reference} » existe déjà dans cette tranche.";
 
@@ -800,6 +837,18 @@ class PropertyController extends Controller implements HasMiddleware
                         ];
                         if ($existing && $mode === 'update') {
                             unset($data['property_status_id'], $data['is_published'], $data['published_at'], $data['is_featured'], $data['maquette_api_connection_id'], $data['maquette_reference']);
+                            foreach (['description', 'building', 'apartment_number', 'floor', 'surface_terrasse', 'surface_cadastrale', 't360', 'id_gesimo'] as $field) {
+                                if (! array_key_exists($field, $row) || $row[$field] === null || $row[$field] === '') {
+                                    unset($data[$field]);
+                                }
+                            }
+                            if (! array_key_exists('has_2d', $row) || $row['has_2d'] === null) {
+                                unset($data['has_2d']);
+                            }
+                            if (! array_key_exists('has_3d', $row) || $row['has_3d'] === null) {
+                                unset($data['has_3d']);
+                            }
+                            unset($data['description'], $data['price']);
                             $existing->update($data);
                             $property = $existing;
                         } else {
@@ -891,7 +940,18 @@ class PropertyController extends Controller implements HasMiddleware
             }
             $phase = $phases->first();
 
-            $existing = Property::query()->where('phase_id', $phase->id)->where('reference', $row['reference'])->first();
+            $referenceMatches = Property::query()->where('reference', $row['reference'])->get(['id', 'phase_id', 'property_status_id']);
+            if ($referenceMatches->count() > 1) {
+                $errors[] = "Ligne Excel {$line} : la rÃ©fÃ©rence Â« {$row['reference']} Â» existe plusieurs fois dans la base et doit Ãªtre rÃ©conciliÃ©e manuellement.";
+
+                continue;
+            }
+            $existing = $referenceMatches->first();
+            if ($existing && (int) $existing->phase_id !== (int) $phase->id) {
+                $errors[] = "Ligne Excel {$line} : la rÃ©fÃ©rence Â« {$row['reference']} Â» est dÃ©jÃ  utilisÃ©e dans une autre tranche.";
+
+                continue;
+            }
             if ($existing && $mode === 'create') {
                 $errors[] = "Ligne Excel {$line} : la référence « {$row['reference']} » existe déjà dans cette tranche.";
 

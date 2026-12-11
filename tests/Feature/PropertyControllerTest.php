@@ -8,6 +8,7 @@ use App\Models\PropertyAttribute;
 use App\Models\PropertyImage;
 use App\Models\PropertyStatus;
 use App\Models\PropertyType;
+use App\Services\PropertyAttributeValueService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -105,9 +106,10 @@ class PropertyControllerTest extends TestCase
             'title' => 'Bien de test',
             'description' => 'Description du bien',
             'surface' => 120.50,
+            'surface_habitable' => 120,
             'price' => 350000,
             'dynamic_fields' => [
-                'Surface habitable' => '120 m²',
+                'Jardin' => 'Oui',
             ],
         ];
 
@@ -125,7 +127,8 @@ class PropertyControllerTest extends TestCase
         ]);
 
         $property = Property::where('reference', 'PROP-TEST-001')->first();
-        $this->assertSame(['Surface habitable' => '120 m²'], $property->dynamic_fields);
+        $this->assertSame(['Jardin' => 'Oui'], $property->dynamic_fields);
+        $this->assertEquals(120, $property->surface_habitable);
 
         $this->assertDatabaseHas('audit_logs', [
             'action' => 'property_created',
@@ -161,6 +164,57 @@ class PropertyControllerTest extends TestCase
             'attribute_key' => 'near_sea',
             'value_boolean' => 0,
         ]);
+    }
+
+    public function test_false_boolean_attribute_round_trips_through_edit_form_and_unchanged_update(): void
+    {
+        $this->actingAsSuperAdmin();
+        $property = Property::factory()->create(['dynamic_fields' => ['Étage' => 4, 'Balcon' => true]]);
+        $attribute = PropertyAttribute::create([
+            'column_key' => 'quiet_area', 'column_name' => 'Quiet area', 'aliases' => [],
+            'data_type' => 'boolean', 'is_active' => true, 'is_filterable' => false,
+            'is_semantic' => false, 'is_chatbot_visible' => false, 'status' => 'approved',
+        ]);
+        app(PropertyAttributeValueService::class)->save($property, ['quiet_area' => false]);
+
+        $this->get(route('properties.edit', $property))
+            ->assertOk()
+            ->assertSee('option value="0" selected', false);
+
+        $this->put(route('properties.update', $property), [
+            'phase_id' => $property->phase_id,
+            'property_type_id' => $property->property_type_id,
+            'property_status_id' => $property->property_status_id,
+            'reference' => $property->reference,
+            'title' => $property->title,
+            'description' => $property->description,
+            'surface' => $property->surface,
+            'price' => $property->price,
+            'attributes' => [$attribute->column_key => '0'],
+        ])->assertRedirect(route('properties.index'));
+
+        $this->assertDatabaseHas('property_attribute_values', [
+            'property_id' => $property->id, 'attribute_key' => $attribute->column_key, 'value_boolean' => 0,
+        ]);
+        $this->assertSame(['Étage' => 4, 'Balcon' => true], $property->fresh()->dynamic_fields);
+    }
+
+    public function test_core_attribute_has_one_editable_control_and_legacy_definition_is_hidden(): void
+    {
+        $this->actingAsSuperAdmin();
+        $type = PropertyType::factory()->create(['fields' => ['Étage' => 'integer', 'SUR_TER' => 'decimal']]);
+        $property = Property::factory()->create(['property_type_id' => $type->id, 'floor' => 4]);
+        PropertyAttribute::create([
+            'column_key' => 'legacy_floor_copy', 'column_name' => 'Étage', 'aliases' => ['floor'],
+            'data_type' => 'integer', 'is_active' => true, 'is_filterable' => true,
+            'is_semantic' => true, 'is_chatbot_visible' => true, 'status' => 'approved',
+        ]);
+
+        $this->get(route('properties.edit', $property))->assertOk()
+            ->assertSee('name="floor"', false)
+            ->assertDontSee('name="attributes[legacy_floor_copy]"', false)
+            ->assertDontSee('name="dynamic_fields[Étage]"', false)
+            ->assertDontSee('name="dynamic_fields[SUR_TER]"', false);
     }
 
     public function test_store_can_upload_images(): void

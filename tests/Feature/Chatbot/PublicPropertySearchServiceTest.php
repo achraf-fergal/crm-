@@ -306,6 +306,26 @@ class PublicPropertySearchServiceTest extends TestCase
         $this->assertSame(3.0, $results[0]['floor']);
     }
 
+    public function test_approved_eav_value_overrides_legacy_json_fallback(): void
+    {
+        $property = $this->property(['dynamic_fields' => ['Balcon' => true]]);
+        $attribute = PropertyAttribute::create([
+            'column_key' => 'balcony_feature', 'column_name' => 'Balcon', 'aliases' => ['Balcony'],
+            'data_type' => 'boolean', 'is_active' => true, 'is_filterable' => true,
+            'is_semantic' => true, 'is_chatbot_visible' => true, 'status' => 'approved',
+        ]);
+        app(PropertyAttributeValueService::class)->save($property, [$attribute->column_key => false]);
+
+        $service = app(PublicPropertySearchService::class);
+        $this->assertSame([], $service->search(['balcony' => true]));
+        $results = $service->search(['balcony' => false]);
+        $this->assertSame([$property->reference], array_column($results, 'reference'));
+        $this->assertFalse($results[0]['balcony']);
+
+        app(PropertyAttributeValueService::class)->save($property, [$attribute->column_key => null]);
+        $this->assertSame([], $service->search(['balcony' => true]), 'An explicit null must not resurrect the legacy JSON value.');
+    }
+
     public function test_missing_dynamic_fields_are_null_and_do_not_match_dynamic_filters(): void
     {
         $property = $this->property(['dynamic_fields' => null]);

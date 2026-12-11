@@ -2,15 +2,19 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\RefreshPropertyRagDocument;
 use App\Models\Property;
 use App\Models\PropertyAttribute;
 use App\Models\PropertyAttributeValue;
 use App\Models\PropertyType;
 use App\Models\User;
 use App\Services\Chatbot\PublicPropertySearchService;
+use App\Services\PropertyAttributeRagRefreshDispatcher;
 use App\Services\PropertyAttributeValueService;
+use App\Support\PropertyCoreAttributeMap;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -18,6 +22,12 @@ use Tests\TestCase;
 class PropertyAttributeValueTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Queue::fake();
+    }
 
     public function test_boolean_false_is_stored_separately_from_a_missing_value(): void
     {
@@ -35,6 +45,114 @@ class PropertyAttributeValueTest extends TestCase
         $this->assertSame(['Legacy field' => 'kept'], $property->fresh()->dynamic_fields);
         $this->assertSame(1, PropertyAttributeValue::where('attribute_key', 'balcony')->where('value_boolean', false)->count());
         $this->assertNull(PropertyAttributeValue::where('property_id', $property->id + 999)->first());
+    }
+
+    public function test_core_property_headings_never_resolve_to_eav_attributes(): void
+    {
+        foreach ([
+            'ETAGE' => 'floor', 'Étage' => 'floor', 'SUR_TER' => 'surface_terrasse',
+            'Surface terrasse' => 'surface_terrasse', 'SUR_APP' => 'surface_habitable',
+            'SUR_CAD' => 'surface_cadastrale', 'D2' => 'has_2d', 'D3' => 'has_3d',
+            'ID GESIMO' => 'id_gesimo',
+        ] as $heading => $field) {
+            $this->assertSame($field, PropertyCoreAttributeMap::field($heading));
+            $this->assertNull(app(PropertyAttributeValueService::class)->resolve($heading));
+        }
+
+        PropertyAttribute::create([
+            'column_key' => 'legacy_floor_filter', 'column_name' => 'floor', 'aliases' => ['Étage'],
+            'data_type' => 'integer', 'is_active' => true, 'is_filterable' => true,
+            'is_semantic' => true, 'is_chatbot_visible' => true, 'status' => 'approved',
+        ]);
+        try {
+            app(PublicPropertySearchService::class)->search([
+                'attribute_filters' => [['code' => 'legacy_floor_filter', 'operator' => 'equals', 'value' => 3]],
+            ]);
+            $this->fail('A legacy EAV alias for a core field must not be exposed as a second filter.');
+        } catch (ValidationException) {
+            $this->assertTrue(true);
+        }
+    }
+
+    public function test_integer_attribute_does_not_round_large_digit_strings_through_float(): void
+    {
+        $attribute = $this->attribute('exact_count', 'integer');
+        $service = app(PropertyAttributeValueService::class);
+        $this->assertSame(9007199254740991, $service->normalizeValue($attribute, '9007199254740991'));
+    }
+
+    public function test_decimal_precision_matches_decimal_18_6_storage(): void
+    {
+        $attribute = $this->attribute('precision_amount', 'decimal');
+        $service = app(PropertyAttributeValueService::class);
+
+        $this->assertSame('999999999999.999999', $service->normalizeValue($attribute, '999999999999.999999'));
+        foreach (['1000000000000', '1.1234567'] as $invalid) {
+            try {
+                $service->normalizeValue($attribute, $invalid);
+                $this->fail('Values outside DECIMAL(18,6) precision must be rejected.');
+            } catch (ValidationException) {
+                $this->assertTrue(true);
+            }
+        }
+    }
+
+    public function test_attribute_type_change_and_removing_used_select_option_are_rejected(): void
+    {
+        $role = Role::firstOrCreate(['name' => 'Administrateur', 'guard_name' => 'web']);
+        $administrator = User::factory()->create(['status' => true]);
+        $administrator->assignRole($role);
+        $property = Property::factory()->create();
+        $text = $this->attribute('protected_text', 'text');
+        app(PropertyAttributeValueService::class)->save($property, ['protected_text' => 'kept']);
+
+        $this->actingAs($administrator)->patch(route('property-attributes.approve', $text), [
+            'column_name' => 'Protected text', 'description' => 'A stable field.', 'data_type' => 'decimal',
+            'aliases_text' => 'Protected text', 'options_text' => '',
+        ])->assertSessionHasErrors('data_type');
+        $this->assertSame('text', $text->fresh()->data_type);
+
+        $select = $this->attribute('protected_select', 'select');
+        $select->options()->create(['option_value' => 'used', 'option_label' => 'Used', 'is_active' => true]);
+        $select->options()->create(['option_value' => 'unused', 'option_label' => 'Unused', 'is_active' => true]);
+        app(PropertyAttributeValueService::class)->save($property, ['protected_select' => 'used']);
+
+        $this->actingAs($administrator)->patch(route('property-attributes.approve', $select), [
+            'column_name' => 'Protected select', 'description' => 'A list.', 'data_type' => 'select',
+            'aliases_text' => 'Protected select', 'options_text' => 'unused',
+        ])->assertSessionHasErrors('options_text');
+        $this->assertDatabaseHas('property_attribute_options', [
+            'property_attribute_id' => $select->id, 'option_value' => 'used', 'is_active' => 1,
+        ]);
+    }
+
+    public function test_semantic_attribute_refresh_dispatches_a_bounded_property_job(): void
+    {
+        $property = Property::factory()->create();
+        $attribute = $this->attribute('public_feature', 'text', ['is_semantic' => true]);
+        app(PropertyAttributeValueService::class)->save($property, ['public_feature' => 'quiet courtyard']);
+
+        app(PropertyAttributeRagRefreshDispatcher::class)->dispatchAttribute($attribute);
+
+        Queue::assertPushed(RefreshPropertyRagDocument::class, fn ($job) => $job->propertyId === $property->id && $job->afterCommit === true);
+    }
+
+    public function test_semantic_definition_edit_schedules_property_refresh_after_commit(): void
+    {
+        $role = Role::firstOrCreate(['name' => 'Administrateur', 'guard_name' => 'web']);
+        $administrator = User::factory()->create(['status' => true]);
+        $administrator->assignRole($role);
+        $property = Property::factory()->create();
+        $attribute = $this->attribute('courtyard_view', 'text', ['is_semantic' => true]);
+        app(PropertyAttributeValueService::class)->save($property, ['courtyard_view' => 'quiet courtyard']);
+        Queue::fake();
+
+        $this->actingAs($administrator)->patch(route('property-attributes.approve', $attribute), [
+            'column_name' => 'Courtyard view', 'description' => 'A protected courtyard.', 'data_type' => 'text',
+            'aliases_text' => 'Courtyard view', 'is_semantic' => '1', 'is_chatbot_visible' => '1',
+        ])->assertRedirect(route('property-attributes.index'));
+
+        Queue::assertPushed(RefreshPropertyRagDocument::class, fn ($job) => $job->propertyId === $property->id && $job->afterCommit === true);
     }
 
     public function test_unapproved_attributes_cannot_be_saved_or_resolved(): void

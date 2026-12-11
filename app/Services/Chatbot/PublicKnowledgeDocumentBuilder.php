@@ -5,14 +5,16 @@ namespace App\Services\Chatbot;
 use App\Models\Phase;
 use App\Models\Project;
 use App\Models\Property;
+use App\Support\AttributeHeadingNormalizer;
 use App\Support\BooleanValueParser;
+use App\Support\PropertyCoreAttributeMap;
 use Generator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
 class PublicKnowledgeDocumentBuilder
 {
-    private const DOCUMENT_VERSION = 2;
+    private const DOCUMENT_VERSION = 3;
 
     /** @var array<string, true> */
     private const APPROVED_BOOLEAN_FIELDS = [
@@ -51,7 +53,8 @@ class PublicKnowledgeDocumentBuilder
             ->available()
             ->select([
                 'id', 'phase_id', 'property_type_id', 'reference', 'title',
-                'description', 'dynamic_fields',
+                'description', 'dynamic_fields', 'floor', 'surface_habitable',
+                'surface_terrasse', 'surface_cadastrale', 'has_2d', 'has_3d', 'id_gesimo',
             ])
             ->with([
                 'phase:id,project_id,name',
@@ -172,7 +175,8 @@ class PublicKnowledgeDocumentBuilder
             ->available()
             ->select([
                 'id', 'phase_id', 'property_type_id', 'reference', 'title',
-                'description', 'dynamic_fields',
+                'description', 'dynamic_fields', 'floor', 'surface_habitable',
+                'surface_terrasse', 'surface_cadastrale', 'has_2d', 'has_3d', 'id_gesimo',
             ])
             ->with([
                 'phase:id,project_id,name',
@@ -279,6 +283,14 @@ class PublicKnowledgeDocumentBuilder
         $this->appendLine($lines, 'Ville', $project?->city);
         $this->appendLine($lines, 'Phase', $property->phase?->name);
         $this->appendLine($lines, 'Description', $property->description);
+        $this->appendLine($lines, 'Étage', $this->corePropertyValue($property, 'floor'));
+        $this->appendLine($lines, 'Surface habitable', $this->corePropertyValue($property, 'surface_habitable'));
+        $this->appendLine($lines, 'Surface terrasse', $this->corePropertyValue($property, 'surface_terrasse'));
+        $this->appendLine($lines, 'Surface cadastrale', $this->corePropertyValue($property, 'surface_cadastrale'));
+        $has2d = BooleanValueParser::parse($this->corePropertyValue($property, 'has_2d'));
+        $has3d = BooleanValueParser::parse($this->corePropertyValue($property, 'has_3d'));
+        $this->appendLine($lines, 'Plan 2D disponible', $has2d === null ? null : ($has2d ? 'oui' : 'non'));
+        $this->appendLine($lines, 'Plan 3D disponible', $has3d === null ? null : ($has3d ? 'oui' : 'non'));
 
         $booleanCharacteristics = $this->approvedBooleanCharacteristics($property);
         $numericCharacteristics = $this->approvedNumericCharacteristics($property);
@@ -333,6 +345,9 @@ class PublicKnowledgeDocumentBuilder
         $characteristics = [];
 
         foreach (self::APPROVED_BOOLEAN_FIELDS as $name => $_) {
+            if (PropertyCoreAttributeMap::field($name) !== null || $this->hasApprovedAttributeValueForHeading($property, $name)) {
+                continue;
+            }
             if (($definitions[$name] ?? null) !== 'boolean' || ! array_key_exists($name, $dynamicFields)) {
                 continue;
             }
@@ -358,6 +373,9 @@ class PublicKnowledgeDocumentBuilder
         $characteristics = [];
 
         foreach (self::APPROVED_NUMERIC_FIELDS as $name => $expectedType) {
+            if (PropertyCoreAttributeMap::field($name) !== null || $this->hasApprovedAttributeValueForHeading($property, $name)) {
+                continue;
+            }
             if (($definitions[$name] ?? null) !== $expectedType || ! array_key_exists($name, $dynamicFields)) {
                 continue;
             }
@@ -394,6 +412,9 @@ class PublicKnowledgeDocumentBuilder
                 || ! $definition->is_chatbot_visible || ! $definition->is_semantic) {
                 continue;
             }
+            if (PropertyCoreAttributeMap::isCoreDefinition($definition->column_name, $definition->aliases)) {
+                continue;
+            }
             if ($definition->propertyTypes->isNotEmpty()
                 && ! $definition->propertyTypes->contains('id', (int) $property->property_type_id)) {
                 continue;
@@ -414,6 +435,38 @@ class PublicKnowledgeDocumentBuilder
         usort($attributes, fn (array $left, array $right): int => strcmp($left['column_key'], $right['column_key']));
 
         return $attributes;
+    }
+
+    private function hasApprovedAttributeValueForHeading(Property $property, string $heading): bool
+    {
+        $expected = AttributeHeadingNormalizer::normalize($heading);
+
+        return $property->attributeValues->contains(function ($value) use ($expected): bool {
+            $attribute = $value->attribute;
+            if (! $attribute || $attribute->status !== 'approved' || ! $attribute->is_active) {
+                return false;
+            }
+            $headings = [$attribute->column_name, ...($attribute->aliases ?? [])];
+
+            return collect($headings)->contains(fn ($candidate) => AttributeHeadingNormalizer::normalize((string) $candidate) === $expected);
+        });
+    }
+
+    private function corePropertyValue(Property $property, string $column): mixed
+    {
+        $value = $property->getAttribute($column);
+        if ($value !== null) {
+            return $value;
+        }
+        $legacy = is_array($property->dynamic_fields) ? $property->dynamic_fields : [];
+        $candidates = [];
+        foreach ($legacy as $heading => $candidate) {
+            if (is_string($heading) && PropertyCoreAttributeMap::field($heading) === $column && $candidate !== null && $candidate !== '') {
+                $candidates[serialize($candidate)] = $candidate;
+            }
+        }
+
+        return count($candidates) === 1 ? reset($candidates) : null;
     }
 
     private function booleanValue(mixed $value): ?bool

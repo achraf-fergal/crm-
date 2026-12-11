@@ -6,6 +6,7 @@ use App\Models\Property;
 use App\Models\PropertyAttribute;
 use App\Models\PropertyAttributeValue;
 use App\Support\AttributeHeadingNormalizer;
+use App\Support\PropertyCoreAttributeMap;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -14,6 +15,9 @@ class PropertyAttributeValueService
     /** Resolve a stable key, label, or approved alias to an attribute. */
     public function resolve(string $heading, bool $approvedOnly = true): ?PropertyAttribute
     {
+        if (PropertyCoreAttributeMap::field($heading) !== null) {
+            return null;
+        }
         $normalized = $this->normalizeHeading($heading);
         $query = PropertyAttribute::query();
         if ($approvedOnly) {
@@ -22,6 +26,9 @@ class PropertyAttributeValueService
 
         $resolved = null;
         foreach ($query->get() as $attribute) {
+            if (PropertyCoreAttributeMap::isCoreDefinition($attribute->column_name, $attribute->aliases)) {
+                continue;
+            }
             if ($attribute->column_key === $heading
                 || $this->normalizeHeading($attribute->column_name) === $normalized
                 || collect($attribute->aliases ?? [])->contains(fn ($alias) => is_string($alias) && $this->normalizeHeading($alias) === $normalized)) {
@@ -59,6 +66,7 @@ class PropertyAttributeValueService
         }
 
         DB::transaction(function () use ($property, $resolved): void {
+            $refreshRag = false;
             $property->attributeValues()->whereHas('attribute', function ($attributes) use ($property): void {
                 $attributes->whereHas('propertyTypes')
                     ->whereDoesntHave('propertyTypes', fn ($types) => $types->where('property_types.id', $property->property_type_id));
@@ -68,7 +76,12 @@ class PropertyAttributeValueService
                 $attribute = $item['attribute'];
                 $value = $item['value'];
                 if ($value === null) {
-                    $property->attributeValues()->where('attribute_key', $key)->delete();
+                    PropertyAttributeValue::query()->updateOrCreate(
+                        ['property_id' => $property->getKey(), 'attribute_key' => $key],
+                        ['value_boolean' => null, 'value_integer' => null, 'value_number' => null, 'value_text' => null,
+                            'source_header' => mb_substr((string) $item['source_header'], 0, 255)],
+                    );
+                    $refreshRag = $refreshRag || $attribute->is_semantic || $attribute->is_chatbot_visible;
 
                     continue;
                 }
@@ -83,10 +96,15 @@ class PropertyAttributeValueService
                     ['property_id' => $property->getKey(), 'attribute_key' => $key],
                     [...$typed, 'source_header' => mb_substr((string) $item['source_header'], 0, 255)],
                 );
+                $refreshRag = $refreshRag || $attribute->is_semantic || $attribute->is_chatbot_visible;
+            }
+            if ($refreshRag) {
+                app(PropertyAttributeRagRefreshDispatcher::class)->dispatchProperty((int) $property->getKey());
             }
         });
     }
 
+    /** Empty input normalizes to an explicit all-null EAV row, suppressing legacy JSON fallback for that key. */
     public function normalizeValue(PropertyAttribute $attribute, mixed $value): mixed
     {
         if ($value === null || (is_string($value) && trim($value) === '')) {
@@ -128,20 +146,67 @@ class PropertyAttributeValueService
 
     private function integer(mixed $value, PropertyAttribute $attribute): int
     {
-        $number = $this->parseNumber($value);
-        if ($number === null || (float) $number !== (float) (int) $number) {
+        if (is_int($value)) {
+            return $value;
+        }
+        if (is_float($value) && is_finite($value) && floor($value) === $value && abs($value) <= PHP_INT_MAX) {
+            return (int) $value;
+        }
+        if (! is_string($value) || ! preg_match('/^[+-]?\d+$/', trim($value))) {
             throw ValidationException::withMessages(["attributes.{$attribute->column_key}" => 'Un entier valide est requis.']);
         }
+        $digits = ltrim(trim($value), '+-0');
+        $limit = ltrim((string) PHP_INT_MAX, '0');
+        if (strlen($digits) > strlen($limit) || (strlen($digits) === strlen($limit) && strcmp($digits, $limit) > 0)) {
+            throw ValidationException::withMessages(["attributes.{$attribute->column_key}" => 'L’entier dépasse la capacité prise en charge.']);
+        }
 
-        return (int) $number;
+        return (int) $value;
     }
 
-    private function decimal(mixed $value, PropertyAttribute $attribute): float
+    private function decimal(mixed $value, PropertyAttribute $attribute): string
     {
-        $number = $this->parseNumber($value);
-        if ($number === null) {
+        if (is_int($value)) {
+            $normalized = (string) $value;
+        } elseif (is_float($value) && is_finite($value)) {
+            $normalized = rtrim(rtrim(number_format($value, 15, '.', ''), '0'), '.');
+        } elseif (is_string($value)) {
+            $normalized = preg_replace('/[\s\p{Z}]+/u', '', trim($value)) ?? '';
+        } else {
+            $normalized = '';
+        }
+
+        $comma = strrpos($normalized, ',');
+        $dot = strrpos($normalized, '.');
+        if ($comma !== false && $dot !== false) {
+            $decimalSeparator = $comma > $dot ? ',' : '.';
+            $thousandsSeparator = $decimalSeparator === ',' ? '.' : ',';
+            $normalized = str_replace($thousandsSeparator, '', $normalized);
+            $normalized = str_replace($decimalSeparator, '.', $normalized);
+        } elseif ($comma !== false || $dot !== false) {
+            $separator = $comma !== false ? ',' : '.';
+            if (substr_count($normalized, $separator) > 1) {
+                $last = strrpos($normalized, $separator);
+                $fractionLength = strlen($normalized) - $last - 1;
+                $normalized = $fractionLength > 0 && $fractionLength <= 6
+                    ? str_replace($separator, '', substr($normalized, 0, $last)).'.'.substr($normalized, $last + 1)
+                    : str_replace($separator, '', $normalized);
+            } else {
+                $normalized = str_replace($separator, '.', $normalized);
+            }
+        }
+
+        if (! preg_match('/^([+-]?)(\d+)(?:\.(\d+))?$/', $normalized, $parts)) {
             throw ValidationException::withMessages(["attributes.{$attribute->column_key}" => 'Un nombre valide est requis.']);
         }
+        $integerDigits = ltrim($parts[2], '0');
+        $fractionDigits = rtrim($parts[3] ?? '', '0');
+        if (strlen($integerDigits) > 12 || strlen($fractionDigits) > 6) {
+            throw ValidationException::withMessages(["attributes.{$attribute->column_key}" => 'Le nombre dépasse la précision autorisée (12 chiffres et 6 décimales).']);
+        }
+
+        return ($parts[1] === '-' ? '-' : '').($integerDigits === '' ? '0' : $integerDigits)
+            .($fractionDigits === '' ? '' : '.'.$fractionDigits);
 
         return $number;
     }
@@ -169,43 +234,5 @@ class PropertyAttributeValueService
     private function normalizeHeading(string $heading): string
     {
         return AttributeHeadingNormalizer::normalize($heading);
-    }
-
-    private function parseNumber(mixed $value): ?float
-    {
-        if ((is_int($value) || is_float($value)) && is_finite((float) $value)) {
-            return (float) $value;
-        }
-        if (! is_string($value)) {
-            return null;
-        }
-        $number = preg_replace('/[\s\p{Z}]+/u', '', trim($value)) ?? '';
-        if (! preg_match('/^[+-]?[0-9.,]+$/', $number)) {
-            return null;
-        }
-        $comma = strrpos($number, ',');
-        $dot = strrpos($number, '.');
-        if ($comma !== false && $dot !== false) {
-            $decimal = $comma > $dot ? ',' : '.';
-            $thousands = $decimal === ',' ? '.' : ',';
-            $number = str_replace($thousands, '', $number);
-            $number = str_replace($decimal, '.', $number);
-        } elseif ($comma !== false) {
-            if (substr_count($number, ',') === 1) {
-                $number = str_replace(',', '.', $number);
-            } else {
-                $lastComma = strrpos($number, ',');
-                $fractionLength = strlen($number) - $lastComma - 1;
-                $number = $fractionLength > 0 && $fractionLength <= 6
-                    ? str_replace(',', '', substr($number, 0, $lastComma)).'.'.substr($number, $lastComma + 1)
-                    : str_replace(',', '', $number);
-            }
-        } elseif (substr_count($number, '.') > 1) {
-            $parts = explode('.', $number);
-            $fraction = array_pop($parts);
-            $number = strlen($fraction) <= 6 ? implode('', $parts).'.'.$fraction : implode('', $parts).$fraction;
-        }
-
-        return is_numeric($number) && is_finite((float) $number) ? (float) $number : null;
     }
 }

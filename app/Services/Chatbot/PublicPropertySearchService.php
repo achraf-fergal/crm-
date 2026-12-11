@@ -6,6 +6,7 @@ use App\Models\Property;
 use App\Models\PropertyAttribute;
 use App\Services\PropertyAttributeValueService;
 use App\Support\BooleanValueParser;
+use App\Support\PropertyCoreAttributeMap;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -83,7 +84,7 @@ class PublicPropertySearchService
                 ->where('is_filterable', true)
                 ->where('is_chatbot_visible', true)
                 ->first();
-            if (! $attribute) {
+            if (! $attribute || PropertyCoreAttributeMap::isCoreDefinition($attribute->column_name, $attribute->aliases)) {
                 throw ValidationException::withMessages(['attribute_filters' => 'Un attribut filtrable approuvé est requis.']);
             }
             $applicableTypeIds = $attribute->propertyTypes()->pluck('property_types.id');
@@ -367,7 +368,7 @@ class PublicPropertySearchService
                 ->where('is_filterable', true)
                 ->where('is_chatbot_visible', true)
                 ->first();
-            if (! $attribute) {
+            if (! $attribute || PropertyCoreAttributeMap::isCoreDefinition($attribute->column_name, $attribute->aliases)) {
                 $validator->errors()->add("attribute_filters.{$index}.code", 'Attribut inconnu, non approuvé ou non autorisé.');
 
                 continue;
@@ -465,19 +466,47 @@ class PublicPropertySearchService
 
     private function dynamicValue(Property $property, string $key): mixed
     {
+        $coreField = PropertyCoreAttributeMap::field($key);
+        if ($coreField !== null && $property->getAttribute($coreField) !== null) {
+            return $property->getAttribute($coreField);
+        }
+        $expected = $this->normalizeKey($key);
+        $attributeValue = $coreField === null ? $property->attributeValues->first(function ($candidate) use ($expected, $property): bool {
+            $attribute = $candidate->attribute;
+            if (! $attribute || $attribute->status !== 'approved' || ! $attribute->is_active || ! $attribute->is_chatbot_visible) {
+                return false;
+            }
+            if ($attribute->propertyTypes->isNotEmpty() && ! $attribute->propertyTypes->contains('id', (int) $property->property_type_id)) {
+                return false;
+            }
+            foreach ([$attribute->column_name, ...($attribute->aliases ?? [])] as $heading) {
+                if ($this->normalizeKey((string) $heading) === $expected) {
+                    return true;
+                }
+            }
+
+            return false;
+        }) : null;
+        if ($attributeValue) {
+            return $attributeValue->typedValue();
+        }
+
         $fields = $property->dynamic_fields;
         if (! is_array($fields)) {
             return null;
         }
 
-        $expected = $this->normalizeKey($key);
+        $legacyCandidates = [];
         foreach ($fields as $field => $value) {
-            if (is_string($field) && $this->normalizeKey($field) === $expected) {
-                return $value;
+            if (is_string($field)
+                && ($coreField === null
+                    ? PropertyCoreAttributeMap::field($field) === null && $this->normalizeKey($field) === $expected
+                    : PropertyCoreAttributeMap::field($field) === $coreField)) {
+                $legacyCandidates[serialize($value)] = $value;
             }
         }
 
-        return null;
+        return count($legacyCandidates) === 1 ? reset($legacyCandidates) : null;
     }
 
     private function normalizeKey(string $key): string

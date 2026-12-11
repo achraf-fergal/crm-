@@ -361,6 +361,94 @@ class PropertyXlsxImportTest extends TestCase
             ->assertSessionHas('error')->assertSessionHas('import_errors');
     }
 
+    public function test_invalid_boolean_excel_value_is_a_row_error_instead_of_silent_false(): void
+    {
+        $file = $this->workbookUpload([...$this->headers(), 'D2'], [[
+            'BAD-BOOLEAN', 'Bien avec valeur invalide', '', 'Résidence Atlas', 'Phase 1', 'Appartement', '', 50, 500000, 'peut-être',
+        ]]);
+
+        $this->actingAs($this->admin)->post(route('properties.import'), ['file' => $file])
+            ->assertRedirect(route('properties.index'))
+            ->assertSessionHas('import_summary', ['imported' => 0, 'failed' => 1])
+            ->assertSessionHas('import_errors');
+
+        $this->assertDatabaseMissing('properties', ['reference' => 'BAD-BOOLEAN']);
+    }
+
+    public function test_maquette_update_preserves_crm_price_and_description(): void
+    {
+        $property = Property::factory()->create([
+            'phase_id' => $this->phase->id,
+            'property_type_id' => $this->propertyType->id,
+            'property_status_id' => $this->availableStatus->id,
+            'reference' => 'MAQ-PRESERVE-01',
+            'price' => 875000,
+            'description' => 'Description entered in the CRM',
+        ]);
+        $file = $this->workbookUpload(['ID', 'IMMEUBLE', 'APP', 'TYPE', 'SUR_APP'], [[
+            'MAQ-PRESERVE-01', 'Bâtiment A', 'A-12', 'Appartement', 78,
+        ]]);
+
+        $this->actingAs($this->admin)->post(route('properties.import'), [
+            'file' => $file, 'mode' => 'update', 'phase_id' => $this->phase->id,
+        ])->assertRedirect(route('properties.index'))
+            ->assertSessionHas('import_summary', ['imported' => 1, 'failed' => 0]);
+
+        $property->refresh();
+        $this->assertEquals(875000, $property->price);
+        $this->assertSame('Description entered in the CRM', $property->description);
+    }
+
+    public function test_standard_and_maquette_imports_reject_reference_from_another_phase(): void
+    {
+        $otherPhase = Phase::factory()->create([
+            'project_id' => $this->project->id, 'name' => 'Phase 2', 'reference' => 'PHASE-002',
+        ]);
+        $existing = Property::factory()->create([
+            'phase_id' => $otherPhase->id,
+            'property_type_id' => $this->propertyType->id,
+            'property_status_id' => $this->availableStatus->id,
+            'reference' => 'GLOBAL-REF-01',
+            'title' => 'Original property',
+        ]);
+        $standard = $this->workbookUpload($this->headers(), [[
+            'GLOBAL-REF-01', 'Should not move', '', 'Résidence Atlas', 'Phase 1', 'Appartement', '', 50, 500000,
+        ]]);
+        foreach (['create', 'update'] as $mode) {
+            $this->actingAs($this->admin)->post(route('properties.import'), ['file' => $standard, 'mode' => $mode])
+                ->assertSessionHas('import_errors');
+        }
+
+        $maquette = $this->workbookUpload(['ID', 'IMMEUBLE', 'APP', 'TYPE', 'SUR_APP'], [[
+            'GLOBAL-REF-01', 'Bâtiment B', 'B-01', 'Appartement', 80,
+        ]]);
+        foreach (['create', 'update'] as $mode) {
+            $this->actingAs($this->admin)->post(route('properties.import'), [
+                'file' => $maquette, 'mode' => $mode, 'phase_id' => $this->phase->id,
+            ])->assertSessionHas('import_errors');
+        }
+
+        $this->assertSame('Original property', $existing->fresh()->title);
+        $this->assertSame($otherPhase->id, $existing->fresh()->phase_id);
+    }
+
+    public function test_pending_attribute_review_preserves_import_mode_and_phase(): void
+    {
+        $file = $this->workbookUpload(['ID', 'IMMEUBLE', 'APP', 'TYPE', 'SUR_APP', 'New approved later'], [[
+            'MODE-KEEP-01', 'Bâtiment A', 'A-1', 'Appartement', 60, 'sample',
+        ]]);
+
+        $this->actingAs($this->admin)->post(route('properties.import'), [
+            'file' => $file, 'mode' => 'update', 'phase_id' => $this->phase->id,
+        ])->assertRedirect(route('properties.index'))
+            ->assertSessionHas('import_mode', 'update');
+        $this->assertSame((string) $this->phase->id, (string) session('import_phase_id'));
+
+        $this->get(route('properties.index'))
+            ->assertSee('value="update" selected', false)
+            ->assertSee('mise a jour', false);
+    }
+
     /** @return array<int, string> */
     private function headers(): array
     {

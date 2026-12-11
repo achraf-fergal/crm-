@@ -198,14 +198,63 @@
                 @endif
 
                 {{-- Dynamic features --}}
-                @if($property->dynamic_fields && count($property->dynamic_fields))
+                @php
+                    $legacyFields = collect($property->dynamic_fields ?? []);
+                    $publicDynamicFields = $legacyFields
+                        ->reject(fn ($value, $key) => \App\Support\PropertyCoreAttributeMap::field((string) $key) !== null)
+                        ->all();
+                    foreach (array_keys($publicDynamicFields) as $legacyHeading) {
+                        $normalizedHeading = \App\Support\AttributeHeadingNormalizer::normalize((string) $legacyHeading);
+                        $matchingAttributeValues = $property->attributeValues->filter(function ($entry) use ($normalizedHeading, $property) {
+                            $attribute = $entry->attribute;
+                            if (!$attribute || $attribute->status !== 'approved' || !$attribute->is_active) {
+                                return false;
+                            }
+                            if ($attribute->propertyTypes->isNotEmpty() && !$attribute->propertyTypes->contains('id', (int) $property->property_type_id)) {
+                                return false;
+                            }
+                            return collect([$attribute->column_name, ...($attribute->aliases ?? [])])
+                                ->contains(fn ($heading) => \App\Support\AttributeHeadingNormalizer::normalize((string) $heading) === $normalizedHeading);
+                        });
+                        if ($matchingAttributeValues->count() === 1) {
+                            $typedValue = $matchingAttributeValues->first()->typedValue();
+                            if ($typedValue === null) {
+                                unset($publicDynamicFields[$legacyHeading]);
+                            } else {
+                                $publicDynamicFields[$legacyHeading] = $typedValue;
+                            }
+                        }
+                    }
+                    foreach (\App\Support\PropertyCoreAttributeMap::fields() as $coreField) {
+                        if ($property->getAttribute($coreField) !== null) {
+                            $publicDynamicFields[$coreField] = $property->getAttribute($coreField);
+                            continue;
+                        }
+                        $legacyCoreValues = $legacyFields
+                            ->filter(fn ($value, $key) => is_string($key) && \App\Support\PropertyCoreAttributeMap::field($key) === $coreField && $value !== null && $value !== '')
+                            ->unique(fn ($value) => serialize($value));
+                        if ($legacyCoreValues->count() === 1) {
+                            $publicDynamicFields[$coreField] = $legacyCoreValues->first();
+                        }
+                    }
+                @endphp
+                @if($publicDynamicFields !== [])
                     <div class="detail-panel">
                         <h2 class="panel-title">Caractéristiques</h2>
                         <div class="row g-3 feature-grid">
-                            @foreach($property->dynamic_fields as $key => $value)
+                            @foreach($publicDynamicFields as $key => $value)
                                 <div class="col-sm-6 col-lg-4">
                                     <div class="feature-item">
-                                        <div class="feature-label">{{ ucfirst(str_replace('_', ' ', $key)) }}</div>
+                                        <div class="feature-label">{{ match ($key) {
+                                            'floor' => 'Étage',
+                                            'surface_habitable' => 'Surface habitable',
+                                            'surface_terrasse' => 'Surface terrasse',
+                                            'surface_cadastrale' => 'Surface cadastrale',
+                                            'has_2d' => 'Plan 2D',
+                                            'has_3d' => 'Plan 3D',
+                                            'id_gesimo' => 'ID GESIMO',
+                                            default => ucfirst(str_replace('_', ' ', $key)),
+                                        } }}</div>
                                         <div class="feature-value">
                                             @if(is_bool($value))
                                                 {{ $value ? 'Oui' : 'Non' }}

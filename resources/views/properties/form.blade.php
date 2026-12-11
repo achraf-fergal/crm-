@@ -432,6 +432,21 @@
     Paramètres spécifiques
 </h5>
 
+<h5 class="mb-3">Champs Maquette synchronisés</h5>
+<div class="row">
+    <div class="col-md-4 mb-3"><label class="form-label" for="core-floor">Étage</label><input id="core-floor" type="number" name="floor" class="form-control" value="{{ old('floor', $property->floor ?? '') }}"></div>
+    <div class="col-md-4 mb-3"><label class="form-label" for="core-surface-habitable">Surface habitable</label><input id="core-surface-habitable" type="number" step="0.01" name="surface_habitable" class="form-control" value="{{ old('surface_habitable', $property->surface_habitable ?? '') }}"></div>
+    <div class="col-md-4 mb-3"><label class="form-label" for="core-surface-terrasse">Surface terrasse</label><input id="core-surface-terrasse" type="number" step="0.01" name="surface_terrasse" class="form-control" value="{{ old('surface_terrasse', $property->surface_terrasse ?? '') }}"></div>
+    <div class="col-md-4 mb-3"><label class="form-label" for="core-surface-cadastrale">Surface cadastrale</label><input id="core-surface-cadastrale" type="number" step="0.01" name="surface_cadastrale" class="form-control" value="{{ old('surface_cadastrale', $property->surface_cadastrale ?? '') }}"></div>
+    <div class="col-md-4 mb-3"><label class="form-label" for="core-id-gesimo">ID GESIMO</label><input id="core-id-gesimo" type="text" name="id_gesimo" class="form-control" value="{{ old('id_gesimo', $property->id_gesimo ?? '') }}"></div>
+    @foreach(['has_2d' => 'Plan 2D', 'has_3d' => 'Plan 3D'] as $field => $label)
+        @php
+            $coreFlag = old($field, $property->{$field} ?? null);
+        @endphp
+        <div class="col-md-4 mb-3"><label class="form-label" for="core-{{ $field }}">{{ $label }}</label><select id="core-{{ $field }}" name="{{ $field }}" class="form-select"><option value="" @selected($coreFlag === null || $coreFlag === '')>Inconnu</option><option value="1" @selected($coreFlag === true || (string) $coreFlag === '1')>Oui</option><option value="0" @selected($coreFlag === false || (string) $coreFlag === '0')>Non</option></select></div>
+    @endforeach
+</div>
+
 @if(isset($propertyAttributes) && $propertyAttributes->isNotEmpty())
     <div class="row" id="approved-property-attributes">
         @foreach($propertyAttributes as $attribute)
@@ -444,8 +459,8 @@
                 @if($attribute->data_type === 'boolean')
                     <select class="form-select" id="attribute-{{ $attribute->id }}" name="attributes[{{ $attribute->column_key }}]">
                         <option value="">—</option>
-                        <option value="1" @selected((string) $attributeValue === '1')>Oui</option>
-                        <option value="0" @selected((string) $attributeValue === '0')>Non</option>
+                        <option value="1" @selected($attributeValue === true || (string) $attributeValue === '1')>Oui</option>
+                        <option value="0" @selected($attributeValue === false || (string) $attributeValue === '0')>Non</option>
                     </select>
                 @elseif($attribute->data_type === 'select')
                     <select class="form-select" id="attribute-{{ $attribute->id }}" name="attributes[{{ $attribute->column_key }}]">
@@ -473,6 +488,8 @@
         })->values()
     ) }}"
     data-old-values="{{ json_encode(old('dynamic_fields', $property->dynamic_fields ?? [])) }}"
+    data-core-headings="{{ json_encode(\App\Support\PropertyCoreAttributeMap::headings()) }}"
+    data-eav-headings="{{ json_encode($propertyAttributes->flatMap(fn ($attribute) => [$attribute->column_key, $attribute->column_name, ...($attribute->aliases ?? [])])->values()) }}"
 >
     {{-- Les champs du type de bien seront ajoutés ici avec JavaScript --}}
 </div>
@@ -499,6 +516,14 @@
 const select = document.getElementById('property_type_id');
 
 const container = document.getElementById('dynamic-fields');
+const propertyTypes = JSON.parse(container.dataset.propertyTypes || '[]');
+const oldValues = JSON.parse(container.dataset.oldValues || '{}');
+const coreHeadings = new Set(JSON.parse(container.dataset.coreHeadings || '[]').map(normalizeHeading));
+const approvedEavHeadings = new Set(JSON.parse(container.dataset.eavHeadings || '[]').map(normalizeHeading));
+
+function normalizeHeading(value) {
+    return String(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
 
 
 function renderFields(typeId)
@@ -515,6 +540,8 @@ function renderFields(typeId)
     }
 
     Object.entries(type.fields).forEach(([name,fieldType])=>{
+
+        if (coreHeadings.has(normalizeHeading(name)) || approvedEavHeadings.has(normalizeHeading(name))) return;
 
         let input='';
 

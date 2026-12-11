@@ -22,6 +22,7 @@ class ChatbotRagEmbed extends Command
                             {--limit=100 : Maximum number of documents in this run (1-100)}
                             {--batch-size=10 : Number of inputs per Gemini request (1-100)}
                             {--profile= : Active RAG profile key}
+                            {--document= : Embed only this exact stored document key}
                             {--retry-failed : Retry documents marked failed}
                             {--dry-run : Report candidates without calling Gemini}';
 
@@ -59,6 +60,7 @@ class ChatbotRagEmbed extends Command
             ->where('current_profile_key', $profile->profile_key)
             ->where('is_eligible', true)
             ->whereIn('index_status', $statuses)
+            ->when($this->option('document'), fn ($query) => $query->where('document_key', $this->option('document')))
             ->orderBy('document_key')
             ->limit($limit)
             ->get();

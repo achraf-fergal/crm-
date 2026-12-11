@@ -8,6 +8,7 @@ use App\Models\Project;
 use App\Models\Property;
 use App\Models\PropertyStatus;
 use App\Models\PropertyType;
+use App\Services\MaquetteApiService;
 use Illuminate\Http\Request;
 
 class PropertyController extends Controller
@@ -135,7 +136,7 @@ class PropertyController extends Controller
         $projectReference = trim((string) $request->query('project', ''));
 
         $query = Property::published()
-            ->with(['phase.project', 'propertyType', 'propertyStatus', 'images', 'coverImage', 'maquetteApiConnection']);
+            ->with(['phase.project', 'propertyType', 'propertyStatus', 'images', 'coverImage', 'maquetteApiConnection', 'attributeValues.attribute.propertyTypes:id']);
 
         if ($connectionPublicId !== '') {
             $query->whereHas('maquetteApiConnection', function ($q) use ($connectionPublicId) {
@@ -165,7 +166,7 @@ class PropertyController extends Controller
 
             $isValidMaquetteData =
                 (($maquetteData['id_apartment'] ?? null) === $property->reference || ($maquetteData['id_apartment'] ?? null) === $property->maquette_reference)
-                && (!$expectedProjectReference || ($maquetteData['project_reference'] ?? null) === $expectedProjectReference);
+                && (! $expectedProjectReference || ($maquetteData['project_reference'] ?? null) === $expectedProjectReference);
 
             if (! $isValidMaquetteData) {
                 $maquetteData = null;
@@ -178,7 +179,7 @@ class PropertyController extends Controller
             if ($connection && $connection->isPublished()) {
                 try {
                     $lookupRef = $property->maquette_reference ?: $property->reference;
-                    $service = app(\App\Services\MaquetteApiService::class);
+                    $service = app(MaquetteApiService::class);
                     $dto = $service->getApartmentData($lookupRef, $connection);
                     if ($dto) {
                         $expectedRef = $connection->external_project_reference ?: $property->phase?->project?->reference;
@@ -196,38 +197,38 @@ class PropertyController extends Controller
         $plan3dUrl = null;
         $plan2dUrl = null;
 
-    $codeCandidates = array_unique(array_filter([
-        $property->reference,
-        $property->maquette_reference,
-        preg_match('/(I[1-6][A-Za-z0-9]{2,3})/i', (string) $property->title, $m) ? strtoupper($m[1]) : null,
-        preg_match('/(I[1-6][A-Za-z0-9]{2,3})/i', (string) $property->reference, $m) ? strtoupper($m[1]) : null,
-        strtoupper(trim((string) $property->reference)),
-        strtoupper(trim((string) $property->title)),
-    ]));
+        $codeCandidates = array_unique(array_filter([
+            $property->reference,
+            $property->maquette_reference,
+            preg_match('/(I[1-6][A-Za-z0-9]{2,3})/i', (string) $property->title, $m) ? strtoupper($m[1]) : null,
+            preg_match('/(I[1-6][A-Za-z0-9]{2,3})/i', (string) $property->reference, $m) ? strtoupper($m[1]) : null,
+            strtoupper(trim((string) $property->reference)),
+            strtoupper(trim((string) $property->title)),
+        ]));
 
-    foreach ($codeCandidates as $code) {
-        if (! $code || preg_match('/[\/\\\\]|\.\./', $code)) {
-            continue;
+        foreach ($codeCandidates as $code) {
+            if (! $code || preg_match('/[\/\\\\]|\.\./', $code)) {
+                continue;
+            }
+
+            if (! $plan3dUrl && file_exists(public_path("plans/{$code}_3D.jpg"))) {
+                $plan3dUrl = asset("plans/{$code}_3D.jpg");
+            }
+
+            if (! $plan2dUrl && file_exists(public_path("plans/{$code}_2D.jpg"))) {
+                $plan2dUrl = asset("plans/{$code}_2D.jpg");
+            }
+
+            if ($plan3dUrl && $plan2dUrl) {
+                break;
+            }
         }
 
-        if (! $plan3dUrl && file_exists(public_path("plans/{$code}_3D.jpg"))) {
-            $plan3dUrl = asset("plans/{$code}_3D.jpg");
-        }
-
-        if (! $plan2dUrl && file_exists(public_path("plans/{$code}_2D.jpg"))) {
-            $plan2dUrl = asset("plans/{$code}_2D.jpg");
-        }
-
-        if ($plan3dUrl && $plan2dUrl) {
-            break;
-        }
+        return view('public.properties.show', compact(
+            'property',
+            'maquetteData',
+            'plan3dUrl',
+            'plan2dUrl'
+        ));
     }
-
-    return view('public.properties.show', compact(
-        'property',
-        'maquetteData',
-        'plan3dUrl',
-        'plan2dUrl'
-    ));
-}
 }

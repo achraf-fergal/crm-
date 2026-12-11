@@ -30,7 +30,7 @@ class PropertyImportService
         'apartment_number' => ['app', 'appartement', 'numero appartement', 'numero app', 'apartment', 'apartment number', 'bien'],
         'floor' => ['etage', 'floor', 'niv', 'niveau'],
         'surface_habitable' => ['sur app', 'surface app', 'surface habitable', 'sur_app'],
-        'surface_terrasse' => ['sur ter', 'surface ter', 'surface terrasse', 'sur_ter'],
+        'surface_terrasse' => ['sur ter', 'surface ter', 'surface terrasse', 'sur_ter', 'terrace', 'terrasse'],
         'surface_cadastrale' => ['sur cad', 'surface cad', 'surface cadastrale', 'sur_cad'],
         't360' => ['t360'],
         'id_gesimo' => ['id gesimo', 'id_gesimo', 'gesimo'],
@@ -176,12 +176,20 @@ class PropertyImportService
                 }
 
                 $record = ['_row_number' => (int) $rowNumber];
+                $cellErrors = [];
                 foreach ($columns as $header => $columnIndex) {
                     $cell = $cells[$columnIndex] ?? null;
-                    $record[$header] = str_starts_with($header, '_unknown_')
-                        ? $this->normalizeText($this->cellText($cell, false))
-                        : $this->cellValue($cell, $header);
+                    try {
+                        $record[$header] = str_starts_with($header, '_unknown_')
+                            ? $this->normalizeText($this->cellText($cell, false))
+                            : $this->cellValue($cell, $header);
+                    } catch (\UnexpectedValueException $exception) {
+                        $sourceLabel = $sourceHeaders[$header] ?? $header;
+                        $cellErrors[] = "Ligne Excel {$rowNumber}, colonne « {$sourceLabel} » : {$exception->getMessage()}";
+                        $record[$header] = null;
+                    }
                 }
+                $record['_cell_errors'] = $cellErrors;
 
                 $hasImportableValue = false;
                 foreach ($record as $key => $value) {
@@ -356,8 +364,16 @@ class PropertyImportService
 
         if (in_array($header, ['has_2d', 'has_3d'], true)) {
             $flag = Str::lower($this->normalizeText($value) ?? '');
-
-            return in_array($flag, ['1', 'oui', 'yes', 'true', 'x', 'y', 'o'], true);
+            if ($flag === '') {
+                return null;
+            }
+            if (in_array($flag, ['1', 'oui', 'yes', 'true', 'x', 'y', 'o'], true)) {
+                return true;
+            }
+            if (in_array($flag, ['0', 'non', 'no', 'false', 'n', 'faux'], true)) {
+                return false;
+            }
+            throw new \UnexpectedValueException('valeur booléenne attendue (oui/non, 1/0, true/false).');
         }
 
         return $this->normalizeText($value);

@@ -6,6 +6,7 @@ use App\Models\Phase;
 use App\Models\Project;
 use App\Models\Property;
 use App\Models\PropertyAttribute;
+use App\Models\PropertyAttributeValue;
 use App\Models\PropertyStatus;
 use App\Models\PropertyType;
 use App\Services\Chatbot\PublicKnowledgeDocumentBuilder;
@@ -89,7 +90,7 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
         $phaseDocument = collect($documents)->firstWhere('document_key', 'phase:'.$phase->id);
 
         $this->assertNotNull($phaseDocument);
-        $this->assertSame(2, $phaseDocument['document_version']);
+        $this->assertSame(3, $phaseDocument['document_version']);
         $this->assertStringContainsString('Tranche Centre', $phaseDocument['content']);
         $this->assertStringContainsString('PH-CENTRE', $phaseDocument['content']);
         $this->assertStringContainsString('Résidence Centrale', $phaseDocument['content']);
@@ -162,7 +163,34 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
         $this->assertNull($builder->buildForCandidate('property:'.$property->id));
     }
 
-    public function test_dataset_v2_documents_match_the_version_two_builder_output(): void
+    public function test_property_document_uses_core_fields_and_excludes_legacy_core_duplicates(): void
+    {
+        $property = $this->property(
+            ['floor' => 2, 'surface_habitable' => 75, 'surface_terrasse' => 8, 'surface_cadastrale' => 90, 'has_2d' => false, 'has_3d' => true],
+            ['Étage' => 'integer', 'SUR_TER' => 'decimal'],
+            ['Étage' => 99, 'SUR_TER' => 999],
+        );
+        $legacyCore = PropertyAttribute::create([
+            'column_key' => 'legacy_floor_duplicate', 'column_name' => 'Étage', 'aliases' => ['floor'],
+            'description' => 'Legacy duplicate.', 'data_type' => 'integer', 'is_active' => true,
+            'is_semantic' => true, 'is_chatbot_visible' => true, 'status' => 'approved',
+        ]);
+        PropertyAttributeValue::create([
+            'property_id' => $property->id, 'attribute_key' => $legacyCore->column_key,
+            'value_integer' => 99, 'source_header' => 'Étage',
+        ]);
+
+        $document = $this->propertyDocument($property);
+
+        $this->assertStringContainsString('Étage: 2', $document['content']);
+        $this->assertStringContainsString('Surface terrasse: 8.00', $document['content']);
+        $this->assertStringContainsString('Surface habitable: 75.00', $document['content']);
+        $this->assertStringNotContainsString('999', $document['content']);
+        $this->assertStringNotContainsString('99', $document['content']);
+        $this->assertFalse(collect($document['metadata']['semantic_attributes'] ?? [])->contains('column_key', 'legacy_floor_duplicate'));
+    }
+
+    public function test_dataset_v2_documents_are_upgraded_with_canonical_core_fields(): void
     {
         $project = $this->project([
             'reference' => 'PRJ-CONTEXT',
@@ -201,7 +229,15 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
         foreach ($actualDocuments as $actualDocument) {
             $fixtureDocument = $datasetDocuments[$actualDocument['document_key']];
             unset($fixtureDocument['document_id']);
-            $this->assertSame($actualDocument, $fixtureDocument, $actualDocument['document_key']);
+            $this->assertSame(3, $actualDocument['document_version']);
+            if ($actualDocument['document_type'] !== 'property') {
+                unset($fixtureDocument['document_version'], $actualDocument['document_version'], $fixtureDocument['content_hash'], $actualDocument['content_hash']);
+                $this->assertSame($actualDocument, $fixtureDocument, $actualDocument['document_key']);
+            } else {
+                $this->assertStringContainsString('Plan 2D disponible: non', $actualDocument['content']);
+                $this->assertStringContainsString('Plan 3D disponible: non', $actualDocument['content']);
+                $this->assertSame('public-rag-golden-v2', $dataset['dataset_version']);
+            }
         }
     }
 
@@ -295,8 +331,8 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
         $document = $this->propertyDocument($property);
 
         $this->assertStringNotContainsString('Jumelée', $document['content']);
-        $this->assertStringNotContainsString('Surface terrasse', $document['content']);
-        $this->assertStringNotContainsString('Étage', $document['content']);
+        $this->assertStringContainsString('Surface terrasse: 24', $document['content']);
+        $this->assertStringContainsString('Étage: 4', $document['content']);
         $this->assertStringNotContainsString("Nombre d'étages", $document['content']);
         $this->assertArrayNotHasKey('Surface terrasse', $document['metadata']['numeric_characteristics'] ?? []);
         $this->assertArrayNotHasKey('Étage', $document['metadata']['numeric_characteristics'] ?? []);
@@ -453,7 +489,7 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
         $this->assertSame($phase->id, $document['source_id']);
         $this->assertSame('phase', $document['document_type']);
         $this->assertSame('phase:'.$phase->id, $document['document_key']);
-        $this->assertSame(2, $document['document_version']);
+        $this->assertSame(3, $document['document_version']);
         $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $document['content_hash']);
     }
 

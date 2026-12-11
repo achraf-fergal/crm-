@@ -578,8 +578,8 @@
                   <div class="mb-3">
                       <label for="properties-import-mode" class="form-label">Mode</label>
                       <select name="mode" id="properties-import-mode" class="form-select" required>
-                          <option value="create">Créer de nouveaux biens</option>
-                          <option value="update">Mettre à jour les biens correspondants</option>
+                          <option value="create" @selected(session('import_mode', old('mode', 'create')) === 'create')>Créer de nouveaux biens</option>
+                          <option value="update" @selected(session('import_mode', old('mode')) === 'update')>Mettre à jour les biens correspondants</option>
                       </select>
                       <div class="form-text">Le mode mise à jour identifie un bien par référence et tranche. Le statut et la publication restent inchangés.</div>
                   </div>
@@ -594,7 +594,7 @@
                     <select name="phase_id" id="properties-import-phase" class="form-select">
                         <option value="">Sélectionner une tranche</option>
                         @foreach($phases as $phase)
-                            <option value="{{ $phase->id }}">{{ $phase->project?->label }} — {{ $phase->name }}</option>
+                            <option value="{{ $phase->id }}" @selected((string) session('import_phase_id', old('phase_id')) === (string) $phase->id)>{{ $phase->project?->label }} — {{ $phase->name }}</option>
                         @endforeach
                     </select>
                     <div class="form-text">Le format appartements ne contient pas le projet ni la tranche. Son prix est initialisé à 0.</div>
@@ -639,7 +639,7 @@
                 <div class="mb-2"><strong>{{ $pending['column_name'] }}</strong> · {{ $pending['row_count'] }} ligne(s)<br>
                     <small>Exemples : {{ implode(', ', $pending['sample_values']) ?: 'aucune valeur' }}</small></div>
             @endforeach
-            <p>Le fichier n’a pas été importé. Approuvez les définitions puis réimportez-le en mode création.</p>
+            <p>Le fichier n'a pas ete importe. Approuvez les definitions puis reimportez-le en mode {{ session('import_mode', 'create') === 'update' ? 'mise a jour' : 'creation' }}.</p>
             <a href="{{ route('property-attributes.index') }}">Examiner les définitions</a>
         </div>
     </div>
