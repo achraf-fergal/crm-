@@ -50,6 +50,8 @@ class PropertyAttributeValueTest extends TestCase
     public function test_core_property_headings_never_resolve_to_eav_attributes(): void
     {
         foreach ([
+            'BUILDING' => 'building', 'Immeuble' => 'building', 'APP' => 'apartment_number',
+            'Appartement' => 'apartment_number', 'T360' => 't360',
             'ETAGE' => 'floor', 'Étage' => 'floor', 'SUR_TER' => 'surface_terrasse',
             'Surface terrasse' => 'surface_terrasse', 'SUR_APP' => 'surface_habitable',
             'SUR_CAD' => 'surface_cadastrale', 'D2' => 'has_2d', 'D3' => 'has_3d',
@@ -79,6 +81,54 @@ class PropertyAttributeValueTest extends TestCase
         $attribute = $this->attribute('exact_count', 'integer');
         $service = app(PropertyAttributeValueService::class);
         $this->assertSame(9007199254740991, $service->normalizeValue($attribute, '9007199254740991'));
+    }
+
+    public function test_shared_typed_normalization_preserves_boolean_null_integer_decimal_select_and_text_values(): void
+    {
+        $service = app(PropertyAttributeValueService::class);
+        $boolean = $this->attribute('contract_boolean', 'boolean');
+        foreach ([['Oui', true], ['Non', false], [true, true], [false, false], [1, true], [0, false], [null, null]] as [$input, $expected]) {
+            $this->assertSame($expected, $service->normalizeValue($boolean, $input));
+        }
+
+        $integer = $this->attribute('contract_integer', 'integer');
+        $this->assertSame(24, $service->normalizeValue($integer, '24'));
+        foreach (['24.5', '24,5', 'invalid'] as $invalid) {
+            try {
+                $service->normalizeValue($integer, $invalid);
+                $this->fail('Fractional and non-numeric values must not be stored as integers.');
+            } catch (ValidationException) {
+                $this->assertTrue(true);
+            }
+        }
+
+        $decimal = $this->attribute('contract_decimal', 'decimal');
+        $this->assertSame('24.5', $service->normalizeValue($decimal, '24,5'));
+        $this->assertSame('1234.56', $service->normalizeValue($decimal, '1,234.56'));
+        $this->assertSame('1234.5', $service->normalizeValue($decimal, '1 234,5'));
+
+        $select = $this->attribute('contract_select', 'select');
+        $select->options()->create(['option_value' => 'approved-option', 'option_label' => 'Approved', 'is_active' => true]);
+        $this->assertSame('approved-option', $service->normalizeValue($select, 'approved-option'));
+        $this->expectException(ValidationException::class);
+        $service->normalizeValue($select, 'unapproved-option');
+    }
+
+    public function test_null_boolean_is_saved_as_null_and_scalar_text_is_preserved(): void
+    {
+        $property = Property::factory()->create();
+        $boolean = $this->attribute('nullable_boolean', 'boolean');
+        $text = $this->attribute('scalar_text', 'text');
+        $service = app(PropertyAttributeValueService::class);
+
+        $service->save($property, ['nullable_boolean' => null]);
+        $service->save($property, ['scalar_text' => false]);
+
+        $this->assertDatabaseHas('property_attribute_values', [
+            'property_id' => $property->id, 'attribute_key' => $boolean->column_key,
+            'value_boolean' => null, 'value_text' => null,
+        ]);
+        $this->assertSame('false', PropertyAttributeValue::where('attribute_key', $text->column_key)->value('value_text'));
     }
 
     public function test_decimal_precision_matches_decimal_18_6_storage(): void
@@ -282,6 +332,7 @@ class PropertyAttributeValueTest extends TestCase
             'data_type' => 'boolean',
             'aliases_text' => "Near sea\nNear coastline",
             'is_filterable' => '1',
+            'is_public' => '1',
             'is_semantic' => '1',
             'is_chatbot_visible' => '1',
         ])->assertRedirect(route('property-attributes.index'));
@@ -290,6 +341,7 @@ class PropertyAttributeValueTest extends TestCase
         $this->assertSame('approved', $attribute->status);
         $this->assertTrue($attribute->is_active);
         $this->assertTrue($attribute->is_filterable);
+        $this->assertTrue($attribute->is_public);
         $this->assertTrue($attribute->is_semantic);
         $this->assertTrue($attribute->is_chatbot_visible);
         $this->assertSame('boolean', $attribute->data_type);

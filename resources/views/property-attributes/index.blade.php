@@ -25,6 +25,7 @@
                         <div class="col-md-6"><label class="form-label">Choix si type liste (un par ligne)</label><textarea class="form-control" name="options_text">{{ $attribute->options->where('is_active', true)->pluck('option_value')->implode("\n") }}</textarea></div>
                         <div class="col-12 d-flex gap-3">
                             <label><input type="checkbox" name="is_filterable" value="1" @checked($attribute->is_filterable)> Filtrable</label>
+                            <label><input type="checkbox" name="is_public" value="1" @checked($attribute->is_public)> Afficher sur le site public</label>
                             <label><input type="checkbox" name="is_semantic" value="1" @checked($attribute->is_semantic)> Sémantique</label>
                             <label><input type="checkbox" name="is_chatbot_visible" value="1" @checked($attribute->is_chatbot_visible)> Visible chatbot</label>
                         </div>

@@ -7,6 +7,9 @@ class PropertyCoreAttributeMap
 {
     private const FIELDS = [
         'floor' => ['floor', 'etage', 'niveau', 'niv'],
+        'building' => ['immeuble', 'immeble', 'building', 'batiment', 'batiment immeuble'],
+        'apartment_number' => ['app', 'appartement', 'numero appartement', 'numero app', 'apartment', 'apartment number'],
+        't360' => ['t360'],
         'surface_terrasse' => ['surface terrasse', 'sur ter', 'surface ter', 'sur_ter', 'terrace', 'terrasse'],
         'surface_habitable' => ['surface habitable', 'sur app', 'surface app', 'sur_app'],
         'surface_cadastrale' => ['surface cadastrale', 'sur cad', 'surface cad', 'sur_cad'],

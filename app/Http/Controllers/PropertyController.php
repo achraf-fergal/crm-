@@ -831,8 +831,8 @@ class PropertyController extends Controller implements HasMiddleware
                             'surface_cadastrale' => $row['surface_cadastrale'] ?? null,
                             't360' => $row['t360'] ?? null,
                             'id_gesimo' => $row['id_gesimo'] ?? null,
-                            'has_2d' => $row['has_2d'] ?? false,
-                            'has_3d' => $row['has_3d'] ?? false,
+                            'has_2d' => $row['has_2d'] ?? null,
+                            'has_3d' => $row['has_3d'] ?? null,
                             'price' => 0,
                         ];
                         if ($existing && $mode === 'update') {

@@ -399,6 +399,36 @@ class PropertyXlsxImportTest extends TestCase
         $this->assertSame('Description entered in the CRM', $property->description);
     }
 
+    public function test_maquette_id_maps_to_crm_reference_and_missing_plan_values_stay_null(): void
+    {
+        $file = $this->workbookUpload(
+            ['ID', 'IMMEUBLE', 'APP', 'TYPE', 'SUR_APP', 'T360', 'D2', 'D3'],
+            [
+                ['MAQ-ID-REF-NULL', 'Bâtiment A', 'A-01', 'Appartement', 58, '360-01', '', ''],
+                ['MAQ-ID-REF-FALSE', 'Bâtiment B', 'B-02', 'Appartement', 61, '360-02', 'Non', 'false'],
+            ],
+        );
+
+        $this->actingAs($this->admin)->post(route('properties.import'), [
+            'file' => $file, 'mode' => 'create', 'phase_id' => $this->phase->id,
+        ])->assertRedirect(route('properties.index'))
+            ->assertSessionHas('import_summary', ['imported' => 2, 'failed' => 0]);
+
+        $missing = Property::where('reference', 'MAQ-ID-REF-NULL')->firstOrFail();
+        $explicitFalse = Property::where('reference', 'MAQ-ID-REF-FALSE')->firstOrFail();
+
+        // In this workbook path, ID is the CRM reference used for exact lookup/create; the direct Maquette API integration separately stores maquette_reference.
+        $this->assertSame('MAQ-ID-REF-NULL', $missing->reference);
+        $this->assertNull($missing->maquette_reference);
+        $this->assertSame('Bâtiment A', $missing->building);
+        $this->assertSame('A-01', $missing->apartment_number);
+        $this->assertSame('360-01', $missing->t360);
+        $this->assertNull($missing->has_2d);
+        $this->assertNull($missing->has_3d);
+        $this->assertFalse($explicitFalse->has_2d);
+        $this->assertFalse($explicitFalse->has_3d);
+    }
+
     public function test_standard_and_maquette_imports_reject_reference_from_another_phase(): void
     {
         $otherPhase = Phase::factory()->create([

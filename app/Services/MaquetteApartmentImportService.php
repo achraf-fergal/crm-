@@ -9,9 +9,11 @@ use App\Models\ProjectApiConnection;
 use App\Models\Property;
 use App\Models\PropertyStatus;
 use App\Models\PropertyType;
-use App\Services\MaquetteUrlValidator;
+use App\Models\Transaction;
+use App\Support\BooleanValueParser;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 class MaquetteApartmentImportService
@@ -47,8 +49,8 @@ class MaquetteApartmentImportService
 
         // Try /admin/api.php first, then /api/apartments
         $endpoint = str_ends_with($validatedUrl, '/api')
-            ? $validatedUrl . '/apartments'
-            : $validatedUrl . '/admin/api.php';
+            ? $validatedUrl.'/apartments'
+            : $validatedUrl.'/admin/api.php';
 
         $response = $client->get($endpoint);
 
@@ -74,7 +76,7 @@ class MaquetteApartmentImportService
         if (! $phase) {
             // Create a default phase if none exists
             $phase = $project->phases()->create([
-                'reference' => 'PHS-'.\Illuminate\Support\Str::upper(\Illuminate\Support\Str::random(12)),
+                'reference' => 'PHS-'.Str::upper(Str::random(12)),
                 'name' => 'Phase 1',
                 'description' => 'Phase principale générée automatiquement',
             ]);
@@ -97,12 +99,14 @@ class MaquetteApartmentImportService
         foreach ($items as $item) {
             if (! is_array($item)) {
                 $skipped++;
+
                 continue;
             }
 
             $ref = trim((string) ($item['ID_AFFICHE'] ?? $item['ID'] ?? $item['reference'] ?? ''));
             if (blank($ref)) {
                 $skipped++;
+
                 continue;
             }
 
@@ -117,6 +121,7 @@ class MaquetteApartmentImportService
             if (! $propStatus) {
                 $errors[] = "État Maquette absent ou non supporté pour {$ref}.";
                 $skipped++;
+
                 continue;
             }
 
@@ -141,8 +146,8 @@ class MaquetteApartmentImportService
                     $rawType = strtoupper(trim((string) ($item['TYPE'] ?? $item['type'] ?? '')));
                     $t360 = trim((string) ($item['T360'] ?? ''));
                     $idGesimo = trim((string) ($item['ID_GESIMO'] ?? ''));
-                    $has2d = !empty($item['C2D']) || !empty($item['2D']);
-                    $has3d = !empty($item['C3D']) || !empty($item['3D']);
+                    $has2d = $this->nullableBooleanField($item, ['C2D', '2D']);
+                    $has3d = $this->nullableBooleanField($item, ['C3D', '3D']);
 
                     // Determine property type
                     $propType = ($rawType === 'MAG' || str_contains($rawType, 'COMMERCIAL'))
@@ -156,7 +161,7 @@ class MaquetteApartmentImportService
                     $titlePrefix = ($rawType === 'MAG') ? 'Magasin' : 'Appartement';
                     $typeDetails = ! blank($rawType) && $rawType !== 'MAG' ? " ({$rawType}" : '';
                     $floorDetails = $floor === 0 ? ' - RDC)' : ($typeDetails ? " - Étage {$floor})" : " (Étage {$floor})");
-                    $title = "{$titlePrefix} {$ref}" . ($typeDetails ? $floorDetails : ($floor === 0 ? ' (RDC)' : " (Étage {$floor})"));
+                    $title = "{$titlePrefix} {$ref}".($typeDetails ? $floorDetails : ($floor === 0 ? ' (RDC)' : " (Étage {$floor})"));
 
                     // A Maquette reference is only authoritative within its own API connection.
                     $existing = Property::where('maquette_api_connection_id', $connection->id)
@@ -185,21 +190,21 @@ class MaquetteApartmentImportService
                             }
                         }
 
-                        if (array_key_exists('C2D', $item) || array_key_exists('2D', $item)) {
-                            $updateData['has_2d'] = ! empty($item['C2D'] ?? $item['2D']);
+                        if ($has2d !== null) {
+                            $updateData['has_2d'] = $has2d;
                         }
 
-                        if (array_key_exists('C3D', $item) || array_key_exists('3D', $item)) {
-                            $updateData['has_3d'] = ! empty($item['C3D'] ?? $item['3D']);
+                        if ($has3d !== null) {
+                            $updateData['has_3d'] = $has3d;
                         }
 
                         // Update status if currently in an initial state
                         $hasActiveTransaction = $existing->transactions()
                             ->whereIn('status', [
-                                \App\Models\Transaction::STATUS_RESERVATION,
-                                \App\Models\Transaction::STATUS_CONTRAT_SIGNE,
-                                \App\Models\Transaction::STATUS_PAIEMENT,
-                                \App\Models\Transaction::STATUS_VENDU,
+                                Transaction::STATUS_RESERVATION,
+                                Transaction::STATUS_CONTRAT_SIGNE,
+                                Transaction::STATUS_PAIEMENT,
+                                Transaction::STATUS_VENDU,
                             ])->exists();
                         if (! $hasActiveTransaction
                             && ! in_array($existing->propertyStatus?->code, ['reserved', 'sold'], true)) {
@@ -236,7 +241,7 @@ class MaquetteApartmentImportService
                     }
                 });
             } catch (\Throwable $e) {
-                $errors[] = "Erreur sur le bien {$ref} : " . $e->getMessage();
+                $errors[] = "Erreur sur le bien {$ref} : ".$e->getMessage();
             }
         }
 
@@ -256,5 +261,33 @@ class MaquetteApartmentImportService
             'skipped' => $skipped,
             'errors' => $errors,
         ];
+    }
+
+    /** @param array<string, mixed> $item
+     * @param  list<string>  $keys
+     */
+    private function nullableBooleanField(array $item, array $keys): ?bool
+    {
+        foreach ($keys as $key) {
+            if (! array_key_exists($key, $item)) {
+                continue;
+            }
+
+            $value = $item[$key];
+            if ($value === null || (is_string($value) && trim($value) === '')) {
+                return null;
+            }
+
+            $parsed = BooleanValueParser::parse($value);
+            if ($parsed !== null) {
+                return $parsed;
+            }
+
+            return in_array(mb_strtolower(trim((string) $value)), ['x', 'y', 'o'], true)
+                ? true
+                : (mb_strtolower(trim((string) $value)) === 'n' ? false : null);
+        }
+
+        return null;
     }
 }

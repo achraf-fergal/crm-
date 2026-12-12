@@ -10,7 +10,7 @@ class PropertyAttribute extends Model
 {
     protected $fillable = [
         'column_key', 'column_name', 'description', 'aliases', 'data_type', 'unit',
-        'is_active', 'is_filterable', 'is_semantic', 'is_chatbot_visible', 'status',
+        'is_active', 'is_public', 'is_filterable', 'is_semantic', 'is_chatbot_visible', 'status',
     ];
 
     protected function casts(): array
@@ -18,6 +18,7 @@ class PropertyAttribute extends Model
         return [
             'aliases' => 'array',
             'is_active' => 'boolean',
+            'is_public' => 'boolean',
             'is_filterable' => 'boolean',
             'is_semantic' => 'boolean',
             'is_chatbot_visible' => 'boolean',

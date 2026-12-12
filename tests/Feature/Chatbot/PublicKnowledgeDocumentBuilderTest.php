@@ -266,6 +266,8 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
             ['reference' => 'PRJ-CONTEXT', 'label' => 'Résidence des Jardins', 'city' => 'Rabat'],
             ['reference' => 'PH-CONTEXT', 'name' => 'Tranche Nord'],
         );
+        $balcony = $this->attribute('balcony_context', 'Balcon', 'boolean');
+        app(PropertyAttributeValueService::class)->save($property, [$balcony->column_key => true]);
 
         $document = $this->propertyDocument($property);
 
@@ -276,7 +278,7 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
         $this->assertStringContainsString('Balcon', $document['content']);
     }
 
-    public function test_only_approved_true_boolean_characteristics_are_semantic_content(): void
+    public function test_only_public_chatbot_semantic_boolean_attributes_are_semantic_content(): void
     {
         $property = $this->property(
             [],
@@ -297,13 +299,24 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
                 'Unknown feature' => true,
             ],
         );
+        foreach ([
+            ['balcony_public', 'Balcon', true],
+            ['garden_public', 'Jardin', false],
+            ['garage_public', 'Garage', '0'],
+            ['pool_public', 'Piscine', '1'],
+        ] as [$key, $label, $value]) {
+            $this->attribute($key, $label, 'boolean');
+            app(PropertyAttributeValueService::class)->save($property, [$key => $value]);
+        }
 
         $document = $this->propertyDocument($property);
 
         $this->assertStringContainsString('- Balcon', $document['content']);
         $this->assertStringContainsString('- Piscine', $document['content']);
-        $this->assertStringNotContainsString('- Jardin', $document['content']);
-        $this->assertStringNotContainsString('- Garage', $document['content']);
+        $this->assertStringContainsString('- Jardin : non', $document['content']);
+        $this->assertStringContainsString('- Garage : non', $document['content']);
+        $this->assertStringNotContainsString("\n- Jardin\n", $document['content']);
+        $this->assertStringNotContainsString("\n- Garage\n", $document['content']);
         $this->assertStringNotContainsString('Type villa', $document['content']);
         $this->assertStringNotContainsString('Unknown feature', $document['content']);
         $this->assertSame(false, $document['metadata']['boolean_characteristics']['Jardin']);
@@ -327,7 +340,6 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
                 "Nombre d'étages" => 2,
             ],
         );
-
         $document = $this->propertyDocument($property);
 
         $this->assertStringNotContainsString('Jumelée', $document['content']);
@@ -356,6 +368,14 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
                 'Nombre de salles de bain' => 1,
             ],
         );
+        foreach ([
+            ['bedroom_count_public', 'Nombre de chambres', 'integer', '2'],
+            ['office_count_public', 'Nombre de bureaux', 'integer', 3],
+            ['storage_area_public', 'Surface stockage', 'decimal', 45.5],
+        ] as [$key, $label, $type, $value]) {
+            $this->attribute($key, $label, $type);
+            app(PropertyAttributeValueService::class)->save($property, [$key => $value]);
+        }
 
         $document = $this->propertyDocument($property);
         $numeric = $document['metadata']['numeric_characteristics'];
@@ -364,17 +384,23 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
         $this->assertSame(3, $numeric['Nombre de bureaux']);
         $this->assertSame(45.5, $numeric['Surface stockage']);
         $this->assertArrayNotHasKey('Nombre de salles de bain', $numeric);
-        $this->assertStringNotContainsString('45.5', $document['content']);
-        $this->assertStringNotContainsString('Nombre de chambres', $document['content']);
+        $this->assertStringContainsString('Surface stockage : 45.5', $document['content']);
+        $this->assertStringContainsString('Nombre de chambres : 2', $document['content']);
     }
 
     public function test_private_and_unapproved_fields_never_leak_into_document_content_or_metadata(): void
     {
         $property = $this->property(
             ['price' => 987654, 'id_gesimo' => 'PRIVATE-GESIMO-ID'],
-            ['Internal note' => 'text'],
-            ['Internal note' => 'PRIVATE-DYNAMIC-VALUE'],
+            ['Internal note' => 'text', 'Balcon' => 'boolean'],
+            ['Internal note' => 'PRIVATE-DYNAMIC-VALUE', 'Balcon' => true],
         );
+        $privateBalcony = PropertyAttribute::create([
+            'column_key' => 'private_balcony', 'column_name' => 'Balcon', 'aliases' => [],
+            'data_type' => 'boolean', 'is_active' => true, 'is_public' => false,
+            'is_chatbot_visible' => true, 'is_semantic' => true, 'status' => 'approved',
+        ]);
+        app(PropertyAttributeValueService::class)->save($property, ['private_balcony' => true]);
 
         $document = $this->propertyDocument($property);
         $serialized = json_encode($document, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
@@ -383,6 +409,7 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
         $this->assertStringNotContainsString('PRIVATE-GESIMO-ID', $serialized);
         $this->assertStringNotContainsString('Internal note', $serialized);
         $this->assertStringNotContainsString('PRIVATE-DYNAMIC-VALUE', $serialized);
+        $this->assertStringNotContainsString('Balcon', $serialized);
         $this->assertArrayNotHasKey('price', $document['metadata']);
         $this->assertArrayNotHasKey('status', $document['metadata']);
     }
@@ -415,6 +442,9 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
             ['Nombre de chambres' => 'integer'],
             ['Nombre de chambres' => 2],
         );
+        $attribute = $this->attribute('bedroom_count_hash', 'Nombre de chambres', 'integer');
+        $values = app(PropertyAttributeValueService::class);
+        $values->save($property, [$attribute->column_key => 2]);
         $builder = app(PublicKnowledgeDocumentBuilder::class);
         $initialHash = $this->propertyDocument($property)['content_hash'];
 
@@ -422,7 +452,7 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
         $descriptionHash = $this->propertyDocument($property)['content_hash'];
         $this->assertNotSame($initialHash, $descriptionHash);
 
-        $property->update(['dynamic_fields' => ['Nombre de chambres' => 3]]);
+        $values->save($property, [$attribute->column_key => 3]);
         $metadataHash = $this->propertyDocument($property)['content_hash'];
         $this->assertNotSame($descriptionHash, $metadataHash);
         $this->assertSame('sqlite', config('database.default'));
@@ -455,16 +485,24 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
             'column_key' => 'near_sea', 'column_name' => 'Near the sea',
             'description' => 'Walking distance to the shoreline.', 'aliases' => ['near coast'],
             'data_type' => 'boolean', 'is_active' => true, 'is_filterable' => false,
+            'is_public' => true,
             'is_semantic' => true, 'is_chatbot_visible' => true, 'status' => 'approved',
+        ]);
+        $privateAttribute = PropertyAttribute::create([
+            'column_key' => 'private_note', 'column_name' => 'Private note',
+            'description' => 'Internal CRM note.', 'data_type' => 'text', 'is_active' => true,
+            'is_public' => false, 'is_semantic' => true, 'is_chatbot_visible' => true, 'status' => 'approved',
         ]);
         $values = app(PropertyAttributeValueService::class);
         $before = $this->propertyDocument($property);
         $values->save($property, [$attribute->column_key => true]);
+        $values->save($property, [$privateAttribute->column_key => 'HIDDEN-SEMANTIC-SECRET']);
         $after = $this->propertyDocument($property);
 
         $this->assertNotSame($before['content_hash'], $after['content_hash']);
         $this->assertStringContainsString('Near the sea', $after['content']);
         $this->assertStringContainsString('Walking distance to the shoreline.', $after['content']);
+        $this->assertStringNotContainsString('HIDDEN-SEMANTIC-SECRET', $after['content']);
         $this->assertSame('sqlite', config('database.default'));
     }
 
@@ -510,8 +548,10 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
             ['YES', true], ['No', false],
         ];
 
-        foreach ($cases as [$storedValue, $expected]) {
+        foreach ($cases as $index => [$storedValue, $expected]) {
             $property = $this->property([], ['Balcon' => 'boolean'], ['Balcon' => $storedValue]);
+            $attribute = $this->attribute('balcony_case_'.$index, 'Balcon', 'boolean');
+            app(PropertyAttributeValueService::class)->save($property, [$attribute->column_key => $storedValue]);
             $document = $this->propertyDocument($property);
 
             $this->assertSame($expected, $document['metadata']['boolean_characteristics']['Balcon']);
@@ -566,6 +606,22 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
             'is_published' => true,
             'published_at' => null,
         ], $propertyOverrides));
+    }
+
+    private function attribute(string $key, string $label, string $type): PropertyAttribute
+    {
+        return PropertyAttribute::create([
+            'column_key' => $key,
+            'column_name' => $label,
+            'aliases' => [],
+            'data_type' => $type,
+            'is_active' => true,
+            'is_public' => true,
+            'is_filterable' => false,
+            'is_chatbot_visible' => true,
+            'is_semantic' => true,
+            'status' => 'approved',
+        ]);
     }
 
     /** @param array<string, mixed> $overrides */

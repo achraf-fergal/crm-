@@ -17,6 +17,7 @@ use Throwable;
 class PropertyImportService
 {
     private const HEADER_ALIASES = [
+        // Maquette workbook ID is intentionally matched against properties.reference by PropertyController::import.
         'reference' => ['reference', 'ref', 'reference bien', 'ref bien', 'reference du bien', 'code bien', 'id', 'id affiche'],
         'title' => ['titre', 'title', 'nom', 'nom bien', 'nom du bien', 'titre du bien'],
         'description' => ['description'],

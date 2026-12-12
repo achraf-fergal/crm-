@@ -81,6 +81,7 @@ class PublicPropertySearchService
         foreach ($criteria['attribute_filters'] ?? [] as $filter) {
             $attribute = PropertyAttribute::approved()
                 ->where('column_key', $filter['code'])
+                ->where('is_public', true)
                 ->where('is_filterable', true)
                 ->where('is_chatbot_visible', true)
                 ->first();
@@ -365,6 +366,7 @@ class PublicPropertySearchService
         foreach ($validated['attribute_filters'] ?? [] as $index => $filter) {
             $attribute = PropertyAttribute::approved()
                 ->where('column_key', $filter['code'])
+                ->where('is_public', true)
                 ->where('is_filterable', true)
                 ->where('is_chatbot_visible', true)
                 ->first();
@@ -471,9 +473,9 @@ class PublicPropertySearchService
             return $property->getAttribute($coreField);
         }
         $expected = $this->normalizeKey($key);
-        $attributeValue = $coreField === null ? $property->attributeValues->first(function ($candidate) use ($expected, $property): bool {
+        $attributeValues = $coreField === null ? $property->attributeValues->filter(function ($candidate) use ($expected, $property): bool {
             $attribute = $candidate->attribute;
-            if (! $attribute || $attribute->status !== 'approved' || ! $attribute->is_active || ! $attribute->is_chatbot_visible) {
+            if (! $attribute || $attribute->status !== 'approved' || ! $attribute->is_active) {
                 return false;
             }
             if ($attribute->propertyTypes->isNotEmpty() && ! $attribute->propertyTypes->contains('id', (int) $property->property_type_id)) {
@@ -487,8 +489,21 @@ class PublicPropertySearchService
 
             return false;
         }) : null;
-        if ($attributeValue) {
+        if ($attributeValues?->isNotEmpty()) {
+            if ($attributeValues->count() !== 1) {
+                return null;
+            }
+            $attributeValue = $attributeValues->first();
+            if (! $attributeValue->attribute->is_public || ! $attributeValue->attribute->is_chatbot_visible) {
+                return null;
+            }
+
             return $attributeValue->typedValue();
+        }
+
+        // Legacy dynamic JSON has no independent public/chatbot visibility flags.
+        if ($coreField === null) {
+            return null;
         }
 
         $fields = $property->dynamic_fields;
@@ -606,7 +621,9 @@ class PublicPropertySearchService
                 ->filter(fn ($value): bool => $value->attribute !== null
                     && $value->attribute->status === 'approved'
                     && $value->attribute->is_active
+                    && $value->attribute->is_public
                     && $value->attribute->is_chatbot_visible
+                    && ! PropertyCoreAttributeMap::isCoreDefinition($value->attribute->column_name, $value->attribute->aliases)
                     && ($value->attribute->propertyTypes->isEmpty()
                         || $value->attribute->propertyTypes->contains('id', (int) $property->property_type_id))
                     && $value->typedValue() !== null)

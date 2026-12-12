@@ -37,6 +37,7 @@ class PropertyAttributeController extends Controller
             'property_type_ids.*' => ['integer', 'exists:property_types,id'],
             'options_text' => ['nullable', 'string', 'max:10000'],
             'is_filterable' => ['nullable', 'boolean'],
+            'is_public' => ['nullable', 'boolean'],
             'is_semantic' => ['nullable', 'boolean'],
             'is_chatbot_visible' => ['nullable', 'boolean'],
         ]);
@@ -83,6 +84,7 @@ class PropertyAttributeController extends Controller
                 'aliases' => array_values(array_unique(array_filter([$data['column_name'], ...$aliases]))),
                 'unit' => $data['unit'] ?? null,
                 'is_active' => true,
+                'is_public' => (bool) ($data['is_public'] ?? false),
                 'is_filterable' => (bool) ($data['is_filterable'] ?? false),
                 'is_semantic' => (bool) ($data['is_semantic'] ?? false),
                 'is_chatbot_visible' => (bool) ($data['is_chatbot_visible'] ?? false),

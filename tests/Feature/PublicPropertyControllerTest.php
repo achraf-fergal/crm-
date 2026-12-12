@@ -262,7 +262,7 @@ class PublicPropertyControllerTest extends TestCase
         $attribute = PropertyAttribute::create([
             'column_key' => 'courtyard_feature', 'column_name' => 'Courtyard feature', 'aliases' => ['Courtyard view'],
             'data_type' => 'text', 'is_active' => true, 'is_filterable' => false,
-            'is_semantic' => false, 'is_chatbot_visible' => false, 'status' => 'approved',
+            'is_public' => true, 'is_semantic' => false, 'is_chatbot_visible' => false, 'status' => 'approved',
         ]);
         app(PropertyAttributeValueService::class)->save($property, [$attribute->column_key => 'New approved value']);
 
@@ -272,5 +272,40 @@ class PublicPropertyControllerTest extends TestCase
             ->assertDontSee('>99</div>', false)
             ->assertSee('New approved value')
             ->assertDontSee('Old legacy value');
+    }
+
+    public function test_public_details_show_only_public_eav_and_allowlisted_core_values(): void
+    {
+        $property = $this->createProperty([
+            'reference' => 'PUBLIC-ALLOWLIST-01',
+            'floor' => 2,
+            't360' => 'TECH-T360-SECRET',
+            'id_gesimo' => 'TECH-GESIMO-SECRET',
+            'dynamic_fields' => [
+                'Unreviewed legacy field' => 'RAW-LEGACY-SECRET',
+                'ID GESIMO' => 'RAW-ID-SECRET',
+            ],
+        ]);
+        $publicAttribute = PropertyAttribute::create([
+            'column_key' => 'public_balcony', 'column_name' => 'Balcon privé', 'aliases' => [],
+            'data_type' => 'text', 'is_active' => true, 'is_public' => true, 'status' => 'approved',
+        ]);
+        $privateAttribute = PropertyAttribute::create([
+            'column_key' => 'private_note', 'column_name' => 'Internal note', 'aliases' => [],
+            'data_type' => 'text', 'is_active' => true, 'is_public' => false, 'status' => 'approved',
+        ]);
+        $values = app(PropertyAttributeValueService::class);
+        $values->save($property, [$publicAttribute->column_key => 'EAV-ONLY-PUBLIC-VALUE']);
+        $values->save($property, [$privateAttribute->column_key => 'PRIVATE-EAV-SECRET']);
+
+        $this->get(route('public.properties.show', $property->reference))->assertOk()
+            ->assertSee('EAV-ONLY-PUBLIC-VALUE')
+            ->assertSee('Balcon privé')
+            ->assertSee('Étage')
+            ->assertDontSee('RAW-LEGACY-SECRET')
+            ->assertDontSee('RAW-ID-SECRET')
+            ->assertDontSee('PRIVATE-EAV-SECRET')
+            ->assertDontSee('TECH-T360-SECRET')
+            ->assertDontSee('TECH-GESIMO-SECRET');
     }
 }

@@ -5,7 +5,6 @@ namespace App\Services\Chatbot;
 use App\Models\Phase;
 use App\Models\Project;
 use App\Models\Property;
-use App\Support\AttributeHeadingNormalizer;
 use App\Support\BooleanValueParser;
 use App\Support\PropertyCoreAttributeMap;
 use Generator;
@@ -15,27 +14,6 @@ use Illuminate\Support\Collection;
 class PublicKnowledgeDocumentBuilder
 {
     private const DOCUMENT_VERSION = 3;
-
-    /** @var array<string, true> */
-    private const APPROVED_BOOLEAN_FIELDS = [
-        'Balcon' => true,
-        'Jardin' => true,
-        'Garage' => true,
-        'Piscine' => true,
-        'Piscine privée' => true,
-        'Vue panoramique' => true,
-        'Ascenseur' => true,
-        'Meublé' => true,
-        'Vitrine' => true,
-    ];
-
-    /** @var array<string, string> */
-    private const APPROVED_NUMERIC_FIELDS = [
-        'Nombre de chambres' => 'integer',
-        'Nombre de salles de bain' => 'integer',
-        'Nombre de bureaux' => 'integer',
-        'Surface stockage' => 'decimal',
-    ];
 
     /**
      * Build deterministic public project and property documents in memory.
@@ -292,9 +270,19 @@ class PublicKnowledgeDocumentBuilder
         $this->appendLine($lines, 'Plan 2D disponible', $has2d === null ? null : ($has2d ? 'oui' : 'non'));
         $this->appendLine($lines, 'Plan 3D disponible', $has3d === null ? null : ($has3d ? 'oui' : 'non'));
 
-        $booleanCharacteristics = $this->approvedBooleanCharacteristics($property);
-        $numericCharacteristics = $this->approvedNumericCharacteristics($property);
         $semanticAttributes = $this->approvedSemanticAttributes($property);
+        $booleanCharacteristics = [];
+        $numericCharacteristics = [];
+        foreach ($semanticAttributes as $attribute) {
+            if ($attribute['data_type'] === 'boolean' && is_bool($attribute['value'])) {
+                $booleanCharacteristics[$attribute['label']] = $attribute['value'];
+            } elseif (in_array($attribute['data_type'], ['integer', 'decimal'], true)
+                && (is_int($attribute['value']) || is_float($attribute['value']))) {
+                $numericCharacteristics[$attribute['label']] = $attribute['value'];
+            }
+        }
+        ksort($booleanCharacteristics);
+        ksort($numericCharacteristics);
 
         $positiveCharacteristics = array_filter($booleanCharacteristics, fn (bool $value): bool => $value);
 
@@ -336,72 +324,6 @@ class PublicKnowledgeDocumentBuilder
         );
     }
 
-    /** @param array<string, bool> $characteristics */
-    private function approvedBooleanCharacteristics(Property $property): array
-    {
-        $dynamicFields = is_array($property->dynamic_fields) ? $property->dynamic_fields : [];
-        $definitions = $property->propertyType?->fields;
-        $definitions = is_array($definitions) ? $definitions : [];
-        $characteristics = [];
-
-        foreach (self::APPROVED_BOOLEAN_FIELDS as $name => $_) {
-            if (PropertyCoreAttributeMap::field($name) !== null || $this->hasApprovedAttributeValueForHeading($property, $name)) {
-                continue;
-            }
-            if (($definitions[$name] ?? null) !== 'boolean' || ! array_key_exists($name, $dynamicFields)) {
-                continue;
-            }
-
-            $value = $this->booleanValue($dynamicFields[$name]);
-
-            if ($value !== null) {
-                $characteristics[$name] = $value;
-            }
-        }
-
-        ksort($characteristics);
-
-        return $characteristics;
-    }
-
-    /** @return array<string, int|float> */
-    private function approvedNumericCharacteristics(Property $property): array
-    {
-        $dynamicFields = is_array($property->dynamic_fields) ? $property->dynamic_fields : [];
-        $definitions = $property->propertyType?->fields;
-        $definitions = is_array($definitions) ? $definitions : [];
-        $characteristics = [];
-
-        foreach (self::APPROVED_NUMERIC_FIELDS as $name => $expectedType) {
-            if (PropertyCoreAttributeMap::field($name) !== null || $this->hasApprovedAttributeValueForHeading($property, $name)) {
-                continue;
-            }
-            if (($definitions[$name] ?? null) !== $expectedType || ! array_key_exists($name, $dynamicFields)) {
-                continue;
-            }
-
-            $value = $dynamicFields[$name];
-
-            if (! is_int($value) && ! is_float($value) && ! (is_string($value) && is_numeric($value))) {
-                continue;
-            }
-
-            if ($expectedType === 'integer') {
-                if ((float) $value !== (float) (int) $value) {
-                    continue;
-                }
-
-                $characteristics[$name] = (int) $value;
-            } else {
-                $characteristics[$name] = (float) $value;
-            }
-        }
-
-        ksort($characteristics);
-
-        return $characteristics;
-    }
-
     /** Return public, approved semantic values only; structured SQL fields stay out of embeddings. */
     private function approvedSemanticAttributes(Property $property): array
     {
@@ -409,7 +331,7 @@ class PublicKnowledgeDocumentBuilder
         foreach ($property->attributeValues as $value) {
             $definition = $value->attribute;
             if (! $definition || $definition->status !== 'approved' || ! $definition->is_active
-                || ! $definition->is_chatbot_visible || ! $definition->is_semantic) {
+                || ! $definition->is_public || ! $definition->is_chatbot_visible || ! $definition->is_semantic) {
                 continue;
             }
             if (PropertyCoreAttributeMap::isCoreDefinition($definition->column_name, $definition->aliases)) {
@@ -435,21 +357,6 @@ class PublicKnowledgeDocumentBuilder
         usort($attributes, fn (array $left, array $right): int => strcmp($left['column_key'], $right['column_key']));
 
         return $attributes;
-    }
-
-    private function hasApprovedAttributeValueForHeading(Property $property, string $heading): bool
-    {
-        $expected = AttributeHeadingNormalizer::normalize($heading);
-
-        return $property->attributeValues->contains(function ($value) use ($expected): bool {
-            $attribute = $value->attribute;
-            if (! $attribute || $attribute->status !== 'approved' || ! $attribute->is_active) {
-                return false;
-            }
-            $headings = [$attribute->column_name, ...($attribute->aliases ?? [])];
-
-            return collect($headings)->contains(fn ($candidate) => AttributeHeadingNormalizer::normalize((string) $candidate) === $expected);
-        });
     }
 
     private function corePropertyValue(Property $property, string $column): mixed

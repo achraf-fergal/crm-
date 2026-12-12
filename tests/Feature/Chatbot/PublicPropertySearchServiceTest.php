@@ -293,6 +293,13 @@ class PublicPropertySearchServiceTest extends TestCase
         ]]);
         $this->property(['dynamic_fields' => ['Surface terrasse' => null]]);
 
+        $this->attribute('bedroom_count', 'Nombre de chambres', 'integer');
+        $this->attribute('bathroom_count', 'Nombre de salles de bain', 'integer');
+        $this->attribute('balcony_flag', 'Balcon', 'boolean');
+        app(PropertyAttributeValueService::class)->save($match, [
+            'bedroom_count' => '2', 'bathroom_count' => 1, 'balcony_flag' => true,
+        ]);
+
         $results = app(PublicPropertySearchService::class)->search([
             'bedrooms' => 2, 'bathrooms' => 1, 'balcony' => true,
             'min_terrace_surface' => 15,
@@ -312,6 +319,7 @@ class PublicPropertySearchServiceTest extends TestCase
         $attribute = PropertyAttribute::create([
             'column_key' => 'balcony_feature', 'column_name' => 'Balcon', 'aliases' => ['Balcony'],
             'data_type' => 'boolean', 'is_active' => true, 'is_filterable' => true,
+            'is_public' => true,
             'is_semantic' => true, 'is_chatbot_visible' => true, 'status' => 'approved',
         ]);
         app(PropertyAttributeValueService::class)->save($property, [$attribute->column_key => false]);
@@ -346,6 +354,7 @@ class PublicPropertySearchServiceTest extends TestCase
             'column_key' => 'garden_area', 'column_name' => 'Garden area',
             'description' => 'Surface du jardin en mètres carrés.', 'aliases' => ['Surface jardin'],
             'data_type' => 'decimal', 'unit' => 'm²', 'is_active' => true,
+            'is_public' => true,
             'is_filterable' => true, 'is_semantic' => false, 'is_chatbot_visible' => true,
             'status' => 'approved',
         ]);
@@ -370,6 +379,7 @@ class PublicPropertySearchServiceTest extends TestCase
         $attribute = PropertyAttribute::create([
             'column_key' => 'has_lift', 'column_name' => 'Has lift', 'aliases' => ['Ascenseur'],
             'data_type' => 'boolean', 'is_active' => true, 'is_filterable' => true,
+            'is_public' => true,
             'is_semantic' => false, 'is_chatbot_visible' => true, 'status' => 'approved',
         ]);
         app(PropertyAttributeValueService::class)->save($falseValue, ['Ascenseur' => false]);
@@ -397,6 +407,31 @@ class PublicPropertySearchServiceTest extends TestCase
         $results = app(PublicPropertySearchService::class)->search(['limit' => 5]);
         $this->assertCount(5, $results);
         $this->assertSame(array_slice($expected, 0, 5), array_column($results, 'reference'));
+    }
+
+    public function test_non_public_eav_is_neither_filterable_nor_returned_in_chatbot_attributes(): void
+    {
+        $property = $this->property(['dynamic_fields' => ['Balcon' => true]]);
+        $attribute = PropertyAttribute::create([
+            'column_key' => 'private_balcony', 'column_name' => 'Balcon',
+            'data_type' => 'text', 'is_active' => true, 'is_public' => false,
+            'is_filterable' => true, 'is_chatbot_visible' => true, 'is_semantic' => true,
+            'status' => 'approved',
+        ]);
+        app(PropertyAttributeValueService::class)->save($property, ['private_balcony' => 'PRIVATE-CHATBOT-SECRET']);
+
+        try {
+            app(PublicPropertySearchService::class)->search([
+                'attribute_filters' => [['code' => $attribute->column_key, 'operator' => 'equals', 'value' => 'PRIVATE-CHATBOT-SECRET']],
+            ]);
+            $this->fail('Non-public attributes must not be available as chatbot filters.');
+        } catch (ValidationException) {
+            $this->assertTrue(true);
+        }
+
+        $result = app(PublicPropertySearchService::class)->search()[0];
+        $this->assertNotContains('private_balcony', array_column($result['attributes'], 'code'));
+        $this->assertNull($result['balcony'], 'A non-public EAV definition must suppress matching legacy fallback.');
     }
 
     public function test_public_page_links_use_project_context_when_references_repeat(): void
@@ -434,6 +469,8 @@ class PublicPropertySearchServiceTest extends TestCase
                 'Nombre de chambres' => 3,
             ],
         ]);
+        $this->attribute('bedroom_count', 'Nombre de chambres', 'integer');
+        app(PropertyAttributeValueService::class)->save($expected, ['bedroom_count' => 3]);
 
         $results = app(PublicPropertySearchService::class)->search([
             'bedrooms' => 3,
@@ -481,9 +518,12 @@ class PublicPropertySearchServiceTest extends TestCase
     public function test_ai_tool_returns_only_public_fields_and_does_not_write(): void
     {
         $property = $this->property([
-            'dynamic_fields' => ['Nombre de chambres' => 2, 'Nombre de salles de bain' => 1],
+            'dynamic_fields' => ['Nombre de chambres' => 2, 'Nombre de salles de bain' => 1, 'Unknown legacy key' => 'RAW-CHATBOT-SECRET'],
             'description' => 'Public description',
         ]);
+        $this->attribute('bedroom_count', 'Nombre de chambres', 'integer');
+        $this->attribute('bathroom_count', 'Nombre de salles de bain', 'integer');
+        app(PropertyAttributeValueService::class)->save($property, ['bedroom_count' => 2, 'bathroom_count' => 1]);
         $before = Property::count();
 
         $json = (new SearchAvailableProperties)->handle(new Request(['city' => 'Nice', 'bedrooms' => 2]));
@@ -497,6 +537,7 @@ class PublicPropertySearchServiceTest extends TestCase
             'apartment_number', 'floor', 'attributes', 'description', 'availability', 'url',
         ], array_keys($payload['properties'][0]));
         $this->assertSame($before, Property::count());
+        $this->assertStringNotContainsString('RAW-CHATBOT-SECRET', json_encode($payload, JSON_THROW_ON_ERROR));
     }
 
     public function test_ai_tool_rejects_invalid_ranges_and_returns_explicit_empty_result(): void
@@ -570,5 +611,21 @@ class PublicPropertySearchServiceTest extends TestCase
             'is_published' => true,
             'published_at' => null,
         ], $overrides));
+    }
+
+    private function attribute(string $key, string $label, string $type): PropertyAttribute
+    {
+        return PropertyAttribute::create([
+            'column_key' => $key,
+            'column_name' => $label,
+            'aliases' => [],
+            'data_type' => $type,
+            'is_active' => true,
+            'is_public' => true,
+            'is_filterable' => true,
+            'is_chatbot_visible' => true,
+            'is_semantic' => true,
+            'status' => 'approved',
+        ]);
     }
 }
