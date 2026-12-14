@@ -1047,7 +1047,7 @@ class PropertyController extends Controller implements HasMiddleware
             }
 
             $projectKey = $importService->normalizeMatch($row['project']);
-            $projects = Project::query()->get()->filter(fn (Project $candidate) => $importService->normalizeMatch($candidate->label) === $projectKey
+            $projects = Project::query()->forUser($this->authenticatedUser($request))->get()->filter(fn (Project $candidate) => $importService->normalizeMatch($candidate->label) === $projectKey
                 || $importService->normalizeMatch($candidate->reference) === $projectKey
             )->values();
 

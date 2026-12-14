@@ -177,9 +177,75 @@ class PropertyXlsxImportTest extends TestCase
             ->assertViewIs('properties.import-preview')
             ->assertSee('Legacy view')
             ->assertSee('courtyard')
-            ->assertSee('PREVIEW-ONLY');
+            ->assertSee('PREVIEW-ONLY')
+            ->assertSee('Submit columns for Admin review')
+            ->assertSee('will not be imported');
         $this->assertDatabaseMissing('properties', ['reference' => 'PREVIEW-ONLY']);
         $this->assertDatabaseMissing('property_attributes', ['column_name' => 'Legacy view']);
+    }
+
+    public function test_commercial_preview_and_final_import_both_reject_an_unassigned_project(): void
+    {
+        $commercialRole = Role::firstOrCreate(['name' => 'Commercial', 'guard_name' => 'web']);
+        $commercial = User::factory()->create(['status' => true]);
+        $commercial->assignRole($commercialRole);
+        $commercial->givePermissionTo(['properties.view', 'properties.create', 'properties.edit']);
+        $this->project->agents()->attach($commercial);
+        $accessibleFile = $this->workbookUpload($this->headers(), [[
+            'ACCESSIBLE-PROP', 'Accessible property', '', 'ATLAS-001', 'PHASE-001', 'Appartement', '', 60, 600000,
+        ]]);
+        $accessiblePreview = $this->actingAs($commercial)->post(route('properties.import.preview'), ['file' => $accessibleFile, 'mode' => 'create']);
+        $accessiblePreview->assertOk()->assertSee('1 valid row(s)');
+        $this->actingAs($commercial)->post(route('properties.import'), ['preview_token' => $accessiblePreview->viewData('token')])
+            ->assertRedirect(route('properties.index'))
+            ->assertSessionHas('import_summary', ['imported' => 1, 'failed' => 0]);
+
+        $foreignProject = Project::factory()->create(['label' => 'Foreign project', 'reference' => 'FOREIGN-001']);
+        $foreignPhase = Phase::factory()->create(['project_id' => $foreignProject->id, 'name' => 'Foreign phase', 'reference' => 'FOREIGN-PHASE']);
+        $file = $this->workbookUpload($this->headers(), [[
+            'FOREIGN-PROP', 'Forbidden property', '', 'FOREIGN-001', 'FOREIGN-PHASE', 'Appartement', '', 60, 600000,
+        ]]);
+
+        $preview = $this->actingAs($commercial)->post(route('properties.import.preview'), ['file' => $file, 'mode' => 'create']);
+        $preview->assertOk()->assertSee('Projet introuvable ou inaccessible.');
+        $token = $preview->viewData('token');
+        $this->actingAs($commercial)->post(route('properties.import'), ['preview_token' => $token])
+            ->assertRedirect(route('properties.index'))
+            ->assertSessionHas('import_summary', ['imported' => 0, 'failed' => 1]);
+        $this->assertDatabaseMissing('properties', ['reference' => 'FOREIGN-PROP']);
+
+        $foreignProperty = Property::factory()->create([
+            'phase_id' => $foreignPhase->id,
+            'reference' => 'FOREIGN-EXISTING',
+            'title' => 'Original title',
+        ]);
+        $updateFile = $this->workbookUpload($this->headers(), [[
+            'FOREIGN-EXISTING', 'Changed title', '', 'FOREIGN-001', 'FOREIGN-PHASE', 'Appartement', '', 60, 600000,
+        ]]);
+        $updatePreview = $this->actingAs($commercial)->post(route('properties.import.preview'), ['file' => $updateFile, 'mode' => 'update']);
+        $updatePreview->assertOk()->assertSee('Vous ne pouvez pas modifier ce bien.');
+        $this->actingAs($commercial)->post(route('properties.import'), ['preview_token' => $updatePreview->viewData('token')])
+            ->assertRedirect(route('properties.index'))
+            ->assertSessionHas('import_summary', ['imported' => 0, 'failed' => 1]);
+        $this->assertSame('Original title', $foreignProperty->fresh()->title);
+    }
+
+    public function test_preview_displays_approved_dynamic_values_with_their_stable_keys(): void
+    {
+        PropertyAttribute::create([
+            'column_key' => 'garden_view', 'column_name' => 'Garden view', 'aliases' => ['Garden'],
+            'data_type' => 'text', 'is_active' => true, 'is_public' => true, 'status' => 'approved',
+        ]);
+        $file = $this->workbookUpload([...$this->headers(), 'Garden'], [[
+            'DYNAMIC-PREVIEW', 'Garden home', '', 'ATLAS-001', 'PHASE-001', 'Appartement', '', 70, 700000, 'quiet courtyard',
+        ]]);
+
+        $this->actingAs($this->admin)->post(route('properties.import.preview'), ['file' => $file, 'mode' => 'create'])
+            ->assertOk()
+            ->assertSee('garden_view')
+            ->assertSee('Garden view')
+            ->assertSee('quiet courtyard')
+            ->assertSee('Dynamic attributes');
     }
 
     public function test_preview_shows_source_row_and_header_for_row_validation_errors(): void

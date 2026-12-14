@@ -50,7 +50,7 @@ class PropertyAttributeController extends Controller
 
         $aliases = array_values(array_unique(array_filter(array_map('trim', preg_split('/\R/u', (string) ($data['aliases_text'] ?? '')) ?: []))));
         $options = array_values(array_unique(array_filter(array_map('trim', preg_split('/\R/u', (string) ($data['options_text'] ?? '')) ?: []))));
-        $candidateAliases = array_values(array_unique([$data['column_name'], ...$aliases]));
+        $candidateAliases = array_values(array_unique([$data['column_key'], $data['column_name'], ...$aliases]));
         if ($this->isCorePropertyHeading($data['column_key'])) {
             return back()->withErrors(['column_key' => 'Cette clé correspond à un champ principal du bien.'])->withInput();
         }
@@ -69,7 +69,7 @@ class PropertyAttributeController extends Controller
             return back()->withErrors(['options_text' => 'Un attribut de type liste doit avoir au moins un choix.'])->withInput();
         }
 
-        DB::transaction(function () use ($data, $aliases, $options): void {
+        $reconciliation = DB::transaction(function () use ($data, $aliases, $options): array {
             $attribute = PropertyAttribute::create([
                 'column_key' => $data['column_key'],
                 'column_name' => $data['column_name'],
@@ -95,8 +95,25 @@ class PropertyAttributeController extends Controller
                     ]);
                 }
             }
+            $reconciliation = app(PropertyAttributeLegacyBackfillService::class)->reconcile($attribute->fresh());
+            if ($reconciliation['unresolved'] > 0) {
+                $attribute->update([
+                    'is_public' => false,
+                    'is_filterable' => false,
+                    'is_semantic' => false,
+                    'is_chatbot_visible' => false,
+                ]);
+            }
             app(PropertyAttributeRagRefreshDispatcher::class)->dispatchAttribute($attribute);
+            return $reconciliation;
         });
+
+        if ($reconciliation['unresolved'] > 0) {
+            return redirect()->route('property-attributes.index')->with('warning', sprintf(
+                'Definition created; %d legacy value(s) need manual reconciliation. See application logs for limited samples. Visibility and filters are disabled until resolved.',
+                $reconciliation['unresolved'],
+            ));
+        }
 
         return redirect()->route('property-attributes.index')->with('success', 'La définition a été créée.');
     }
@@ -122,7 +139,7 @@ class PropertyAttributeController extends Controller
         $options = preg_split('/\R/u', (string) ($data['options_text'] ?? '')) ?: [];
         $aliases = array_values(array_unique(array_filter(array_map('trim', $aliases))));
         $options = array_values(array_unique(array_filter(array_map('trim', $options))));
-        $candidateAliases = array_values(array_unique([$data['column_name'], ...$aliases]));
+        $candidateAliases = array_values(array_unique([$propertyAttribute->column_key, $data['column_name'], ...$aliases]));
         if ($this->isCorePropertyHeading($propertyAttribute->column_key)) {
             return back()->withErrors(['column_name' => 'Cette définition correspond à un champ principal du bien.'])->withInput();
         }
@@ -185,7 +202,7 @@ class PropertyAttributeController extends Controller
                 }
             }
             $reconciliation = app(PropertyAttributeLegacyBackfillService::class)
-                ->reconcileSelect($propertyAttribute->fresh());
+                ->reconcile($propertyAttribute->fresh());
             if ($reconciliation['unresolved'] > 0) {
                 $propertyAttribute->update([
                     'is_public' => false,

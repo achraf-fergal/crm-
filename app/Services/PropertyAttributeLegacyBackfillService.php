@@ -63,39 +63,51 @@ class PropertyAttributeLegacyBackfillService
         return $suggestionsByAttribute;
     }
 
-    /**
-     * Move values matching approved Select options into EAV. Legacy JSON is retained for recovery.
-     *
-     * @return array{migrated: int, unresolved: int, samples: list<array{property_id:int, reason:string}>}
-     */
-    public function reconcileSelect(PropertyAttribute $attribute): array
+    /** Move safely normalized legacy values into EAV. Legacy JSON remains intact. */
+    public function reconcile(PropertyAttribute $attribute): array
     {
-        if ($attribute->data_type !== 'select' || $attribute->status !== 'approved' || ! $attribute->is_active) {
+        if ($attribute->status !== 'approved' || ! $attribute->is_active) {
             return ['migrated' => 0, 'unresolved' => 0, 'samples' => []];
         }
 
         $aliases = $this->normalizedAliases($attribute);
-        $options = $attribute->options()->where('is_active', true)->pluck('option_value')->all();
+        $aliasOwners = [];
+        foreach (PropertyAttribute::query()->where('status', 'approved')->where('is_active', true)->get() as $candidate) {
+            foreach ($this->normalizedAliases($candidate) as $alias => $_) {
+                $aliasOwners[$alias][$candidate->id] = true;
+            }
+        }
+        $ambiguousAliases = array_fill_keys(array_keys(array_filter($aliasOwners, static fn (array $owners): bool => count($owners) > 1)), true);
+        $options = $attribute->data_type === 'select'
+            ? $attribute->options()->where('is_active', true)->pluck('option_value')->all()
+            : [];
         $migrated = 0;
         $unresolved = 0;
         $samples = [];
 
-        DB::table('properties')->select(['id', 'dynamic_fields'])->orderBy('id')->chunkById(250, function ($properties) use ($attribute, $aliases, $options, &$migrated, &$unresolved, &$samples): void {
+        DB::table('properties')->select(['id', 'dynamic_fields'])->orderBy('id')->chunkById(250, function ($properties) use ($attribute, $aliases, $ambiguousAliases, $options, &$migrated, &$unresolved, &$samples): void {
             foreach ($properties as $property) {
                 $entries = $this->matchingEntries($property->dynamic_fields, $aliases);
                 if ($entries === []) {
                     continue;
                 }
 
-                $values = [];
                 $reason = null;
+                $values = [];
                 foreach ($entries as $entry) {
-                    $normalized = PropertyAttributeValueNormalizer::normalize('select', $entry['value'], $options);
-                    if (! $normalized['valid']) {
-                        $reason = $normalized['reason'] ?? 'Invalid legacy Select value.';
+                    $normalizedHeading = AttributeHeadingNormalizer::normalize($entry['heading']);
+                    if (isset($ambiguousAliases[$normalizedHeading])) {
+                        $reason = 'Legacy heading matches multiple approved definitions.';
                         break;
                     }
-                    $values[serialize($normalized['value'])] = $normalized['value'];
+                    $normalized = PropertyAttributeValueNormalizer::normalize($attribute->data_type, $entry['value'], $options);
+                    if (! $normalized['valid']) {
+                        $reason = $normalized['reason'] ?? 'Invalid legacy value.';
+                        break;
+                    }
+                    if ($normalized['value'] !== null) {
+                        $values[serialize($normalized['value'])] = $normalized['value'];
+                    }
                 }
                 if ($reason === null && count($values) > 1) {
                     $reason = 'Conflicting legacy aliases have different values.';
@@ -105,7 +117,9 @@ class PropertyAttributeLegacyBackfillService
                     if (count($samples) < 20) {
                         $samples[] = ['property_id' => (int) $property->id, 'reason' => $reason];
                     }
-
+                    continue;
+                }
+                if ($values === []) {
                     continue;
                 }
 
@@ -117,24 +131,24 @@ class PropertyAttributeLegacyBackfillService
                     continue;
                 }
 
+                $value = reset($values);
+                $typed = ['value_boolean' => null, 'value_integer' => null, 'value_number' => null, 'value_text' => null];
+                match ($attribute->data_type) {
+                    'boolean' => $typed['value_boolean'] = $value,
+                    'integer' => $typed['value_integer'] = $value,
+                    'decimal' => $typed['value_number'] = $value,
+                    'select', 'text' => $typed['value_text'] = $value,
+                };
                 DB::table('property_attribute_values')->updateOrInsert(
                     ['property_id' => $property->id, 'attribute_key' => $attribute->column_key],
-                    [
-                        'value_boolean' => null,
-                        'value_integer' => null,
-                        'value_number' => null,
-                        'value_text' => $values === [] ? null : reset($values),
-                        'source_header' => mb_substr((string) $entries[0]['heading'], 0, 255),
-                        'created_at' => $existing?->created_at ?? now(),
-                        'updated_at' => now(),
-                    ]
+                    [...$typed, 'source_header' => mb_substr((string) $entries[0]['heading'], 0, 255), 'created_at' => $existing?->created_at ?? now(), 'updated_at' => now()],
                 );
                 $migrated++;
             }
         });
 
         if ($unresolved > 0) {
-            Log::warning('Legacy Select attribute values need manual reconciliation.', [
+            Log::warning('Legacy attribute values need manual reconciliation.', [
                 'attribute_key' => $attribute->column_key,
                 'unresolved_count' => $unresolved,
                 'sample_properties' => $samples,
@@ -144,10 +158,18 @@ class PropertyAttributeLegacyBackfillService
         return ['migrated' => $migrated, 'unresolved' => $unresolved, 'samples' => $samples];
     }
 
+    /** Backwards compatible entry point for callers written for Select-only reconciliation. */
+    public function reconcileSelect(PropertyAttribute $attribute): array
+    {
+        return $attribute->data_type === 'select'
+            ? $this->reconcile($attribute)
+            : ['migrated' => 0, 'unresolved' => 0, 'samples' => []];
+    }
+
     /** @return array<string, true> */
     private function normalizedAliases(PropertyAttribute $attribute): array
     {
-        $aliases = [$attribute->column_name, ...($attribute->aliases ?? [])];
+        $aliases = [$attribute->column_key, $attribute->column_name, ...($attribute->aliases ?? [])];
 
         return array_fill_keys(array_filter(array_map(
             static fn ($alias): string => is_string($alias) ? AttributeHeadingNormalizer::normalize($alias) : '',

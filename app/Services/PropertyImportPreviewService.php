@@ -26,6 +26,7 @@ class PropertyImportPreviewService
         $propertyTypes = PropertyType::query()->where('status', true)->get();
         $statuses = PropertyStatus::query()->where('active', true)->get();
         $attributes = PropertyAttribute::approved()->with('propertyTypes')->get()->keyBy('column_key');
+        $canViewInternalAttributes = $user->hasAnyRole(['Super Administrateur', 'Administrateur']);
         $mappedHeaders = [];
         foreach ($parsed['source_headers'] ?? [] as $key => $label) {
             if (! str_starts_with($key, '_unknown_')) {
@@ -171,6 +172,26 @@ class PropertyImportPreviewService
                 }
             }
 
+            $dynamicPreview = [];
+            foreach ($dynamicValues as $key => $value) {
+                if (str_starts_with((string) $key, '_unknown_') || $value === null || $value === '') {
+                    continue;
+                }
+                $attribute = $attributes->get($key);
+                if (! $attribute || (! $canViewInternalAttributes && ! $attribute->is_public)) {
+                    continue;
+                }
+                $source = (string) ($parsed['source_headers'][$key] ?? $key);
+                $rowError = collect($errors)->first(fn (string $error) => str_starts_with($error, $source.' :'));
+                $dynamicPreview[] = [
+                    'source' => $source,
+                    'column_key' => $attribute->column_key,
+                    'label' => $attribute->column_name,
+                    'value' => is_scalar($value) ? (string) $value : '[valeur non affichable]',
+                    'error' => $rowError,
+                ];
+            }
+
             $duplicateKey = ($targetPhase?->id ?? $phaseId ?? 'standard').':'.($reference ?? '');
             if ($reference !== null && isset($seen[$duplicateKey])) {
                 $errors[] = 'La référence apparaît plusieurs fois dans ce fichier.';
@@ -187,6 +208,7 @@ class PropertyImportPreviewService
                 'phase' => $isMaquette ? ($phase?->name ?? '') : ($this->text($record['phase'] ?? null) ?? ''),
                 'type' => $this->text($record['type'] ?? null) ?? '',
                 'surface' => $this->text($record['surface_habitable'] ?? $record['surface'] ?? null) ?? '',
+                'dynamic_values' => $dynamicPreview,
                 'errors' => array_values(array_unique($errors)),
             ];
         }

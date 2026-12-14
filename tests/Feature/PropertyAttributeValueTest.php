@@ -168,6 +168,43 @@ class PropertyAttributeValueTest extends TestCase
         $this->assertSame(['Sea view' => 'Unreviewed'], $property->fresh()->dynamic_fields);
     }
 
+    public function test_generic_legacy_backfill_uses_strict_types_is_idempotent_and_preserves_invalid_json(): void
+    {
+        $values = [
+            ['legacy_boolean', 'boolean', 'Has balcony', 'Oui', 'value_boolean', true],
+            ['legacy_integer', 'integer', 'Bedroom count', '3', 'value_integer', 3],
+            ['legacy_decimal', 'decimal', 'Lot size', '1 234,5', 'value_number', '1234.500000'],
+            ['legacy_text', 'text', 'View note', ' sea view ', 'value_text', 'sea view'],
+        ];
+        $service = app(PropertyAttributeLegacyBackfillService::class);
+        foreach ($values as [$key, $type, $heading, $legacyValue, $column, $expected]) {
+            $property = Property::factory()->create(['dynamic_fields' => [$heading => $legacyValue]]);
+            $attribute = $this->attribute($key, $type, ['column_name' => $heading, 'aliases' => [$heading]]);
+            $first = $service->reconcile($attribute);
+            $this->assertSame(1, $first['migrated']);
+            $this->assertSame(0, $first['unresolved']);
+            $this->assertEquals($expected, PropertyAttributeValue::where('property_id', $property->id)->value($column));
+            $this->assertSame([$heading => $legacyValue], $property->fresh()->dynamic_fields);
+            $this->assertSame(0, $service->reconcile($attribute->fresh())['migrated']);
+        }
+
+        $selectProperty = Property::factory()->create(['dynamic_fields' => ['Heating' => 'electric']]);
+        $select = $this->attribute('legacy_select', 'select', ['column_name' => 'Heating', 'aliases' => ['Heating']]);
+        $select->options()->create(['option_value' => 'electric', 'option_label' => 'Electric', 'is_active' => true]);
+        $this->assertSame(1, $service->reconcile($select)['migrated']);
+        $this->assertSame('electric', PropertyAttributeValue::where('property_id', $selectProperty->id)->value('value_text'));
+
+        $invalidProperty = Property::factory()->create(['dynamic_fields' => ['Floor count' => '3.5']]);
+        $conflictProperty = Property::factory()->create(['dynamic_fields' => ['Floor count' => '3', 'Storeys' => '4']]);
+        $integer = $this->attribute('legacy_floor', 'integer', ['column_name' => 'Floor count', 'aliases' => ['Storeys']]);
+        $result = $service->reconcile($integer);
+        $this->assertSame(2, $result['unresolved']);
+        $this->assertDatabaseMissing('property_attribute_values', ['property_id' => $invalidProperty->id, 'attribute_key' => $integer->column_key]);
+        $this->assertDatabaseMissing('property_attribute_values', ['property_id' => $conflictProperty->id, 'attribute_key' => $integer->column_key]);
+        $this->assertSame(['Floor count' => '3.5'], $invalidProperty->fresh()->dynamic_fields);
+        $this->assertSame(['Floor count' => '3', 'Storeys' => '4'], $conflictProperty->fresh()->dynamic_fields);
+    }
+
     public function test_shared_typed_normalization_preserves_boolean_null_integer_decimal_select_and_text_values(): void
     {
         $service = app(PropertyAttributeValueService::class);
@@ -483,6 +520,24 @@ class PropertyAttributeValueTest extends TestCase
             ->assertSessionHasErrors('aliases_text');
 
         $this->assertDatabaseMissing('property_attributes', ['column_key' => 'garden_view']);
+    }
+
+    public function test_stable_attribute_key_cannot_collide_with_another_definition_alias(): void
+    {
+        $administrator = User::factory()->create(['status' => true]);
+        $administrator->assignRole(Role::firstOrCreate(['name' => 'Administrateur', 'guard_name' => 'web']));
+        $this->attribute('existing_feature', 'text', ['column_name' => 'Outdoor feature', 'aliases' => ['garden_gate']]);
+
+        $this->actingAs($administrator)->from(route('property-attributes.index'))
+            ->post(route('property-attributes.store'), [
+                'column_key' => 'garden_gate',
+                'column_name' => 'Garden gate',
+                'description' => 'Gate details.',
+                'data_type' => 'text',
+            ])->assertRedirect(route('property-attributes.index'))
+            ->assertSessionHasErrors('aliases_text');
+
+        $this->assertDatabaseMissing('property_attributes', ['column_key' => 'garden_gate']);
     }
 
     private function attribute(string $key, string $type, array $overrides = []): PropertyAttribute
