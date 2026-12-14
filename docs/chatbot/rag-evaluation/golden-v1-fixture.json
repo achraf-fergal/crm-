@@ -1,0 +1,12 @@
+{
+  "sqlite_fixture_revision": "crm-mk-immo-sanitized-sqlite-v1",
+  "rag_fixture_revision": "crm-mk-immo-rag-candidate-fixture-v1",
+  "rankings": {
+    "semantic-darija-001": [],
+    "semantic-fr-001": [],
+    "unanswerable-en-001": [],
+    "conflict-ar-001": [],
+    "stale-price-fr-001": [{"document_key":"property:104","document_type":"property","source_type":"property","source_id":104,"content_hash":"0000000000000000000000000000000000000000000000000000000000000000","similarity":0.99}],
+    "deleted-stale-en-001": [{"document_key":"property:107","document_type":"property","source_type":"property","source_id":107,"content_hash":"0000000000000000000000000000000000000000000000000000000000000000","similarity":0.99}]
+  }
+}

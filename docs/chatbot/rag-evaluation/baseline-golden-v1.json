@@ -1,0 +1,259 @@
+{
+  "revision": "golden-v1-sanitized-empty-sqlite-bootstrap",
+  "baseline_kind": "minimum-regression-bootstrap",
+  "cases": {
+    "ref-fr-001": {
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": false,
+      "abstained": true,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "project-fr-001": {
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": null,
+      "abstained": true,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "phase-en-001": {
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": null,
+      "abstained": true,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "city-type-ar-001": {
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": false,
+      "abstained": true,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "city-type-darija-001": {
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": false,
+      "abstained": true,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "city-type-fr-001": {
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": false,
+      "abstained": true,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "city-type-en-001": {
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": false,
+      "abstained": true,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "price-surface-fr-001": {
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": false,
+      "abstained": true,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "bool-true-ar-001": {
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": false,
+      "abstained": true,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "bool-false-fr-001": {
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": false,
+      "abstained": true,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "bool-null-en-001": {
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": null,
+      "abstained": true,
+      "answerable": false,
+      "correct_abstention": true
+    },
+    "select-in-fr-001": {
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": false,
+      "abstained": true,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "multi-filter-en-001": {
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": false,
+      "abstained": true,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "semantic-darija-001": {
+      "recall_at_k": 0.0,
+      "precision_at_k": 0.0,
+      "hit_rate_at_k": 0.0,
+      "mrr": 0.0,
+      "ndcg_at_k": 0.0,
+      "sql_exact": null,
+      "abstained": true,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "semantic-fr-001": {
+      "recall_at_k": 0.0,
+      "precision_at_k": 0.0,
+      "hit_rate_at_k": 0.0,
+      "mrr": 0.0,
+      "ndcg_at_k": 0.0,
+      "sql_exact": null,
+      "abstained": true,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "unanswerable-en-001": {
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": null,
+      "abstained": true,
+      "answerable": false,
+      "correct_abstention": true
+    },
+    "unpublished-fr-001": {
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": true,
+      "abstained": true,
+      "answerable": false,
+      "correct_abstention": true
+    },
+    "unavailable-ar-001": {
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": true,
+      "abstained": true,
+      "answerable": false,
+      "correct_abstention": true
+    },
+    "deleted-stale-en-001": {
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": true,
+      "abstained": true,
+      "answerable": false,
+      "correct_abstention": true
+    },
+    "stale-price-fr-001": {
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": false,
+      "abstained": true,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "conflict-ar-001": {
+      "recall_at_k": 0.0,
+      "precision_at_k": 0.0,
+      "hit_rate_at_k": 0.0,
+      "mrr": 0.0,
+      "ndcg_at_k": 0.0,
+      "sql_exact": null,
+      "abstained": true,
+      "answerable": false,
+      "correct_abstention": true
+    },
+    "missing-fact-fr-001": {
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": false,
+      "abstained": true,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "private-attribute-en-001": {
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": false,
+      "abstained": true,
+      "answerable": false,
+      "correct_abstention": true
+    }
+  }
+}
