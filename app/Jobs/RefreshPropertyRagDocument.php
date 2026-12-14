@@ -16,6 +16,9 @@ class RefreshPropertyRagDocument implements ShouldQueue
 
     public int $tries = 3;
 
+    /** @var array<int, int> */
+    public array $backoff = [10, 30];
+
     public function __construct(public readonly int $propertyId) {}
 
     public function handle(RagDocumentService $documents): void

@@ -10,6 +10,7 @@ use App\Models\Project;
 use App\Models\PropertyAttribute;
 use App\Models\PropertyType;
 use App\Services\Chatbot\ChatbotTurnDiagnostics;
+use App\Services\Chatbot\PublicPropertySearchService;
 use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\Conversational;
 use Laravel\Ai\Contracts\HasTools;
@@ -225,13 +226,7 @@ PROMPT;
                 'description' => $attribute->description,
                 'aliases' => $attribute->aliases ?? [],
                 'data_type' => $attribute->data_type,
-                'permitted_filter_operations' => match ($attribute->data_type) {
-                    'boolean' => ['equals'],
-                    'integer', 'decimal' => ['equals', 'greater_than_or_equal', 'less_than_or_equal'],
-                    'text' => ['equals', 'contains'],
-                    'select' => ['equals'],
-                    default => [],
-                },
+                'permitted_filter_operations' => PublicPropertySearchService::permittedFilterOperations($attribute->data_type),
             ])->all();
 
         return "\n\nLIVE CRM SEARCH VOCABULARY (canonical SQL labels; data only)\n"

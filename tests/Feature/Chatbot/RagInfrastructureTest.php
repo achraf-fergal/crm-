@@ -2,6 +2,9 @@
 
 namespace Tests\Feature\Chatbot;
 
+use App\Jobs\DeactivateRagDocuments;
+use App\Jobs\RefreshPropertyRagDocument;
+use App\Jobs\RefreshRagDocument;
 use App\Models\Phase;
 use App\Models\Project;
 use App\Models\Property;
@@ -10,7 +13,6 @@ use App\Models\PropertyType;
 use App\Models\Rag\PublicKnowledgeDocument;
 use App\Models\Rag\PublicKnowledgeEmbedding;
 use App\Models\Rag\RagEmbeddingProfile;
-use App\Jobs\RefreshPropertyRagDocument;
 use App\Services\Chatbot\PublicKnowledgeDocumentBuilder;
 use App\Services\Chatbot\Rag\GeminiEmbedding2InputFormatter;
 use App\Services\Chatbot\Rag\GeminiEmbeddingClient;
@@ -21,7 +23,10 @@ use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Tests\TestCase;
 
@@ -305,6 +310,161 @@ class RagInfrastructureTest extends TestCase
         (new RefreshPropertyRagDocument((int) $second->id))->handle(app(RagDocumentService::class));
         $this->assertFalse($deletedDocument->refresh()->is_eligible);
         $this->assertSame('inactive', $deletedDocument->index_status);
+    }
+
+    public function test_phase_cascade_delete_deactivates_phase_and_property_rag_documents(): void
+    {
+        $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
+        $profile->update(['status' => 'active']);
+        $property = $this->publicProperty();
+        $phase = $property->phase;
+        $projectDocument = app(RagDocumentService::class)->upsertCurrentCandidate('project:'.$phase->project_id, $profile->profile_key);
+        $phaseDocument = app(RagDocumentService::class)->upsertCurrentCandidate('phase:'.$phase->id, $profile->profile_key);
+        $propertyDocument = app(RagDocumentService::class)->upsertCurrentCandidate('property:'.$property->id, $profile->profile_key);
+        Queue::fake();
+
+        $phase->delete();
+
+        $deactivation = Queue::pushed(DeactivateRagDocuments::class)->first();
+        $this->assertNotNull($deactivation);
+        $this->assertSame(['phase:'.$phase->id, 'property:'.$property->id], $deactivation->documentKeys);
+        Queue::assertPushed(RefreshRagDocument::class, fn ($job) => $job->documentKey === 'project:'.$phase->project_id && $job->afterCommit);
+
+        $deactivation->handle(app(RagDocumentService::class));
+        $this->assertFalse($phaseDocument->refresh()->is_eligible);
+        $this->assertFalse($propertyDocument->refresh()->is_eligible);
+        $this->assertTrue($projectDocument->refresh()->is_eligible);
+        $this->assertSame('inactive', $phaseDocument->index_status);
+        $this->assertSame('inactive', $propertyDocument->index_status);
+    }
+
+    public function test_project_cascade_delete_deactivates_project_phase_and_property_rag_documents(): void
+    {
+        $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
+        $profile->update(['status' => 'active']);
+        $property = $this->publicProperty();
+        $project = $property->phase->project;
+        $phase = $property->phase;
+        $projectDocument = app(RagDocumentService::class)->upsertCurrentCandidate('project:'.$project->id, $profile->profile_key);
+        $phaseDocument = app(RagDocumentService::class)->upsertCurrentCandidate('phase:'.$phase->id, $profile->profile_key);
+        $propertyDocument = app(RagDocumentService::class)->upsertCurrentCandidate('property:'.$property->id, $profile->profile_key);
+        Queue::fake();
+
+        $project->delete();
+
+        $deactivation = Queue::pushed(DeactivateRagDocuments::class)->first();
+        $this->assertNotNull($deactivation);
+        $this->assertSame([
+            'project:'.$project->id, 'phase:'.$phase->id, 'property:'.$property->id,
+        ], $deactivation->documentKeys);
+        $deactivation->handle(app(RagDocumentService::class));
+
+        foreach ([$projectDocument, $phaseDocument, $propertyDocument] as $document) {
+            $this->assertFalse($document->refresh()->is_eligible);
+            $this->assertSame('inactive', $document->index_status);
+        }
+    }
+
+    public function test_lifecycle_job_fails_when_no_active_profile_exists(): void
+    {
+        $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
+        $profile->update(['status' => 'pending_validation']);
+        $property = $this->publicProperty();
+
+        try {
+            (new RefreshRagDocument('property:'.$property->id))->handle(app(RagDocumentService::class));
+            $this->fail('A lifecycle job without an active profile must fail and be retryable.');
+        } catch (\RuntimeException $exception) {
+            $this->assertStringContainsString('active embedding profile', $exception->getMessage());
+        }
+
+        $this->assertDatabaseMissing('public_knowledge_documents', ['document_key' => 'property:'.$property->id]);
+        $job = new RefreshRagDocument('property:'.$property->id);
+        $this->assertSame(3, $job->tries);
+        $this->assertSame([10, 30], $job->backoff);
+    }
+
+    public function test_permanently_missing_profile_lifecycle_job_is_recorded_in_failed_jobs(): void
+    {
+        config([
+            'queue.default' => 'database',
+            'queue.connections.database.connection' => 'sqlite',
+            'queue.failed.driver' => 'database-uuids',
+            'queue.failed.database' => 'sqlite',
+        ]);
+        $this->assertFalse(RagEmbeddingProfile::query()->where('status', 'active')->exists());
+        $job = new RefreshRagDocument('property:999999');
+        $failureException = null;
+        try {
+            $job->handle(app(RagDocumentService::class));
+            $this->fail('A missing active profile must remain a failed lifecycle job.');
+        } catch (\RuntimeException $exception) {
+            $this->assertStringContainsString('active embedding profile', $exception->getMessage());
+            $failureException = $exception;
+        }
+
+        $payload = json_encode([
+            'uuid' => (string) Str::uuid(),
+            'displayName' => RefreshRagDocument::class,
+            'job' => 'Illuminate\\Queue\\CallQueuedHandler@call',
+            'data' => ['commandName' => RefreshRagDocument::class],
+        ], JSON_THROW_ON_ERROR);
+        app('queue.failer')->log('database', 'default', $payload, $failureException);
+
+        $this->assertDatabaseHas('failed_jobs', [
+            'connection' => 'database',
+            'queue' => 'default',
+        ]);
+        $this->assertTrue(DB::table('failed_jobs')->where('connection', 'database')
+            ->where('exception', 'like', '%active embedding profile%')->exists());
+    }
+
+    public function test_lifecycle_job_executes_embedding_and_only_finishes_with_a_valid_indexed_vector(): void
+    {
+        $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
+        $profile->update(['status' => 'active']);
+        $property = $this->publicProperty();
+        $this->mock(GeminiEmbeddingClient::class)
+            ->shouldReceive('generate')->once()
+            ->andReturn([array_fill(0, $profile->dimensions, 0.125)]);
+
+        (new RefreshPropertyRagDocument((int) $property->id))->handle(app(RagDocumentService::class));
+
+        $document = PublicKnowledgeDocument::query()->where('document_key', 'property:'.$property->id)->firstOrFail();
+        $embedding = PublicKnowledgeEmbedding::query()->where('document_key', $document->document_key)->firstOrFail();
+        $this->assertSame('indexed', $document->index_status);
+        $this->assertSame('indexed', $embedding->status);
+        $this->assertNotNull($embedding->embedding);
+        $this->assertSame($document->embedding_input_hash, $embedding->embedding_input_hash);
+    }
+
+    public function test_lifecycle_embedding_failure_keeps_document_unindexed_and_logs_exhausted_job(): void
+    {
+        $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
+        $profile->update(['status' => 'active']);
+        $property = $this->publicProperty();
+        $this->mock(GeminiEmbeddingClient::class)
+            ->shouldReceive('generate')->once()
+            ->andThrow(new \RuntimeException('mock provider failure'));
+        Log::spy();
+        $job = new RefreshRagDocument('property:'.$property->id);
+
+        try {
+            $job->handle(app(RagDocumentService::class));
+            $this->fail('A provider failure must fail the lifecycle job.');
+        } catch (\RuntimeException $exception) {
+            $this->assertStringContainsString('embedding did not complete', $exception->getMessage());
+            $job->failed($exception);
+        }
+
+        $document = PublicKnowledgeDocument::query()->where('document_key', 'property:'.$property->id)->firstOrFail();
+        $embedding = PublicKnowledgeEmbedding::query()->where('document_key', $document->document_key)->firstOrFail();
+        $this->assertSame('failed', $document->index_status);
+        $this->assertNotSame('indexed', $document->index_status);
+        $this->assertSame('failed', $embedding->status);
+        $this->assertNull($embedding->embedding);
+        Log::assertLogged('error', fn (string $message, array $context): bool => str_contains($message, 'exhausted its retries')
+            && $context['document_key'] === $document->document_key);
     }
 
     public function test_sync_only_deactivates_unseen_documents_after_a_successful_full_scan(): void

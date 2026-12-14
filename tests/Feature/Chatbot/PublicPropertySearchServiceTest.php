@@ -13,6 +13,7 @@ use App\Services\Chatbot\PublicCityResolver;
 use App\Services\Chatbot\PublicPropertySearchService;
 use App\Services\PropertyAttributeValueService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\JsonSchema\JsonSchemaTypeFactory;
 use Illuminate\Validation\ValidationException;
 use Laravel\Ai\Tools\Request;
 use Tests\TestCase;
@@ -395,6 +396,127 @@ class PublicPropertySearchServiceTest extends TestCase
         $this->assertSame([$falseValue->reference], array_column($results, 'reference'));
     }
 
+    public function test_dynamic_attribute_filters_support_not_equals_and_all_numeric_ranges(): void
+    {
+        $properties = collect([1, 2, 3])->map(fn (int $value) => $this->property(['reference' => 'RANGE-'.$value]));
+        $attribute = $this->attribute('room_count_filter', 'Room count', 'integer');
+        foreach ($properties->values() as $index => $property) {
+            app(PropertyAttributeValueService::class)->save($property, [$attribute->column_key => $index + 1]);
+        }
+
+        $service = app(PublicPropertySearchService::class);
+        foreach ([
+            ['greater_than', 1, ['RANGE-2', 'RANGE-3']],
+            ['greater_than_or_equal', 2, ['RANGE-2', 'RANGE-3']],
+            ['less_than', 3, ['RANGE-1', 'RANGE-2']],
+            ['less_than_or_equal', 2, ['RANGE-1', 'RANGE-2']],
+            ['not_equals', 2, ['RANGE-1', 'RANGE-3']],
+        ] as [$operator, $value, $expected]) {
+            $results = $service->search(['attribute_filters' => [[
+                'code' => $attribute->column_key, 'operator' => $operator, 'value' => $value,
+            ]]]);
+            $this->assertSame($expected, array_column($results, 'reference'), $operator);
+        }
+    }
+
+    public function test_select_in_filter_accepts_only_active_approved_options(): void
+    {
+        $solar = $this->property(['reference' => 'HEAT-SOLAR']);
+        $wood = $this->property(['reference' => 'HEAT-WOOD']);
+        $gas = $this->property(['reference' => 'HEAT-GAS']);
+        $attribute = $this->attribute('heating_system_filter', 'Heating system', 'select');
+        $attribute->options()->createMany([
+            ['option_value' => 'solar', 'option_label' => 'Solar', 'is_active' => true],
+            ['option_value' => 'wood', 'option_label' => 'Wood', 'is_active' => true],
+            ['option_value' => 'gas', 'option_label' => 'Gas', 'is_active' => true],
+            ['option_value' => 'inactive', 'option_label' => 'Inactive', 'is_active' => false],
+        ]);
+        $values = app(PropertyAttributeValueService::class);
+        $values->save($solar, [$attribute->column_key => 'solar']);
+        $values->save($wood, [$attribute->column_key => 'wood']);
+        $values->save($gas, [$attribute->column_key => 'gas']);
+
+        $results = app(PublicPropertySearchService::class)->search(['attribute_filters' => [[
+            'code' => $attribute->column_key, 'operator' => 'in', 'value' => ['solar', 'wood'],
+        ]]]);
+        $this->assertSame(['HEAT-SOLAR', 'HEAT-WOOD'], array_column($results, 'reference'));
+
+        foreach ([[], 'solar', ['solar', ['nested']], ['inactive'], ['unknown']] as $invalid) {
+            try {
+                app(PublicPropertySearchService::class)->search(['attribute_filters' => [[
+                    'code' => $attribute->column_key, 'operator' => 'in', 'value' => $invalid,
+                ]]]);
+                $this->fail('Malformed lists and unapproved select values must be rejected.');
+            } catch (ValidationException) {
+                $this->assertTrue(true);
+            }
+        }
+    }
+
+    public function test_filter_only_flags_do_not_hide_public_result_values(): void
+    {
+        $property = $this->property();
+        $attribute = PropertyAttribute::create([
+            'column_key' => 'bedroom_display_only', 'column_name' => 'Nombre de chambres',
+            'aliases' => ['Bedrooms'], 'data_type' => 'integer', 'status' => 'approved',
+            'is_active' => true, 'is_public' => true, 'is_filterable' => false,
+            'is_chatbot_visible' => true, 'is_semantic' => true,
+        ]);
+        app(PropertyAttributeValueService::class)->save($property, [$attribute->column_key => 2]);
+
+        $service = app(PublicPropertySearchService::class);
+        $publicResult = $service->search()[0];
+        $this->assertSame(2.0, $publicResult['bedrooms']);
+        $this->assertSame(2, collect($publicResult['attributes'])->firstWhere('code', $attribute->column_key)['value']);
+        $this->assertSame([], $service->search(['bedrooms' => 2]));
+    }
+
+    public function test_dynamic_filter_operators_are_restricted_by_type_and_definition_flags(): void
+    {
+        $pending = PropertyAttribute::create([
+            'column_key' => 'pending_filter', 'column_name' => 'Pending filter', 'aliases' => [],
+            'data_type' => 'text', 'status' => 'pending_review', 'is_active' => false,
+            'is_public' => true, 'is_filterable' => true, 'is_chatbot_visible' => true,
+        ]);
+
+        foreach ([
+            [$pending->column_key, 'equals', 'x'],
+            ['missing_key', 'equals', 'x'],
+        ] as [$code, $operator, $value]) {
+            try {
+                app(PublicPropertySearchService::class)->search(['attribute_filters' => [[
+                    'code' => $code, 'operator' => $operator, 'value' => $value,
+                ]]]);
+                $this->fail('Pending and unknown definitions must not be searchable.');
+            } catch (ValidationException) {
+                $this->assertTrue(true);
+            }
+        }
+
+        $boolean = $this->attribute('boolean_only_filter', 'Boolean only', 'boolean');
+        foreach (['greater_than', 'contains', 'in'] as $operator) {
+            try {
+                app(PublicPropertySearchService::class)->search(['attribute_filters' => [[
+                    'code' => $boolean->column_key,
+                    'operator' => $operator,
+                    'value' => $operator === 'in' ? [true] : true,
+                ]]]);
+                $this->fail('An operator must be supported by the registered data type.');
+            } catch (ValidationException) {
+                $this->assertTrue(true);
+            }
+        }
+
+        $typeScoped = $this->attribute('type_scoped_filter', 'Type scoped', 'integer');
+        $house = $this->property(['type' => 'Maison', 'reference' => 'SCOPED-HOUSE']);
+        $typeScoped->propertyTypes()->sync([$house->property_type_id]);
+        app(PropertyAttributeValueService::class)->save($house, [$typeScoped->column_key => 4]);
+        $this->property(['reference' => 'SCOPED-APARTMENT']);
+        $this->assertSame(['SCOPED-HOUSE'], array_column(app(PublicPropertySearchService::class)->search(['attribute_filters' => [[
+            'code' => $typeScoped->column_key, 'operator' => 'equals', 'value' => 4,
+        ]]]), 'reference'));
+    }
+
     public function test_search_returns_empty_results_and_caps_limit(): void
     {
         $this->assertSame([], app(PublicPropertySearchService::class)->search(['city' => 'Absentia']));
@@ -552,6 +674,18 @@ class PublicPropertySearchServiceTest extends TestCase
         $this->assertSame(0, $invalid['result_count']);
         $this->assertSame(0, $empty['result_count']);
         $this->assertSame([], $empty['properties']);
+    }
+
+    public function test_ai_tool_schema_accepts_array_values_for_select_in_filters(): void
+    {
+        $schema = (new SearchAvailableProperties)->schema(new JsonSchemaTypeFactory);
+        $filterSchema = $schema['attribute_filters']->toArray();
+        $valueTypes = $filterSchema['items']['properties']['value']['type'];
+
+        $this->assertContains('array', $valueTypes);
+        $this->assertContains('string', $valueTypes);
+        $this->assertContains('number', $valueTypes);
+        $this->assertContains('boolean', $valueTypes);
     }
 
     public function test_ai_tool_keeps_empty_requested_type_and_available_alternatives_separate(): void

@@ -117,6 +117,7 @@ class PropertyAttributeLegacyBackfillService
                     if (count($samples) < 20) {
                         $samples[] = ['property_id' => (int) $property->id, 'reason' => $reason];
                     }
+
                     continue;
                 }
                 if ($values === []) {
@@ -127,7 +128,7 @@ class PropertyAttributeLegacyBackfillService
                     ->where('property_id', $property->id)
                     ->where('attribute_key', $attribute->column_key)
                     ->first();
-                if ($existing && ($existing->value_text !== null || $existing->value_boolean !== null || $existing->value_integer !== null || $existing->value_number !== null)) {
+                if ($existing !== null) {
                     continue;
                 }
 

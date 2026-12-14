@@ -42,7 +42,7 @@ class SearchAvailableProperties implements Tool
             'attribute_filters' => $schema->array()->items($schema->object([
                 'code' => $schema->string()->description('Stable attribute column_key supplied by the assistant definition list.'),
                 'operator' => $schema->string()->description('Permitted operator for that attribute type.'),
-                'value' => $schema->union(['string', 'number', 'boolean'])->description('Exact value; the CRM validates and converts it by attribute type.'),
+                'value' => $schema->union(['string', 'number', 'boolean', 'array'])->description('A scalar exact value, or a scalar array only with the in operator for Select attributes; the CRM validates every value.'),
             ]))->description('Optional exact SQL filters for approved public attributes. Never invent keys.'),
             'limit' => $schema->integer()->min(1)->max(5)->description('Maximum number of results to return (1 to 5).'),
         ];

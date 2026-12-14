@@ -555,6 +555,7 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
         foreach ($cases as $index => [$storedValue, $expected]) {
             $property = $this->property([], ['Balcon' => 'boolean'], ['Balcon' => $storedValue]);
             $attribute = $this->attribute('balcony_case_'.$index, 'Balcon', 'boolean');
+            $attribute->update(['is_filterable' => true]);
             app(PropertyAttributeValueService::class)->save($property, [$attribute->column_key => $storedValue]);
             $document = $this->propertyDocument($property);
 

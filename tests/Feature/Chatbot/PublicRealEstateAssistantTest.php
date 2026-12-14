@@ -81,7 +81,41 @@ class PublicRealEstateAssistantTest extends TestCase
         $this->assertStringContainsString('near_sea', $instructions);
         $this->assertStringContainsString('A short walk from the coastline.', $instructions);
         $this->assertStringContainsString('près de la mer', $instructions);
-        $this->assertStringContainsString('"permitted_filter_operations":["equals"]', $instructions);
+        $this->assertStringContainsString('"permitted_filter_operations":["equals","not_equals"]', $instructions);
+    }
+
+    public function test_agent_lists_filter_operations_by_attribute_type_only(): void
+    {
+        foreach ([
+            ['surface_rank', 'integer', '["equals","not_equals","greater_than","greater_than_or_equal","less_than","less_than_or_equal"]'],
+            ['description_code', 'text', '["equals","not_equals","contains"]'],
+            ['heat_code', 'select', '["equals","not_equals","in"]'],
+        ] as [$key, $type, $operations]) {
+            PropertyAttribute::create([
+                'column_key' => $key, 'column_name' => $key, 'aliases' => [], 'description' => 'Public filter.',
+                'data_type' => $type, 'is_active' => true, 'is_public' => true, 'is_filterable' => true,
+                'is_semantic' => false, 'is_chatbot_visible' => true, 'status' => 'approved',
+            ]);
+        }
+        PropertyAttribute::create([
+            'column_key' => 'display_only', 'column_name' => 'Display only', 'aliases' => [],
+            'description' => 'Not available as filter.', 'data_type' => 'text', 'is_active' => true,
+            'is_public' => true, 'is_filterable' => false, 'is_chatbot_visible' => true,
+            'is_semantic' => false, 'status' => 'approved',
+        ]);
+
+        $instructions = (string) (new PublicRealEstateAssistant)->instructions();
+        foreach (['surface_rank', 'description_code', 'heat_code'] as $key) {
+            $this->assertStringContainsString($key, $instructions);
+        }
+        foreach ([
+            '["equals","not_equals","greater_than","greater_than_or_equal","less_than","less_than_or_equal"]',
+            '["equals","not_equals","contains"]',
+            '["equals","not_equals","in"]',
+        ] as $operations) {
+            $this->assertStringContainsString('"permitted_filter_operations":'.$operations, $instructions);
+        }
+        $this->assertStringNotContainsString('display_only', $instructions);
     }
 
     public function test_agent_can_be_exercised_with_the_sdk_fake_without_provider_calls(): void

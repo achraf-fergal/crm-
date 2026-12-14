@@ -99,14 +99,27 @@ class PublicPropertySearchService
                 'select', 'text' => 'value_text',
                 default => throw ValidationException::withMessages(['attribute_filters' => 'Type d’attribut non filtrable.']),
             };
-            $value = app(PropertyAttributeValueService::class)->normalizeValue($attribute, $filter['value']);
-            $propertyOperator = match ($filter['operator']) {
-                'equals' => '=', 'greater_than_or_equal' => '>=', 'less_than_or_equal' => '<=',
-                'contains' => 'like', default => throw ValidationException::withMessages(['attribute_filters' => 'Opérateur non autorisé.']),
-            };
+            $normalizer = app(PropertyAttributeValueService::class);
+            if ($filter['operator'] === 'in') {
+                $valuesToMatch = array_map(fn ($value) => $normalizer->normalizeValue($attribute, $value), $filter['value']);
+                $query->whereHas('attributeValues', function (Builder $values) use ($attribute, $valueColumn, $valuesToMatch): void {
+                    $values->where('attribute_key', $attribute->column_key)->whereIn($valueColumn, $valuesToMatch);
+                });
+
+                continue;
+            }
+
+            $value = $normalizer->normalizeValue($attribute, $filter['value']);
             if ($filter['operator'] === 'contains') {
                 $value = '%'.$value.'%';
             }
+            $propertyOperator = match ($filter['operator']) {
+                'equals' => '=', 'not_equals' => '<>',
+                'greater_than' => '>', 'greater_than_or_equal' => '>=',
+                'less_than' => '<', 'less_than_or_equal' => '<=',
+                'contains' => 'like',
+                default => throw ValidationException::withMessages(['attribute_filters' => 'Opérateur non autorisé.']),
+            };
             $query->whereHas('attributeValues', function (Builder $values) use ($attribute, $valueColumn, $propertyOperator, $value): void {
                 $values->where('attribute_key', $attribute->column_key)->where($valueColumn, $propertyOperator, $value);
             });
@@ -346,7 +359,7 @@ class PublicPropertySearchService
             'attribute_filters' => ['nullable', 'array', 'max:10'],
             'attribute_filters.*' => ['required', 'array:code,operator,value'],
             'attribute_filters.*.code' => ['required', 'string', 'max:120'],
-            'attribute_filters.*.operator' => ['required', 'in:equals,greater_than_or_equal,less_than_or_equal,contains'],
+            'attribute_filters.*.operator' => ['required', 'in:equals,not_equals,greater_than,greater_than_or_equal,less_than,less_than_or_equal,contains,in'],
             'attribute_filters.*.value' => ['required'],
         ]);
 
@@ -375,15 +388,33 @@ class PublicPropertySearchService
 
                 continue;
             }
-            $operators = match ($attribute->data_type) {
-                'boolean' => ['equals'],
-                'integer', 'decimal' => ['equals', 'greater_than_or_equal', 'less_than_or_equal'],
-                'text' => ['equals', 'contains'],
-                'select' => ['equals'],
-                default => [],
-            };
+            $operators = self::permittedFilterOperations($attribute->data_type);
             if (! in_array($filter['operator'], $operators, true)) {
                 $validator->errors()->add("attribute_filters.{$index}.operator", 'Cet opérateur ne correspond pas au type autorisé.');
+
+                continue;
+            }
+            if ($filter['operator'] === 'in') {
+                if (! is_array($filter['value']) || ! array_is_list($filter['value']) || $filter['value'] === []
+                    || count($filter['value']) > 20 || count(array_filter($filter['value'], 'is_scalar')) !== count($filter['value'])) {
+                    $validator->errors()->add("attribute_filters.{$index}.value", 'Une liste non vide de valeurs simples est requise (20 maximum).');
+
+                    continue;
+                }
+                foreach ($filter['value'] as $item) {
+                    try {
+                        app(PropertyAttributeValueService::class)->normalizeValue($attribute, $item);
+                    } catch (ValidationException $exception) {
+                        foreach ($exception->errors() as $messages) {
+                            $validator->errors()->add("attribute_filters.{$index}.value", $messages[0]);
+                        }
+                    }
+                }
+
+                continue;
+            }
+            if (! is_scalar($filter['value'])) {
+                $validator->errors()->add("attribute_filters.{$index}.value", 'Une valeur simple est requise pour cet opérateur.');
 
                 continue;
             }
@@ -424,11 +455,23 @@ class PublicPropertySearchService
         return $validated;
     }
 
+    /** @return list<string> */
+    public static function permittedFilterOperations(string $dataType): array
+    {
+        return match ($dataType) {
+            'boolean' => ['equals', 'not_equals'],
+            'integer', 'decimal' => ['equals', 'not_equals', 'greater_than', 'greater_than_or_equal', 'less_than', 'less_than_or_equal'],
+            'text' => ['equals', 'not_equals', 'contains'],
+            'select' => ['equals', 'not_equals', 'in'],
+            default => [],
+        };
+    }
+
     private function matchesDynamicCriteria(Property $property, array $criteria): bool
     {
         foreach (['bedrooms', 'bathrooms'] as $key) {
             if (isset($criteria[$key])) {
-                $value = $this->numericValue($this->dynamicValue($property, self::DYNAMIC_KEYS[$key]));
+                $value = $this->numericValue($this->dynamicValue($property, self::DYNAMIC_KEYS[$key], true));
                 if ($value === null || $value != (int) $criteria[$key]) {
                     return false;
                 }
@@ -436,14 +479,14 @@ class PublicPropertySearchService
         }
 
         if (array_key_exists('balcony', $criteria) && $criteria['balcony'] !== null) {
-            $value = $this->booleanValue($this->dynamicValue($property, self::DYNAMIC_KEYS['balcony']));
+            $value = $this->booleanValue($this->dynamicValue($property, self::DYNAMIC_KEYS['balcony'], true));
             if ($value === null || $value !== (bool) $criteria['balcony']) {
                 return false;
             }
         }
 
         if (isset($criteria['min_terrace_surface'])) {
-            $value = $this->numericValue($this->dynamicValue($property, self::DYNAMIC_KEYS['terrace']));
+            $value = $this->numericValue($this->dynamicValue($property, self::DYNAMIC_KEYS['terrace'], true));
             $value ??= $this->numericValue($property->surface_terrasse);
             if ($value === null || $value < (float) $criteria['min_terrace_surface']) {
                 return false;
@@ -466,16 +509,17 @@ class PublicPropertySearchService
         return $this->numericValue($property->surface);
     }
 
-    private function dynamicValue(Property $property, string $key): mixed
+    private function dynamicValue(Property $property, string $key, bool $forFiltering = false): mixed
     {
         $coreField = PropertyCoreAttributeMap::field($key);
         if ($coreField !== null && $property->getAttribute($coreField) !== null) {
             return $property->getAttribute($coreField);
         }
         $expected = $this->normalizeKey($key);
-        $attributeValues = $coreField === null ? $property->attributeValues->filter(function ($candidate) use ($expected, $property): bool {
+        $attributeValues = $coreField === null ? $property->attributeValues->filter(function ($candidate) use ($expected, $property, $forFiltering): bool {
             $attribute = $candidate->attribute;
-            if (! $attribute || $attribute->status !== 'approved' || ! $attribute->is_active) {
+            if (! $attribute || $attribute->status !== 'approved' || ! $attribute->is_active
+                || ($forFiltering && (! $attribute->is_public || ! $attribute->is_filterable || ! $attribute->is_chatbot_visible))) {
                 return false;
             }
             if ($attribute->propertyTypes->isNotEmpty() && ! $attribute->propertyTypes->contains('id', (int) $property->property_type_id)) {
@@ -494,7 +538,8 @@ class PublicPropertySearchService
                 return null;
             }
             $attributeValue = $attributeValues->first();
-            if (! $attributeValue->attribute->is_public || ! $attributeValue->attribute->is_chatbot_visible) {
+            if (! $attributeValue->attribute->is_public || ! $attributeValue->attribute->is_chatbot_visible
+                || ($forFiltering && ! $attributeValue->attribute->is_filterable)) {
                 return null;
             }
 

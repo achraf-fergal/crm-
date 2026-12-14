@@ -16,8 +16,8 @@ use App\Services\PropertyAttributeValueService;
 use App\Support\PropertyCoreAttributeMap;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -207,6 +207,49 @@ class PropertyAttributeValueTest extends TestCase
         $this->assertSame(['Floor count' => '3', 'Storeys' => '4'], $conflictProperty->fresh()->dynamic_fields);
     }
 
+    public function test_backfill_preserves_explicit_all_null_eav_rows_and_legacy_json(): void
+    {
+        $property = Property::factory()->create(['dynamic_fields' => ['Nombre de chambres' => 2]]);
+        $attribute = $this->attribute('bedroom_count_explicit_null', 'integer', [
+            'column_name' => 'Nombre de chambres', 'aliases' => ['Nombre de chambres'],
+        ]);
+        $value = PropertyAttributeValue::create([
+            'property_id' => $property->id, 'attribute_key' => $attribute->column_key,
+            'value_boolean' => null, 'value_integer' => null, 'value_number' => null,
+            'value_text' => null, 'source_header' => 'Nombre de chambres',
+        ]);
+
+        $result = app(PropertyAttributeLegacyBackfillService::class)->reconcile($attribute);
+
+        $this->assertSame(0, $result['migrated']);
+        $value->refresh();
+        $this->assertNull($value->value_boolean);
+        $this->assertNull($value->value_integer);
+        $this->assertNull($value->value_number);
+        $this->assertNull($value->value_text);
+        $this->assertSame(['Nombre de chambres' => 2], $property->fresh()->dynamic_fields);
+    }
+
+    public function test_legacy_backfill_preserves_boolean_false_and_integer_zero(): void
+    {
+        $property = Property::factory()->create(['dynamic_fields' => [
+            'Legacy balcony' => 'Non', 'Legacy room count' => '0',
+        ]]);
+        $boolean = $this->attribute('legacy_false_boolean', 'boolean', [
+            'column_name' => 'Legacy balcony', 'aliases' => ['Legacy balcony'],
+        ]);
+        $integer = $this->attribute('legacy_zero_integer', 'integer', [
+            'column_name' => 'Legacy room count', 'aliases' => ['Legacy room count'],
+        ]);
+        $backfill = app(PropertyAttributeLegacyBackfillService::class);
+
+        $this->assertSame(1, $backfill->reconcile($boolean)['migrated']);
+        $this->assertSame(1, $backfill->reconcile($integer)['migrated']);
+        $this->assertFalse(PropertyAttributeValue::query()->where('property_id', $property->id)->where('attribute_key', $boolean->column_key)->firstOrFail()->value_boolean);
+        $this->assertSame(0, PropertyAttributeValue::query()->where('property_id', $property->id)->where('attribute_key', $integer->column_key)->firstOrFail()->value_integer);
+        $this->assertSame(['Legacy balcony' => 'Non', 'Legacy room count' => '0'], $property->fresh()->dynamic_fields);
+    }
+
     public function test_shared_typed_normalization_preserves_boolean_null_integer_decimal_select_and_text_values(): void
     {
         $service = app(PropertyAttributeValueService::class);
@@ -350,7 +393,7 @@ class PropertyAttributeValueTest extends TestCase
     public function test_more_than_one_hundred_properties_are_walked_in_bounded_batches(): void
     {
         $attribute = $this->attribute('widely_used', 'text');
-        $properties = Property::factory()->count(101)->create();
+        $properties = Property::factory()->count(205)->create();
         foreach ($properties->chunk(100) as $chunk) {
             DB::table('property_attribute_values')->insert($chunk->map(fn (Property $property) => [
                 'property_id' => $property->id, 'attribute_key' => $attribute->column_key,
@@ -365,8 +408,15 @@ class PropertyAttributeValueTest extends TestCase
         Queue::assertPushed(RefreshPropertyAttributeRagDocuments::class, 1);
 
         (new RefreshPropertyAttributeRagDocuments($attribute->column_key, (int) $properties[99]->id))->handle();
-        Queue::assertPushed(RefreshPropertyRagDocument::class, 101);
-        Queue::assertPushed(RefreshPropertyAttributeRagDocuments::class, 1);
+        Queue::assertPushed(RefreshPropertyRagDocument::class, 200);
+        Queue::assertPushed(RefreshPropertyAttributeRagDocuments::class, 2);
+
+        (new RefreshPropertyAttributeRagDocuments($attribute->column_key, (int) $properties[199]->id))->handle();
+        Queue::assertPushed(RefreshPropertyRagDocument::class, 205);
+        Queue::assertPushed(RefreshPropertyAttributeRagDocuments::class, 2);
+        $scheduledIds = Queue::pushed(RefreshPropertyRagDocument::class)->pluck('propertyId')->sort()->values()->all();
+        $expectedIds = $properties->pluck('id')->sort()->values()->all();
+        $this->assertSame($expectedIds, $scheduledIds);
     }
 
     public function test_removing_public_semantic_applicable_eav_value_schedules_property_refresh(): void
