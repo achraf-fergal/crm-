@@ -14,6 +14,7 @@ use App\Services\Chatbot\PublicPropertySearchService;
 use App\Services\PropertyAttributeValueService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\JsonSchema\JsonSchemaTypeFactory;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Laravel\Ai\Tools\Request;
 use Tests\TestCase;
@@ -419,6 +420,133 @@ class PublicPropertySearchServiceTest extends TestCase
         }
     }
 
+    public function test_every_declared_operator_uses_normalized_typed_values_and_excludes_missing_rows(): void
+    {
+        $service = app(PublicPropertySearchService::class);
+        $booleanAttribute = $this->attribute('operator_bool', 'Operator boolean', 'boolean');
+        $booleanTrue = $this->property(['reference' => 'OP-BOOL-TRUE']);
+        $booleanFalse = $this->property(['reference' => 'OP-BOOL-FALSE']);
+        $this->property(['reference' => 'OP-BOOL-MISSING']);
+        app(PropertyAttributeValueService::class)->save($booleanTrue, [$booleanAttribute->column_key => 'true']);
+        app(PropertyAttributeValueService::class)->save($booleanFalse, [$booleanAttribute->column_key => 'false']);
+
+        $this->assertSame(['OP-BOOL-TRUE'], $this->searchReferences($service, $booleanAttribute, 'equals', true));
+        $this->assertSame(['OP-BOOL-FALSE'], $this->searchReferences($service, $booleanAttribute, 'not_equals', true));
+
+        foreach ([
+            'integer' => [
+                'values' => [1, 2, 3],
+                'cases' => [
+                    ['equals', '2', ['OP-INTEGER-2']],
+                    ['not_equals', 2, ['OP-INTEGER-1', 'OP-INTEGER-3']],
+                    ['greater_than', 1, ['OP-INTEGER-2', 'OP-INTEGER-3']],
+                    ['greater_than_or_equal', '2', ['OP-INTEGER-2', 'OP-INTEGER-3']],
+                    ['less_than', 3, ['OP-INTEGER-1', 'OP-INTEGER-2']],
+                    ['less_than_or_equal', '2', ['OP-INTEGER-1', 'OP-INTEGER-2']],
+                ],
+            ],
+            'decimal' => [
+                'values' => [1.25, 2.5, 3.75],
+                'cases' => [
+                    ['equals', '2.500000', ['OP-DECIMAL-2']],
+                    ['not_equals', 2.5, ['OP-DECIMAL-1', 'OP-DECIMAL-3']],
+                    ['greater_than', 1.25, ['OP-DECIMAL-2', 'OP-DECIMAL-3']],
+                    ['greater_than_or_equal', '2.5', ['OP-DECIMAL-2', 'OP-DECIMAL-3']],
+                    ['less_than', 3.75, ['OP-DECIMAL-1', 'OP-DECIMAL-2']],
+                    ['less_than_or_equal', '2.5', ['OP-DECIMAL-1', 'OP-DECIMAL-2']],
+                ],
+            ],
+        ] as $type => $typeCases) {
+            $attribute = $this->attribute('operator_'.$type, 'Operator '.$type, $type);
+            foreach ($typeCases['values'] as $index => $value) {
+                $reference = 'OP-'.strtoupper($type).'-'.($index + 1);
+                app(PropertyAttributeValueService::class)->save(
+                    $this->property(['reference' => $reference]),
+                    [$attribute->column_key => $value],
+                );
+            }
+            $this->property(['reference' => 'OP-'.strtoupper($type).'-MISSING']);
+
+            foreach ($typeCases['cases'] as [$operator, $filterValue, $expected]) {
+                $this->assertSame($expected, $this->searchReferences($service, $attribute, $operator, $filterValue), $type.' '.$operator);
+            }
+        }
+
+        $textAttribute = $this->attribute('operator_text', 'Operator text', 'text');
+        app(PropertyAttributeValueService::class)->save($this->property(['reference' => 'OP-TEXT-1']), [$textAttribute->column_key => 'Villa Atlas']);
+        app(PropertyAttributeValueService::class)->save($this->property(['reference' => 'OP-TEXT-2']), [$textAttribute->column_key => 'Appartement']);
+        $this->property(['reference' => 'OP-TEXT-MISSING']);
+        $this->assertSame(['OP-TEXT-1'], $this->searchReferences($service, $textAttribute, 'equals', 'Villa Atlas'));
+        $this->assertSame(['OP-TEXT-2'], $this->searchReferences($service, $textAttribute, 'not_equals', 'Villa Atlas'));
+        $this->assertSame(['OP-TEXT-1'], $this->searchReferences($service, $textAttribute, 'contains', 'Atlas'));
+
+        $selectAttribute = $this->attribute('operator_select', 'Operator select', 'select');
+        $selectAttribute->options()->createMany([
+            ['option_value' => 'solar', 'option_label' => 'Solar', 'is_active' => true],
+            ['option_value' => 'wood', 'option_label' => 'Wood', 'is_active' => true],
+        ]);
+        app(PropertyAttributeValueService::class)->save($this->property(['reference' => 'OP-SELECT-1']), [$selectAttribute->column_key => 'solar']);
+        app(PropertyAttributeValueService::class)->save($this->property(['reference' => 'OP-SELECT-2']), [$selectAttribute->column_key => 'wood']);
+        $this->property(['reference' => 'OP-SELECT-MISSING']);
+        $this->assertSame(['OP-SELECT-1'], $this->searchReferences($service, $selectAttribute, 'equals', 'solar'));
+        $this->assertSame(['OP-SELECT-2'], $this->searchReferences($service, $selectAttribute, 'not_equals', 'solar'));
+        $this->assertSame(['OP-SELECT-1', 'OP-SELECT-2'], $this->searchReferences($service, $selectAttribute, 'in', ['solar', 'wood']));
+    }
+
+    public function test_filter_rejects_each_disallowed_visibility_flag_and_sql_looking_identifiers(): void
+    {
+        foreach ([
+            ['not_public_filter', true, false, true],
+            ['not_filterable_filter', false, true, true],
+            ['not_chatbot_filter', true, true, false],
+        ] as [$key, $isPublic, $isFilterable, $isChatbotVisible]) {
+            PropertyAttribute::create([
+                'column_key' => $key, 'column_name' => $key, 'aliases' => [], 'data_type' => 'text',
+                'is_active' => true, 'is_public' => $isPublic, 'is_filterable' => $isFilterable,
+                'is_chatbot_visible' => $isChatbotVisible, 'is_semantic' => false, 'status' => 'approved',
+            ]);
+            $this->assertInvalidAttributeFilter($key, 'equals', 'value');
+        }
+
+        $this->assertInvalidAttributeFilter('value_text) OR 1=1 --', 'equals', 'value');
+        $attribute = $this->attribute('parameterized_text', 'Parameterized text', 'text');
+        $property = $this->property(['reference' => 'SQL-SAFE-ONE']);
+        app(PropertyAttributeValueService::class)->save($property, [$attribute->column_key => 'safe']);
+        $this->property(['reference' => 'SQL-SAFE-TWO']);
+
+        $results = app(PublicPropertySearchService::class)->search(['attribute_filters' => [[
+            'code' => $attribute->column_key,
+            'operator' => 'equals',
+            'value' => "safe' OR 1=1 --",
+        ]]]);
+        $this->assertSame([], $results);
+        $this->assertInvalidAttributeFilter($attribute->column_key, 'equals OR 1=1', 'safe');
+    }
+
+    /** @return list<string> */
+    private function searchReferences(PublicPropertySearchService $service, PropertyAttribute $attribute, string $operator, mixed $value): array
+    {
+        return array_column($service->search(['attribute_filters' => [[
+            'code' => $attribute->column_key,
+            'operator' => $operator,
+            'value' => $value,
+        ]]]), 'reference');
+    }
+
+    private function assertInvalidAttributeFilter(string $code, string $operator, mixed $value): void
+    {
+        try {
+            app(PublicPropertySearchService::class)->search(['attribute_filters' => [[
+                'code' => $code,
+                'operator' => $operator,
+                'value' => $value,
+            ]]]);
+            $this->fail('Invalid attribute keys and operators must be rejected.');
+        } catch (ValidationException) {
+            $this->assertTrue(true);
+        }
+    }
+
     public function test_select_in_filter_accepts_only_active_approved_options(): void
     {
         $solar = $this->property(['reference' => 'HEAT-SOLAR']);
@@ -509,9 +637,20 @@ class PublicPropertySearchServiceTest extends TestCase
 
         $typeScoped = $this->attribute('type_scoped_filter', 'Type scoped', 'integer');
         $house = $this->property(['type' => 'Maison', 'reference' => 'SCOPED-HOUSE']);
+        $apartment = $this->property(['reference' => 'SCOPED-APARTMENT']);
         $typeScoped->propertyTypes()->sync([$house->property_type_id]);
         app(PropertyAttributeValueService::class)->save($house, [$typeScoped->column_key => 4]);
-        $this->property(['reference' => 'SCOPED-APARTMENT']);
+        DB::table('property_attribute_values')->insert([
+            'property_id' => $apartment->id,
+            'attribute_key' => $typeScoped->column_key,
+            'value_integer' => 4,
+            'value_boolean' => null,
+            'value_number' => null,
+            'value_text' => null,
+            'source_header' => 'Type scoped',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
         $this->assertSame(['SCOPED-HOUSE'], array_column(app(PublicPropertySearchService::class)->search(['attribute_filters' => [[
             'code' => $typeScoped->column_key, 'operator' => 'equals', 'value' => 4,
         ]]]), 'reference'));

@@ -21,6 +21,7 @@ use App\Services\Chatbot\Rag\RagEmbeddingProfileService;
 use App\Services\Chatbot\Rag\RagEmbeddingService;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -338,6 +339,109 @@ class RagInfrastructureTest extends TestCase
         $this->assertSame('inactive', $propertyDocument->index_status);
     }
 
+    public function test_phase_deletion_chunks_more_than_one_hundred_property_documents_and_deactivates_all(): void
+    {
+        $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
+        $profile->update(['status' => 'active']);
+        $project = Project::factory()->create(['is_published' => true, 'status' => true]);
+        $phase = Phase::factory()->create(['project_id' => $project->id, 'is_published' => true, 'status' => true]);
+        $properties = $this->createPublicProperties($phase, 101);
+        $documents = collect(['phase:'.$phase->id])
+            ->merge($properties->map(fn (Property $property) => 'property:'.$property->id))
+            ->map(fn (string $key) => app(RagDocumentService::class)->upsertCurrentCandidate($key, $profile->profile_key));
+        Queue::fake();
+
+        $phase->delete();
+
+        $jobs = Queue::pushed(DeactivateRagDocuments::class);
+        $keys = $jobs->flatMap(function (DeactivateRagDocuments $job): array {
+            $this->assertLessThanOrEqual(100, count($job->documentKeys));
+
+            return $job->documentKeys;
+        });
+        $this->assertCount(102, $keys);
+        $this->assertCount(102, $keys->unique());
+        foreach ($jobs as $job) {
+            $job->handle(app(RagDocumentService::class));
+        }
+        foreach ($documents as $document) {
+            $this->assertFalse($document->refresh()->is_eligible);
+            $this->assertSame('inactive', $document->index_status);
+        }
+    }
+
+    public function test_project_deletion_chunks_multiple_phase_documents_and_deactivates_all_descendants(): void
+    {
+        $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
+        $profile->update(['status' => 'active']);
+        $project = Project::factory()->create(['is_published' => true, 'status' => true]);
+        $phases = collect([1, 2])->map(fn () => Phase::factory()->create([
+            'project_id' => $project->id, 'is_published' => true, 'status' => true,
+        ]));
+        $properties = $this->createPublicProperties($phases[0], 51)
+            ->merge($this->createPublicProperties($phases[1], 50));
+        $keys = collect(['project:'.$project->id])
+            ->merge($phases->map(fn (Phase $phase) => 'phase:'.$phase->id))
+            ->merge($properties->map(fn (Property $property) => 'property:'.$property->id));
+        $documents = $keys->map(fn (string $key) => app(RagDocumentService::class)
+            ->upsertCurrentCandidate($key, $profile->profile_key));
+        Queue::fake();
+
+        $project->delete();
+
+        $jobs = Queue::pushed(DeactivateRagDocuments::class);
+        $queuedKeys = $jobs->flatMap(function (DeactivateRagDocuments $job): array {
+            $this->assertLessThanOrEqual(100, count($job->documentKeys));
+
+            return $job->documentKeys;
+        });
+        $expectedKeys = $keys->all();
+        $actualKeys = $queuedKeys->all();
+        sort($expectedKeys);
+        sort($actualKeys);
+        $this->assertSame($expectedKeys, $actualKeys);
+        $this->assertCount($queuedKeys->count(), $queuedKeys->unique());
+        foreach ($jobs as $job) {
+            $job->handle(app(RagDocumentService::class));
+        }
+        foreach ($documents as $document) {
+            $this->assertFalse($document->refresh()->is_eligible);
+            $this->assertSame('inactive', $document->index_status);
+        }
+    }
+
+    public function test_project_deletion_rollback_preserves_source_and_active_rag_documents(): void
+    {
+        $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
+        $profile->update(['status' => 'active']);
+        $property = $this->publicProperty();
+        $phase = $property->phase;
+        $project = $phase->project;
+        $documents = collect([
+            'project:'.$project->id,
+            'phase:'.$phase->id,
+            'property:'.$property->id,
+        ])->map(fn (string $key) => app(RagDocumentService::class)->upsertCurrentCandidate($key, $profile->profile_key));
+        Queue::fake();
+
+        try {
+            DB::transaction(function () use ($project): void {
+                $project->delete();
+                throw new \RuntimeException('roll back project deletion');
+            });
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('roll back project deletion', $exception->getMessage());
+        }
+
+        Queue::assertNothingPushed();
+        $this->assertDatabaseHas('projects', ['id' => $project->id]);
+        $this->assertDatabaseHas('phases', ['id' => $phase->id]);
+        $this->assertDatabaseHas('properties', ['id' => $property->id]);
+        foreach ($documents as $document) {
+            $this->assertTrue($document->refresh()->is_eligible);
+        }
+    }
+
     public function test_project_cascade_delete_deactivates_project_phase_and_property_rag_documents(): void
     {
         $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
@@ -432,6 +536,37 @@ class RagInfrastructureTest extends TestCase
 
         $document = PublicKnowledgeDocument::query()->where('document_key', 'property:'.$property->id)->firstOrFail();
         $embedding = PublicKnowledgeEmbedding::query()->where('document_key', $document->document_key)->firstOrFail();
+        $this->assertSame('indexed', $document->index_status);
+        $this->assertSame('indexed', $embedding->status);
+        $this->assertNotNull($embedding->embedding);
+        $this->assertSame($document->embedding_input_hash, $embedding->embedding_input_hash);
+    }
+
+    public function test_relevant_crm_change_queues_job_that_reads_committed_source_and_indexes_it(): void
+    {
+        $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
+        $profile->update(['status' => 'active']);
+        $property = $this->publicProperty();
+        $document = app(RagDocumentService::class)->upsertCurrentCandidate('property:'.$property->id, $profile->profile_key);
+        $originalHash = $document->content_hash;
+        Queue::fake();
+
+        $property->update(['description' => 'Committed description for queued RAG refresh.']);
+
+        $queuedJob = Queue::pushed(RefreshPropertyRagDocument::class)->first();
+        $this->assertNotNull($queuedJob);
+        $this->assertSame($property->id, $queuedJob->propertyId);
+        $this->assertTrue($queuedJob->afterCommit);
+        $this->mock(GeminiEmbeddingClient::class)
+            ->shouldReceive('generate')->once()
+            ->andReturn([array_fill(0, $profile->dimensions, 0.25)]);
+
+        $queuedJob->handle(app(RagDocumentService::class));
+
+        $document->refresh();
+        $embedding = PublicKnowledgeEmbedding::query()->where('document_key', $document->document_key)->firstOrFail();
+        $this->assertNotSame($originalHash, $document->content_hash);
+        $this->assertStringContainsString('Committed description for queued RAG refresh.', $document->content);
         $this->assertSame('indexed', $document->index_status);
         $this->assertSame('indexed', $embedding->status);
         $this->assertNotNull($embedding->embedding);
@@ -844,5 +979,21 @@ class RagInfrastructureTest extends TestCase
             'price' => 777777,
             'description' => 'Public description with no current pricing in RAG payload.',
         ]);
+    }
+
+    /** @return Collection<int, Property> */
+    private function createPublicProperties(Phase $phase, int $count): Collection
+    {
+        $type = PropertyType::factory()->create(['fields' => []]);
+
+        return collect(range(1, $count))->map(fn (int $index): Property => Property::factory()->create([
+            'phase_id' => $phase->id,
+            'property_type_id' => $type->id,
+            'property_status_id' => $this->available->id,
+            'is_published' => true,
+            'published_at' => null,
+            'price' => 700000 + $index,
+            'description' => 'Public deletion scale fixture '.$index,
+        ]));
     }
 }

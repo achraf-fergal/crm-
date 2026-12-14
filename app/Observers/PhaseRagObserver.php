@@ -42,24 +42,40 @@ class PhaseRagObserver
 
     public function deleted(Phase $phase): void
     {
-        $keys = ['phase:'.$phase->getKey()];
-        foreach ($phase->getAttribute('_rag_deleted_property_ids') ?? [] as $propertyId) {
-            $keys[] = 'property:'.$propertyId;
-        }
-
+        $batches = $phase->getAttribute('_rag_deleted_document_key_batches') ?? [['phase:'.$phase->getKey()]];
         $projectId = $phase->getAttribute('_rag_deleted_project_id');
-        DB::afterCommit(function () use ($keys, $projectId): void {
-            DeactivateRagDocuments::dispatch($keys)->onConnection('database')->afterCommit();
-            if ($projectId) {
+        foreach ($batches as $keys) {
+            DB::afterCommit(function () use ($keys): void {
+                DeactivateRagDocuments::dispatch($keys)->onConnection('database')->afterCommit();
+            });
+        }
+        if ($projectId) {
+            DB::afterCommit(function () use ($projectId): void {
                 RefreshRagDocument::dispatch('project:'.$projectId)->onConnection('database')->afterCommit();
-            }
-        });
+            });
+        }
     }
 
     public function deleting(Phase $phase): void
     {
-        $phase->setAttribute('_rag_deleted_property_ids', Property::query()
-            ->where('phase_id', $phase->getKey())->orderBy('id')->pluck('id')->map(fn ($id) => (int) $id)->all());
+        $batches = [];
+        $appendKey = function (string $key) use (&$batches): void {
+            $last = array_key_last($batches);
+            if ($last === null || count($batches[$last]) >= DeactivateRagDocuments::MAX_DOCUMENT_KEYS) {
+                $batches[] = [];
+                $last = array_key_last($batches);
+            }
+
+            $batches[$last][] = $key;
+        };
+        $appendKey('phase:'.$phase->getKey());
+        Property::query()->where('phase_id', $phase->getKey())->orderBy('id')->chunkById(100, function ($properties) use ($appendKey): void {
+            foreach ($properties as $property) {
+                $appendKey('property:'.$property->getKey());
+            }
+        });
+
+        $phase->setAttribute('_rag_deleted_document_key_batches', $batches);
         $phase->setAttribute('_rag_deleted_project_id', $phase->project_id ? (int) $phase->project_id : null);
     }
 
