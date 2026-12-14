@@ -41,10 +41,12 @@
 
     <p>{{ $preview['valid_count'] }} ligne(s) sans erreur de prévisualisation · {{ $preview['invalid_count'] }} ligne(s) à vérifier.</p>
     <div class="alert alert-info">
-        <strong>{{ $preview['valid_count'] }} valid row(s)</strong> will be imported.
-        <strong>{{ $preview['invalid_count'] }} invalid row(s)</strong> will be skipped and will not be imported.
         @if($preview['unknown_headers'] !== [])
-            No properties will be imported now. The unknown columns will be submitted to an Admin for review.
+            <strong>Unknown columns will be submitted to an Admin for review.</strong>
+            No properties will be imported now. The preview contains {{ $preview['valid_count'] }} valid row(s) and {{ $preview['invalid_count'] }} invalid row(s); invalid rows will not be imported.
+        @else
+            <strong>{{ $preview['valid_count'] }} valid row(s)</strong> will be imported.
+            <strong>{{ $preview['invalid_count'] }} invalid row(s)</strong> will be skipped and will not be imported.
         @endif
     </div>
     <div class="table-responsive card mb-3">
