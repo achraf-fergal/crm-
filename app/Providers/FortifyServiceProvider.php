@@ -21,7 +21,10 @@ class FortifyServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // The application owns its Breeze-style login, registration, password,
+        // and confirmation endpoints. Fortify's MFA and Passkeys endpoints are
+        // registered explicitly in routes/fortify.php to avoid hidden overlaps.
+        Fortify::ignoreRoutes();
     }
 
     /**
@@ -34,6 +37,7 @@ class FortifyServiceProvider extends ServiceProvider
         Fortify::updateUserPasswordsUsing(UpdateUserPassword::class);
         Fortify::resetUserPasswordsUsing(ResetUserPassword::class);
         Fortify::redirectUserForTwoFactorAuthenticationUsing(RedirectIfTwoFactorAuthenticatable::class);
+        Fortify::twoFactorChallengeView('auth.fortify-two-factor-challenge');
 
         RateLimiter::for('login', function (Request $request) {
             $throttleKey = Str::transliterate(Str::lower($request->input(Fortify::username())).'|'.$request->ip());
@@ -44,46 +48,46 @@ class FortifyServiceProvider extends ServiceProvider
         RateLimiter::for('two-factor', function (Request $request) {
             return Limit::perMinute(5)->by($request->session()->get('login.id'));
         });
-RateLimiter::for('api-login', function (Request $request) {
-    $email = Str::transliterate(
-        Str::lower((string) $request->input('email'))
-    );
+        RateLimiter::for('api-login', function (Request $request) {
+            $email = Str::transliterate(
+                Str::lower((string) $request->input('email'))
+            );
 
-    return [
-        Limit::perMinute(5)->by(
-            'api-login:'.$email.'|'.$request->ip()
-        ),
-        Limit::perMinute(20)->by(
-            'api-login-ip:'.$request->ip()
-        ),
-    ];
-});
+            return [
+                Limit::perMinute(5)->by(
+                    'api-login:'.$email.'|'.$request->ip()
+                ),
+                Limit::perMinute(20)->by(
+                    'api-login-ip:'.$request->ip()
+                ),
+            ];
+        });
 
-RateLimiter::for('api-mfa', function (Request $request) {
-    $loginToken = (string) $request->input('login_token');
+        RateLimiter::for('api-mfa', function (Request $request) {
+            $loginToken = (string) $request->input('login_token');
 
-    return [
-        Limit::perMinutes(5, 5)->by(
-            'api-mfa-token:'.hash('sha256', $loginToken).'|'.$request->ip()
-        ),
-        Limit::perMinute(20)->by(
-            'api-mfa-ip:'.$request->ip()
-        ),
-    ];
-});
+            return [
+                Limit::perMinutes(5, 5)->by(
+                    'api-mfa-token:'.hash('sha256', $loginToken).'|'.$request->ip()
+                ),
+                Limit::perMinute(20)->by(
+                    'api-mfa-ip:'.$request->ip()
+                ),
+            ];
+        });
 
-RateLimiter::for('mfa-challenge', function (Request $request) {
-    $userId = $request->user()?->getAuthIdentifier() ?? 'guest';
+        RateLimiter::for('mfa-challenge', function (Request $request) {
+            $userId = $request->user()?->getAuthIdentifier() ?? 'guest';
 
-    return [
-        Limit::perMinutes(5, 5)->by(
-            'mfa-challenge-user:'.$userId
-        ),
-        Limit::perMinute(20)->by(
-            'mfa-challenge-ip:'.$request->ip()
-        ),
-    ];
-});
+            return [
+                Limit::perMinutes(5, 5)->by(
+                    'mfa-challenge-user:'.$userId
+                ),
+                Limit::perMinute(20)->by(
+                    'mfa-challenge-ip:'.$request->ip()
+                ),
+            ];
+        });
         RateLimiter::for('passkeys', function (Request $request) {
             $credentialId = $request->input('credential.id');
 

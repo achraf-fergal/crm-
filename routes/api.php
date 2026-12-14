@@ -17,11 +17,11 @@ use App\Http\Controllers\Api\PaymentMethodController;
 use App\Http\Controllers\Api\PermissionController;
 use App\Http\Controllers\Api\PhaseController;
 use App\Http\Controllers\Api\ProfileController;
-use App\Http\Controllers\Api\RegistrationController;
 use App\Http\Controllers\Api\ProjectController;
 use App\Http\Controllers\Api\PropertyController;
 use App\Http\Controllers\Api\PropertyStatusController;
 use App\Http\Controllers\Api\PropertyTypeController;
+use App\Http\Controllers\Api\RegistrationController;
 use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\RoleController;
 use App\Http\Controllers\Api\TaskController;
@@ -37,21 +37,23 @@ Route::name('api.')->group(function () {
         ->name('register');
 
     Route::post('/login', [AuthController::class, 'login'])
-    ->middleware('throttle:api-login');
+        ->middleware('throttle:api-login')
+        ->name('login');
 
-Route::post('/mfa/verify', [AuthController::class, 'verifyMfa'])
-    ->middleware('throttle:api-mfa');
-Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
-        Route::post('/logout', [AuthController::class, 'logout']);
+    Route::post('/mfa/verify', [AuthController::class, 'verifyMfa'])
+        ->middleware('throttle:api-mfa')
+        ->name('mfa.verify');
+    Route::middleware(['auth:sanctum', 'account.active'])->group(function () {
+        Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
-        Route::get('/me', [AuthController::class, 'me']);
+        Route::get('/me', [AuthController::class, 'me'])->name('me');
 
-Route::apiResource('clients', ClientController::class)
-    ->middlewareFor('index', 'permission:clients.view')
-    ->middlewareFor('store', 'permission:clients.create')
-    ->middlewareFor('show', 'permission:clients.view')
-    ->middlewareFor('update', 'permission:clients.edit')
-    ->middlewareFor('destroy', 'permission:clients.delete');
+        Route::apiResource('clients', ClientController::class)
+            ->middlewareFor('index', 'permission:clients.view')
+            ->middlewareFor('store', 'permission:clients.create')
+            ->middlewareFor('show', 'permission:clients.view')
+            ->middlewareFor('update', 'permission:clients.edit')
+            ->middlewareFor('destroy', 'permission:clients.delete');
         Route::get('clients-statistics', [ClientController::class, 'statistics'])
             ->name('clients-statistics')
             ->middleware('permission:clients.view');
@@ -196,12 +198,12 @@ Route::apiResource('clients', ClientController::class)
                 'update' => 'permission:document-categories.edit',
                 'destroy' => 'permission:document-categories.delete',
             ]);
-Route::apiResource('documents', DocumentController::class)
-    ->middlewareFor('index', 'permission:documents.view')
-    ->middlewareFor('store', 'permission:documents.create')
-    ->middlewareFor('show', 'permission:documents.view')
-    ->middlewareFor('update', 'permission:documents.edit')
-    ->middlewareFor('destroy', 'permission:documents.delete');
+        Route::apiResource('documents', DocumentController::class)
+            ->middlewareFor('index', 'permission:documents.view')
+            ->middlewareFor('store', 'permission:documents.create')
+            ->middlewareFor('show', 'permission:documents.view')
+            ->middlewareFor('update', 'permission:documents.edit')
+            ->middlewareFor('destroy', 'permission:documents.delete');
         Route::get('documents/{document}/download', [DocumentController::class, 'download'])
             ->name('documents.download')
             ->middleware('permission:documents.view');

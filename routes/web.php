@@ -697,4 +697,5 @@ Route::middleware(['auth', 'account.active', 'maintenance'])->group(function () 
 
 });
 
+require __DIR__.'/fortify.php';
 require __DIR__.'/auth.php';
