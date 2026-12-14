@@ -10,6 +10,7 @@ use App\Models\PropertyType;
 use App\Models\Rag\PublicKnowledgeDocument;
 use App\Models\Rag\PublicKnowledgeEmbedding;
 use App\Models\Rag\RagEmbeddingProfile;
+use App\Jobs\RefreshPropertyRagDocument;
 use App\Services\Chatbot\PublicKnowledgeDocumentBuilder;
 use App\Services\Chatbot\Rag\GeminiEmbedding2InputFormatter;
 use App\Services\Chatbot\Rag\GeminiEmbeddingClient;
@@ -264,6 +265,46 @@ class RagInfrastructureTest extends TestCase
         $this->assertSame('pending', $document->index_status);
         $this->assertSame('pending', $embedding->status);
         $this->assertNull($embedding->embedding);
+    }
+
+    public function test_lifecycle_job_keeps_an_indexed_embedding_when_the_document_hash_is_unchanged(): void
+    {
+        $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
+        $profile->update(['status' => 'active']);
+        $property = $this->publicProperty();
+        $document = app(RagDocumentService::class)->upsertCurrentCandidate('property:'.$property->id, $profile->profile_key);
+        app(RagEmbeddingService::class)->storeGeneratedEmbedding(
+            $document->document_key,
+            $profile->profile_key,
+            $document->embedding_input_hash,
+            array_fill(0, $profile->dimensions, 0.125),
+        );
+
+        Artisan::shouldReceive('call')->never();
+        (new RefreshPropertyRagDocument((int) $property->id))->handle(app(RagDocumentService::class));
+
+        $this->assertSame('indexed', $document->refresh()->index_status);
+        $this->assertSame('indexed', $document->embeddings()->firstOrFail()->status);
+    }
+
+    public function test_lifecycle_refresh_deactivates_ineligible_and_deleted_property_documents(): void
+    {
+        $profile = app(RagEmbeddingProfileService::class)->createCandidateProfile();
+        $profile->update(['status' => 'active']);
+        $property = $this->publicProperty();
+        $document = app(RagDocumentService::class)->upsertCurrentCandidate('property:'.$property->id, $profile->profile_key);
+        $property->update(['is_published' => false]);
+
+        (new RefreshPropertyRagDocument((int) $property->id))->handle(app(RagDocumentService::class));
+        $this->assertFalse($document->refresh()->is_eligible);
+        $this->assertSame('inactive', $document->index_status);
+
+        $second = $this->publicProperty();
+        $deletedDocument = app(RagDocumentService::class)->upsertCurrentCandidate('property:'.$second->id, $profile->profile_key);
+        $second->delete();
+        (new RefreshPropertyRagDocument((int) $second->id))->handle(app(RagDocumentService::class));
+        $this->assertFalse($deletedDocument->refresh()->is_eligible);
+        $this->assertSame('inactive', $deletedDocument->index_status);
     }
 
     public function test_sync_only_deactivates_unseen_documents_after_a_successful_full_scan(): void

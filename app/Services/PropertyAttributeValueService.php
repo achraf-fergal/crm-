@@ -68,6 +68,16 @@ class PropertyAttributeValueService
 
         DB::transaction(function () use ($property, $resolved): void {
             $refreshRag = false;
+            $removedSemanticValues = $property->attributeValues()
+                ->whereHas('attribute', function ($attributes) use ($property): void {
+                    $attributes->whereHas('propertyTypes')
+                        ->whereDoesntHave('propertyTypes', fn ($types) => $types->where('property_types.id', $property->property_type_id))
+                        ->where('is_public', true)->where('is_semantic', true)->where('is_chatbot_visible', true);
+                })
+                ->where(function ($values): void {
+                    $values->whereNotNull('value_boolean')->orWhereNotNull('value_integer')
+                        ->orWhereNotNull('value_number')->orWhereNotNull('value_text');
+                })->exists();
             $property->attributeValues()->whereHas('attribute', function ($attributes) use ($property): void {
                 $attributes->whereHas('propertyTypes')
                     ->whereDoesntHave('propertyTypes', fn ($types) => $types->where('property_types.id', $property->property_type_id));
@@ -82,7 +92,7 @@ class PropertyAttributeValueService
                         ['value_boolean' => null, 'value_integer' => null, 'value_number' => null, 'value_text' => null,
                             'source_header' => mb_substr((string) $item['source_header'], 0, 255)],
                     );
-                    $refreshRag = $refreshRag || $attribute->is_semantic || $attribute->is_chatbot_visible;
+                    $refreshRag = $refreshRag || ($attribute->is_public && $attribute->is_semantic && $attribute->is_chatbot_visible);
 
                     continue;
                 }
@@ -97,8 +107,9 @@ class PropertyAttributeValueService
                     ['property_id' => $property->getKey(), 'attribute_key' => $key],
                     [...$typed, 'source_header' => mb_substr((string) $item['source_header'], 0, 255)],
                 );
-                $refreshRag = $refreshRag || $attribute->is_semantic || $attribute->is_chatbot_visible;
+                $refreshRag = $refreshRag || ($attribute->is_public && $attribute->is_semantic && $attribute->is_chatbot_visible);
             }
+            $refreshRag = $refreshRag || $removedSemanticValues;
             if ($refreshRag) {
                 app(PropertyAttributeRagRefreshDispatcher::class)->dispatchProperty((int) $property->getKey());
             }

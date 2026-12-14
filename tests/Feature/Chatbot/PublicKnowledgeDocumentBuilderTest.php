@@ -170,6 +170,10 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
             ['Étage' => 'integer', 'SUR_TER' => 'decimal'],
             ['Étage' => 99, 'SUR_TER' => 999],
         );
+        $property->update(['reference' => 'PROP-CORE-1']);
+        $property->phase->project->update(['reference' => 'PROJECT-CORE-1']);
+        $property->phase->update(['reference' => 'PHASE-CORE-1']);
+        $property->propertyType->update(['name' => 'Appartement']);
         $legacyCore = PropertyAttribute::create([
             'column_key' => 'legacy_floor_duplicate', 'column_name' => 'Étage', 'aliases' => ['floor'],
             'description' => 'Legacy duplicate.', 'data_type' => 'integer', 'is_active' => true,

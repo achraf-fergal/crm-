@@ -17,6 +17,9 @@ use App\Models\Task;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Models\VisitReport;
+use App\Observers\PhaseRagObserver;
+use App\Observers\ProjectRagObserver;
+use App\Observers\PropertyRagObserver;
 use App\Policies\AppointmentPolicy;
 use App\Policies\ClientPolicy;
 use App\Policies\DocumentPolicy;
@@ -55,6 +58,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        Property::observe(PropertyRagObserver::class);
+        Project::observe(ProjectRagObserver::class);
+        Phase::observe(PhaseRagObserver::class);
+
         $this->loadDynamicSettings();
         $this->seedDefaultConfigurationData();
 

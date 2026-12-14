@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\RefreshPropertyAttributeRagDocuments;
 use App\Jobs\RefreshPropertyRagDocument;
 use App\Models\Property;
 use App\Models\PropertyAttribute;
@@ -16,6 +17,7 @@ use App\Support\PropertyCoreAttributeMap;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -301,13 +303,28 @@ class PropertyAttributeValueTest extends TestCase
         ]);
     }
 
-    public function test_semantic_attribute_refresh_dispatches_a_bounded_property_job(): void
+    public function test_semantic_attribute_refresh_dispatches_a_bounded_batch_job(): void
     {
         $property = Property::factory()->create();
         $attribute = $this->attribute('public_feature', 'text', ['is_semantic' => true]);
         app(PropertyAttributeValueService::class)->save($property, ['public_feature' => 'quiet courtyard']);
 
         app(PropertyAttributeRagRefreshDispatcher::class)->dispatchAttribute($attribute);
+
+        Queue::assertPushed(RefreshPropertyAttributeRagDocuments::class, fn ($job) => $job->attributeKey === $attribute->column_key && $job->afterCommit === true);
+    }
+
+    public function test_public_semantic_eav_value_update_schedules_property_refresh(): void
+    {
+        $property = Property::factory()->create();
+        $attribute = $this->attribute('public_semantic_update', 'text', [
+            'is_public' => true, 'is_semantic' => true, 'is_chatbot_visible' => true,
+        ]);
+        Queue::fake();
+
+        app(PropertyAttributeValueService::class)->save($property, [
+            $attribute->column_key => 'updated semantic content',
+        ]);
 
         Queue::assertPushed(RefreshPropertyRagDocument::class, fn ($job) => $job->propertyId === $property->id && $job->afterCommit === true);
     }
@@ -324,10 +341,73 @@ class PropertyAttributeValueTest extends TestCase
 
         $this->actingAs($administrator)->patch(route('property-attributes.approve', $attribute), [
             'column_name' => 'Courtyard view', 'description' => 'A protected courtyard.', 'data_type' => 'text',
-            'aliases_text' => 'Courtyard view', 'is_semantic' => '1', 'is_chatbot_visible' => '1',
+            'aliases_text' => 'Courtyard view', 'is_semantic' => '1', 'is_public' => '1', 'is_chatbot_visible' => '1',
         ])->assertRedirect(route('property-attributes.index'));
 
+        Queue::assertPushed(RefreshPropertyAttributeRagDocuments::class, fn ($job) => $job->attributeKey === $attribute->column_key && $job->afterCommit === true);
+    }
+
+    public function test_more_than_one_hundred_properties_are_walked_in_bounded_batches(): void
+    {
+        $attribute = $this->attribute('widely_used', 'text');
+        $properties = Property::factory()->count(101)->create();
+        foreach ($properties->chunk(100) as $chunk) {
+            DB::table('property_attribute_values')->insert($chunk->map(fn (Property $property) => [
+                'property_id' => $property->id, 'attribute_key' => $attribute->column_key,
+                'value_boolean' => null, 'value_integer' => null, 'value_number' => null,
+                'value_text' => 'value', 'source_header' => 'Widely used', 'created_at' => now(), 'updated_at' => now(),
+            ])->all());
+        }
+        Queue::fake();
+
+        (new RefreshPropertyAttributeRagDocuments($attribute->column_key))->handle();
+        Queue::assertPushed(RefreshPropertyRagDocument::class, 100);
+        Queue::assertPushed(RefreshPropertyAttributeRagDocuments::class, 1);
+
+        (new RefreshPropertyAttributeRagDocuments($attribute->column_key, (int) $properties[99]->id))->handle();
+        Queue::assertPushed(RefreshPropertyRagDocument::class, 101);
+        Queue::assertPushed(RefreshPropertyAttributeRagDocuments::class, 1);
+    }
+
+    public function test_removing_public_semantic_applicable_eav_value_schedules_property_refresh(): void
+    {
+        $oldType = PropertyType::factory()->create();
+        $newType = PropertyType::factory()->create();
+        $property = Property::factory()->create(['property_type_id' => $oldType->id]);
+        $attribute = $this->attribute('semantic_for_type', 'text', [
+            'is_public' => true, 'is_semantic' => true, 'is_chatbot_visible' => true,
+        ]);
+        $attribute->propertyTypes()->sync([$oldType->id]);
+        $service = app(PropertyAttributeValueService::class);
+        $service->save($property, ['semantic_for_type' => 'courtyard']);
+        Queue::fake();
+
+        $property->update(['property_type_id' => $newType->id]);
+        $service->save($property, []);
+
         Queue::assertPushed(RefreshPropertyRagDocument::class, fn ($job) => $job->propertyId === $property->id && $job->afterCommit === true);
+        $this->assertDatabaseMissing('property_attribute_values', [
+            'property_id' => $property->id, 'attribute_key' => $attribute->column_key,
+        ]);
+    }
+
+    public function test_private_or_nonsemantic_eav_value_changes_do_not_queue_rag_refreshes(): void
+    {
+        $property = Property::factory()->create();
+        $privateSemantic = $this->attribute('private_semantic', 'text', [
+            'is_public' => false, 'is_semantic' => true, 'is_chatbot_visible' => true,
+        ]);
+        $publicNonsemantic = $this->attribute('public_nonsemantic', 'text', [
+            'is_public' => true, 'is_semantic' => false, 'is_chatbot_visible' => true,
+        ]);
+        Queue::fake();
+
+        app(PropertyAttributeValueService::class)->save($property, [
+            $privateSemantic->column_key => 'internal note',
+            $publicNonsemantic->column_key => 'filter-only value',
+        ]);
+
+        Queue::assertNothingPushed();
     }
 
     public function test_unapproved_attributes_cannot_be_saved_or_resolved(): void
