@@ -228,6 +228,16 @@ class PropertyXlsxImportTest extends TestCase
             ->assertRedirect(route('properties.index'))
             ->assertSessionHas('import_summary', ['imported' => 0, 'failed' => 1]);
         $this->assertSame('Original title', $foreignProperty->fresh()->title);
+
+        $unknownFile = $this->workbookUpload([...$this->headers(), 'Secret feature'], [[
+            'FOREIGN-UNKNOWN', 'Private data', '', 'FOREIGN-001', 'FOREIGN-PHASE', 'Appartement', '', 60, 600000, 'restricted value',
+        ]]);
+        $unknownPreview = $this->actingAs($commercial)->post(route('properties.import.preview'), ['file' => $unknownFile, 'mode' => 'create']);
+        $unknownPreview->assertOk()->assertSee('Projet introuvable ou inaccessible.');
+        $this->actingAs($commercial)->post(route('properties.import'), ['preview_token' => $unknownPreview->viewData('token')])
+            ->assertRedirect(route('properties.index'))
+            ->assertSessionHas('import_errors');
+        $this->assertDatabaseMissing('property_attributes', ['column_name' => 'Secret feature']);
     }
 
     public function test_preview_displays_approved_dynamic_values_with_their_stable_keys(): void
@@ -673,6 +683,30 @@ class PropertyXlsxImportTest extends TestCase
         $this->get(route('properties.index'))
             ->assertSee('value="update" selected', false)
             ->assertSee('mise a jour', false);
+    }
+
+    public function test_maquette_unknown_header_cannot_bypass_accessible_phase_check(): void
+    {
+        $commercial = User::factory()->create(['status' => true]);
+        $commercial->assignRole(Role::firstOrCreate(['name' => 'Commercial', 'guard_name' => 'web']));
+        $commercial->givePermissionTo(['properties.view', 'properties.create', 'properties.edit']);
+        $this->project->agents()->attach($commercial);
+        $foreignProject = Project::factory()->create(['label' => 'Private project', 'reference' => 'PRIVATE-001']);
+        $foreignPhase = Phase::factory()->create(['project_id' => $foreignProject->id]);
+        $file = $this->workbookUpload(['ID', 'IMMEUBLE', 'APP', 'TYPE', 'SUR_APP', 'Internal note'], [[
+            'PRIVATE-REF-01', 'Building C', 'C-1', 'Appartement', 64, 'private sample',
+        ]]);
+
+        $preview = $this->actingAs($commercial)->post(route('properties.import.preview'), [
+            'file' => $file, 'mode' => 'create', 'phase_id' => $foreignPhase->id,
+        ]);
+        $preview->assertOk()->assertSee('Choisissez une tranche accessible.');
+        $this->actingAs($commercial)->post(route('properties.import'), ['preview_token' => $preview->viewData('token')])
+            ->assertRedirect(route('properties.index'))
+            ->assertSessionHas('import_errors');
+
+        $this->assertDatabaseMissing('property_attributes', ['column_name' => 'Internal note']);
+        $this->assertDatabaseMissing('properties', ['reference' => 'PRIVATE-REF-01']);
     }
 
     /** @param array<string, mixed> $data */

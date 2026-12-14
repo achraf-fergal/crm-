@@ -760,7 +760,7 @@ class PropertyController extends Controller implements HasMiddleware
         return response()->view('properties.import-preview', compact('preview', 'token', 'canConfirm'));
     }
 
-    public function confirmImport(Request $request, PropertyImportService $importService, PropertyAttributeValueService $attributeValues)
+    public function confirmImport(Request $request, PropertyImportService $importService, PropertyImportPreviewService $previewService, PropertyAttributeValueService $attributeValues)
     {
         $this->authorize('create', Property::class);
         $token = (string) $request->input('preview_token', '');
@@ -792,14 +792,14 @@ class PropertyController extends Controller implements HasMiddleware
         $request->attributes->set('property_import_confirmed', true);
 
         try {
-            return $this->import($request, $importService, $attributeValues);
+            return $this->import($request, $importService, $previewService, $attributeValues);
         } finally {
             $disk->delete($metadata['path']);
             $request->session()->forget($sessionKey);
         }
     }
 
-    public function import(Request $request, PropertyImportService $importService, PropertyAttributeValueService $attributeValues)
+    public function import(Request $request, PropertyImportService $importService, PropertyImportPreviewService $previewService, PropertyAttributeValueService $attributeValues)
     {
         abort_unless($request->attributes->get('property_import_confirmed') === true, 403);
 
@@ -825,6 +825,41 @@ class PropertyController extends Controller implements HasMiddleware
         $errors = $parsed['errors'];
         $mode = $request->input('mode', 'create');
         $pendingAttributeSummary = [];
+        $isMaquetteSheet = ($parsed['schema'] ?? 'standard') === 'maquette';
+        $maquettePhase = null;
+        if ($isMaquetteSheet) {
+            $user = $this->authenticatedUser($request);
+            $maquettePhase = Phase::with('project')
+                ->whereKey($request->input('phase_id'))
+                ->whereHas('project', fn ($query) => $query->forUser($user))
+                ->first();
+
+            if (! $maquettePhase) {
+                return redirect()->route('properties.index')
+                    ->with('import_errors', ['Pour ce format Excel, sélectionnez une tranche accessible avant l’import.'])
+                    ->with('show_import_modal', true);
+            }
+        }
+
+        if (($parsed['unknown_headers'] ?? []) !== [] && ! $isMaquetteSheet) {
+            $authorizationFailures = collect($previewService->build(
+                $parsed,
+                $mode,
+                $request->filled('phase_id') ? (int) $request->input('phase_id') : null,
+                $this->authenticatedUser($request),
+            )['rows'])->flatMap(fn (array $row) => $row['errors'])->filter(fn (string $error) => in_array($error, [
+                'Projet introuvable ou inaccessible.',
+                'Tranche introuvable dans le projet.',
+                'Vous ne pouvez pas modifier ce bien.',
+            ], true))->unique()->values();
+
+            if ($authorizationFailures->isNotEmpty()) {
+                return redirect()->route('properties.index')
+                    ->with('import_errors', $authorizationFailures->all())
+                    ->with('show_import_modal', true);
+            }
+        }
+
         foreach ($parsed['unknown_headers'] ?? [] as $unknownKey => $heading) {
             $columnKey = AttributeColumnKey::fromHeading($heading);
             $attribute = PropertyAttribute::firstOrCreate(
@@ -847,23 +882,6 @@ class PropertyController extends Controller implements HasMiddleware
                 ->with('import_phase_id', $request->input('phase_id'))
                 ->with('success', 'Des colonnes inconnues ont été mises en attente. Aucune ligne de ce fichier n’a été importée. Approuvez leurs définitions puis réimportez le fichier.');
         }
-        $isMaquetteSheet = ($parsed['schema'] ?? 'standard') === 'maquette';
-        $maquettePhase = null;
-
-        if ($isMaquetteSheet) {
-            $user = $this->authenticatedUser($request);
-            $maquettePhase = Phase::with('project')
-                ->whereKey($request->input('phase_id'))
-                ->whereHas('project', fn ($query) => $query->forUser($user))
-                ->first();
-
-            if (! $maquettePhase) {
-                return redirect()->route('properties.index')
-                    ->with('import_errors', ['Pour ce format Excel, sélectionnez une tranche accessible avant l’import.'])
-                    ->with('show_import_modal', true);
-            }
-        }
-
         foreach ($parsed['records'] as $row) {
             $line = (int) ($row['_row_number'] ?? 0);
             if (! empty($row['_cell_errors'])) {
