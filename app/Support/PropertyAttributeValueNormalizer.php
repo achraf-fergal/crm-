@@ -167,6 +167,10 @@ class PropertyAttributeValueNormalizer
             return ['valid' => false, 'value' => null, 'reason' => 'Text value must be scalar.'];
         }
 
-        return ['valid' => true, 'value' => is_bool($value) ? ($value ? 'true' : 'false') : (string) $value, 'reason' => null];
+        $normalized = is_bool($value)
+            ? ($value ? 'true' : 'false')
+            : trim((string) $value);
+
+        return ['valid' => true, 'value' => $normalized, 'reason' => null];
     }
 }

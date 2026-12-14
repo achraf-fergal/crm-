@@ -18,6 +18,7 @@ use App\Http\Controllers\InquiryController;
 use App\Http\Controllers\LoginHistoryController;
 use App\Http\Controllers\MarketingStatisticsController;
 use App\Http\Controllers\MfaChallengeController;
+use App\Http\Controllers\MockMaquetteController;
 use App\Http\Controllers\NewsletterController;
 use App\Http\Controllers\NoteController;
 use App\Http\Controllers\NotificationController;
@@ -25,14 +26,18 @@ use App\Http\Controllers\PaymentMethodController;
 use App\Http\Controllers\PermissionController;
 use App\Http\Controllers\PhaseController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\ProjectApiConnectionController;
 use App\Http\Controllers\ProjectController;
+use App\Http\Controllers\PropertyAttributeController;
 use App\Http\Controllers\PropertyController;
 use App\Http\Controllers\PropertyStatusController;
 use App\Http\Controllers\PropertyTypeController;
 use App\Http\Controllers\Public\AboutController as PublicAboutController;
+use App\Http\Controllers\Public\AcquisitionRequestController as PublicAcquisitionRequestController;
 use App\Http\Controllers\Public\ChatbotController as PublicChatbotController;
 use App\Http\Controllers\Public\HomeController as PublicHomeController;
 use App\Http\Controllers\Public\InquiryController as PublicInquiryController;
+use App\Http\Controllers\Public\MaquetteController as PublicMaquetteController;
 use App\Http\Controllers\Public\ProjectController as PublicProjectController;
 use App\Http\Controllers\Public\PropertyController as PublicPropertyController;
 use App\Http\Controllers\ReportController;
@@ -44,12 +49,10 @@ use App\Http\Controllers\TransactionController;
 use App\Http\Controllers\TwoFactorController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\VisitReportController;
-use App\Http\Controllers\MockMaquetteController;
+use App\Models\ProjectApiConnection;
+use App\Services\MaquettePropertyResolver;
 use Illuminate\Support\Facades\Route;
-use App\Http\Controllers\Public\MaquetteController as PublicMaquetteController;
-use App\Http\Controllers\Public\AcquisitionRequestController
-    as PublicAcquisitionRequestController;
-use App\Http\Controllers\ProjectApiConnectionController;
+
 Route::get('/', [PublicHomeController::class, 'index'])
     ->name('public.home');
 
@@ -67,7 +70,7 @@ Route::get('/biens/{reference}', [PublicPropertyController::class, 'show'])
 
 Route::get('/biens/{reference}/reserver', [
     PublicAcquisitionRequestController::class,
-    'create'
+    'create',
 ])
     ->where('reference', '[A-Za-z0-9_-]{1,64}')
     ->middleware(['throttle:30,1', 'auth'])
@@ -75,7 +78,7 @@ Route::get('/biens/{reference}/reserver', [
 
 Route::post('/biens/{reference}/reserver', [
     PublicAcquisitionRequestController::class,
-    'store'
+    'store',
 ])
     ->where('reference', '[A-Za-z0-9_-]{1,64}')
     ->middleware(['throttle:15,1', 'auth'])
@@ -83,7 +86,7 @@ Route::post('/biens/{reference}/reserver', [
 
 Route::get('/maquette/{apartmentId}/reserver', function (
     string $apartmentId,
-    \App\Services\MaquettePropertyResolver $resolver
+    MaquettePropertyResolver $resolver
 ) {
     $resolved = $resolver->resolve($apartmentId);
 
@@ -102,7 +105,7 @@ Route::get('/maquette/{apartmentId}/reserver', function (
 
 Route::get('/maquette/{apartmentId}/acquisition-request', function (
     string $apartmentId,
-    \App\Services\MaquettePropertyResolver $resolver
+    MaquettePropertyResolver $resolver
 ) {
     $resolved = $resolver->resolve($apartmentId);
 
@@ -139,9 +142,9 @@ Route::get('/maquette/{connectionPublicId}/apartments/{apartmentId}', [
 Route::get('/maquette/{connectionPublicId}/apartments/{apartmentId}/reserver', function (
     string $connectionPublicId,
     string $apartmentId,
-    \App\Services\MaquettePropertyResolver $resolver
+    MaquettePropertyResolver $resolver
 ) {
-    $connection = \App\Models\ProjectApiConnection::where('public_id', $connectionPublicId)->first();
+    $connection = ProjectApiConnection::where('public_id', $connectionPublicId)->first();
     abort_unless($connection !== null, 404, 'Connexion Maquette introuvable.');
 
     $resolved = $resolver->resolve($apartmentId, false, $connection);
@@ -179,7 +182,7 @@ Route::post('/maquette/{connectionPublicId}/apartments/{apartmentId}/acquisition
 
 Route::get('/maquette/{apartmentId}', [
     PublicMaquetteController::class,
-    'show'
+    'show',
 ])
     ->where('apartmentId', '[A-Za-z0-9_-]{1,64}')
     ->middleware(['throttle:30,1'])
@@ -188,7 +191,7 @@ Route::get('/maquette/{apartmentId}', [
 Route::get('/a-propos', [PublicAboutController::class, 'index'])
     ->name('public.about');
 
-    Route::post('/contact', [PublicInquiryController::class, 'store'])
+Route::post('/contact', [PublicInquiryController::class, 'store'])
     ->middleware('throttle:5,1')
     ->name('public.contact.store');
 
@@ -230,7 +233,7 @@ Route::get('/dashboard/mes-biens/{transaction}/contrat-signe', [DashboardControl
     ->name('dashboard.my-properties.signed-contract');
 
 Route::get('/dashboard', [DashboardController::class, 'index'])
-->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance'])
+    ->middleware(['auth', 'account.active', 'verified', 'mfa', 'maintenance'])
     ->name('dashboard');
 
 Route::get('/search', SearchController::class)
@@ -245,11 +248,11 @@ Route::get('/search', SearchController::class)
 
 Route::middleware(['auth', 'account.active', 'mfa', 'maintenance'])->group(function () {
     Route::get(
-    '/inquiries/{inquiry}/attachments/{key}',
-    [InquiryController::class, 'downloadAttachment']
-)
-    ->where('key', 'cin_recto|cin_verso|co_cin_recto|co_cin_verso|cheque')
-    ->name('inquiries.attachments.download');
+        '/inquiries/{inquiry}/attachments/{key}',
+        [InquiryController::class, 'downloadAttachment']
+    )
+        ->where('key', 'cin_recto|cin_verso|co_cin_recto|co_cin_verso|cheque')
+        ->name('inquiries.attachments.download');
     Route::get('/commercial/projects', [ProjectController::class, 'index'])
         ->middleware('permission:projects.view')
         ->name('commercial.projects.index');
@@ -540,13 +543,16 @@ Route::middleware(['auth', 'account.active', 'mfa', 'maintenance'])->group(funct
     Route::patch('/properties/{property}/status', [PropertyController::class, 'updateStatus'])
         ->name('properties.status.update');
     Route::resource('properties', PropertyController::class);
-    Route::get('/property-attributes', [\App\Http\Controllers\PropertyAttributeController::class, 'index'])->name('property-attributes.index');
-    Route::patch('/property-attributes/{propertyAttribute}/approve', [\App\Http\Controllers\PropertyAttributeController::class, 'approve'])->name('property-attributes.approve');
-    Route::patch('/property-attributes/{propertyAttribute}/disable', [\App\Http\Controllers\PropertyAttributeController::class, 'disable'])->name('property-attributes.disable');
+    Route::get('/property-attributes', [PropertyAttributeController::class, 'index'])->name('property-attributes.index');
+    Route::post('/property-attributes', [PropertyAttributeController::class, 'store'])->name('property-attributes.store');
+    Route::patch('/property-attributes/{propertyAttribute}/approve', [PropertyAttributeController::class, 'approve'])->name('property-attributes.approve');
+    Route::patch('/property-attributes/{propertyAttribute}/disable', [PropertyAttributeController::class, 'disable'])->name('property-attributes.disable');
     Route::get('/properties/export/{format}', [PropertyController::class, 'export'])
         ->where('format', 'csv|xlsx')
         ->name('properties.export');
-    Route::post('/properties/import', [PropertyController::class, 'import'])
+    Route::post('/properties/import/preview', [PropertyController::class, 'previewImport'])
+        ->name('properties.import.preview');
+    Route::post('/properties/import', [PropertyController::class, 'confirmImport'])
         ->name('properties.import');
     Route::get('/properties/import/template', [PropertyController::class, 'importTemplate'])
         ->name('properties.import.template');
@@ -631,7 +637,7 @@ Route::middleware(['auth', 'account.active', 'mfa', 'maintenance'])->group(funct
     | Reporting
     |--------------------------------------------------------------------------
     */
-    
+
     Route::prefix('reports')
         ->middleware('permission:reporting.view')
         ->group(function () {
@@ -679,7 +685,6 @@ Route::middleware(['auth', 'account.active', 'mfa', 'maintenance'])->group(funct
 |--------------------------------------------------------------------------
 */
 
-
 Route::middleware(['auth', 'account.active', 'maintenance'])->group(function () {
     // Afficher la page de vérification MFA.
     Route::get('/mfa-challenge', [MfaChallengeController::class, 'index'])
@@ -693,4 +698,3 @@ Route::middleware(['auth', 'account.active', 'maintenance'])->group(function () 
 });
 
 require __DIR__.'/auth.php';
-

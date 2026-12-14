@@ -11,6 +11,7 @@ use App\Models\Project;
 use App\Models\ProjectApiConnection;
 use App\Models\Property;
 use App\Models\PropertyAttribute;
+use App\Models\PropertyAttributeValue;
 use App\Models\PropertyImage;
 use App\Models\PropertyStatus;
 use App\Models\PropertyType;
@@ -18,17 +19,20 @@ use App\Models\User;
 use App\Models\VisitReport;
 use App\Services\ExportService;
 use App\Services\PropertyAttributeValueService;
+use App\Services\PropertyImportPreviewService;
 use App\Services\PropertyImportService;
 use App\Services\PropertyStatusSyncManager;
 use App\Support\AttributeColumnKey;
 use App\Support\PropertyCoreAttributeMap;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Routing\Controllers\Middleware;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class PropertyController extends Controller implements HasMiddleware
@@ -650,18 +654,45 @@ class PropertyController extends Controller implements HasMiddleware
             ->forUser($user)
             ->get();
 
+        $dynamicAttributes = PropertyAttribute::approved()
+            ->where('is_public', true)
+            ->orderBy('column_key')
+            ->get(['id', 'column_key', 'data_type']);
+        $valuesByProperty = PropertyAttributeValue::query()
+            ->whereIn('property_id', $properties->modelKeys())
+            ->whereIn('attribute_key', $dynamicAttributes->pluck('column_key'))
+            ->get()
+            ->groupBy('property_id');
+
         $headers = ['Référence', 'Titre', 'Description', 'Projet', 'Tranche', 'Type', 'Statut', 'Surface', 'Prix'];
-        $data = $properties->map(fn (Property $property) => [
-            'reference' => $property->reference,
-            'title' => $property->title,
-            'description' => $property->description ?? '',
-            'project' => $property->phase?->project?->label ?? '',
-            'phase' => $property->phase?->name ?? '',
-            'type' => $property->propertyType?->name ?? '',
-            'status' => $property->propertyStatus?->name ?? '',
-            'surface' => $property->surface,
-            'price' => $property->price,
-        ])->toArray();
+        foreach ($dynamicAttributes as $attribute) {
+            $headers[] = 'feature.'.$attribute->column_key;
+        }
+        $data = $properties->map(function (Property $property) use ($dynamicAttributes, $valuesByProperty): array {
+            $row = [
+                $property->reference,
+                $property->title,
+                $property->description ?? '',
+                $property->phase?->project?->label ?? '',
+                $property->phase?->name ?? '',
+                $property->propertyType?->name ?? '',
+                $property->propertyStatus?->name ?? '',
+                $property->surface,
+                $property->price,
+            ];
+            $values = ($valuesByProperty->get($property->id) ?? collect())->keyBy('attribute_key');
+            foreach ($dynamicAttributes as $attribute) {
+                $value = $values->get($attribute->column_key);
+                $row[] = $value === null ? '' : match ($attribute->data_type) {
+                    'boolean' => $value->value_boolean === null ? '' : ($value->value_boolean ? 'true' : 'false'),
+                    'integer' => $value->value_integer ?? '',
+                    'decimal' => $value->value_number ?? '',
+                    default => $value->value_text ?? '',
+                };
+            }
+
+            return $row;
+        })->all();
 
         $filename = 'biens_'.now()->format('Y-m-d_His').'.'.$format;
 
@@ -670,8 +701,108 @@ class PropertyController extends Controller implements HasMiddleware
             : $exportService->toExcel($data, $headers, $filename);
     }
 
+    public function previewImport(Request $request, PropertyImportService $importService, PropertyImportPreviewService $previewService)
+    {
+        $this->authorize('create', Property::class);
+        $validator = Validator::make($request->all(), [
+            'file' => ['required', 'file', 'extensions:csv,xlsx,xls', 'max:5120'],
+            'mode' => ['sometimes', 'in:create,update'],
+            'phase_id' => ['nullable', 'integer', 'exists:phases,id'],
+        ]);
+        if ($validator->fails()) {
+            return redirect()->route('properties.index')->withErrors($validator)->with('show_import_modal', true);
+        }
+
+        $upload = $request->file('file');
+        $userId = (int) $request->user()->getKey();
+        $directory = "property-import-previews/{$userId}";
+        $disk = Storage::disk('local');
+        foreach ($disk->files($directory) as $oldFile) {
+            if ($disk->lastModified($oldFile) < now()->subDay()->timestamp) {
+                $disk->delete($oldFile);
+            }
+        }
+
+        $token = (string) Str::uuid();
+        $extension = strtolower($upload->getClientOriginalExtension());
+        $storedPath = $disk->putFileAs($directory, $upload, $token.'.'.$extension);
+        if (! is_string($storedPath)) {
+            return redirect()->route('properties.index')
+                ->with('error', 'Le fichier ne peut pas être conservé pour confirmation.')
+                ->with('show_import_modal', true);
+        }
+
+        $path = $disk->path($storedPath);
+        $metadata = [
+            'user_id' => $userId,
+            'path' => $storedPath,
+            'sha256' => hash_file('sha256', $path),
+            'original_name' => $upload->getClientOriginalName(),
+            'mime' => $upload->getClientMimeType(),
+            'mode' => $request->input('mode', 'create'),
+            'phase_id' => $request->filled('phase_id') ? (int) $request->input('phase_id') : null,
+            'created_at' => now()->timestamp,
+        ];
+        $parsed = $importService->read($upload);
+        $preview = $previewService->build($parsed, $metadata['mode'], $metadata['phase_id'], $request->user());
+        $canConfirm = ($parsed['errors'] ?? []) === [];
+        if (! $canConfirm) {
+            $disk->delete($storedPath);
+
+            return redirect()->route('properties.index')
+                ->with('import_summary', ['imported' => 0, 'failed' => count($parsed['errors'])])
+                ->with('import_errors', $parsed['errors'])
+                ->with('error', 'Aucun bien n’a été importé. Corrigez les en-têtes ou les colonnes du fichier.')
+                ->with('show_import_modal', true);
+        }
+        $request->session()->put("property_import_previews.{$token}", $metadata);
+
+        return response()->view('properties.import-preview', compact('preview', 'token', 'canConfirm'));
+    }
+
+    public function confirmImport(Request $request, PropertyImportService $importService, PropertyAttributeValueService $attributeValues)
+    {
+        $this->authorize('create', Property::class);
+        $token = (string) $request->input('preview_token', '');
+        abort_unless(Str::isUuid($token), 404);
+        $sessionKey = "property_import_previews.{$token}";
+        $metadata = $request->session()->get($sessionKey);
+        abort_unless(is_array($metadata)
+            && (int) ($metadata['user_id'] ?? 0) === (int) $request->user()->getKey()
+            && is_string($metadata['path'] ?? null)
+            && (int) ($metadata['created_at'] ?? 0) >= now()->subMinutes(30)->timestamp, 404);
+
+        $disk = Storage::disk('local');
+        abort_unless($disk->exists($metadata['path']), 404);
+        $path = $disk->path($metadata['path']);
+        abort_unless(is_file($path) && hash_file('sha256', $path) === ($metadata['sha256'] ?? null), 409);
+
+        $upload = new UploadedFile(
+            $path,
+            (string) ($metadata['original_name'] ?? basename($path)),
+            (string) ($metadata['mime'] ?? 'application/octet-stream'),
+            UPLOAD_ERR_OK,
+            true,
+        );
+        $request->files->set('file', $upload);
+        $request->merge([
+            'mode' => $metadata['mode'],
+            'phase_id' => $metadata['phase_id'],
+        ]);
+        $request->attributes->set('property_import_confirmed', true);
+
+        try {
+            return $this->import($request, $importService, $attributeValues);
+        } finally {
+            $disk->delete($metadata['path']);
+            $request->session()->forget($sessionKey);
+        }
+    }
+
     public function import(Request $request, PropertyImportService $importService, PropertyAttributeValueService $attributeValues)
     {
+        abort_unless($request->attributes->get('property_import_confirmed') === true, 403);
+
         $this->authorize('create', Property::class);
 
         $uploadValidator = Validator::make($request->all(), [
@@ -799,7 +930,8 @@ class PropertyController extends Controller implements HasMiddleware
                             ->when($isCommercial, fn ($q) => $q->orWhere('name', 'Local commercial'));
                     })
                     ->first() ?? PropertyType::query()->where('status', true)->first();
-                $propertyStatus = PropertyStatus::where('code', 'available')->first()
+                $propertyStatus = PropertyStatus::active()->default()->first()
+                    ?? PropertyStatus::where('code', 'available')->first()
                     ?? PropertyStatus::active()->orderByDesc('is_default')->first();
 
                 if (! $propertyType || ! $propertyStatus) {

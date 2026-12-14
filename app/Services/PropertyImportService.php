@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\PropertyAttribute;
 use App\Support\AttributeHeadingNormalizer;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Log;
@@ -103,7 +104,12 @@ class PropertyImportService
                     }
                     $canonical = $this->canonicalHeader($label);
                     if ($canonical === null) {
-                        $canonical = $attributeValueService->resolve($label)?->column_key;
+                        if (preg_match('/^feature\.([a-z0-9_]+)$/i', $label, $matches) === 1) {
+                            $canonical = PropertyAttribute::approved()
+                                ->where('column_key', $matches[1])
+                                ->value('column_key');
+                        }
+                        $canonical ??= $attributeValueService->resolve($label)?->column_key;
                     }
                     if ($canonical !== null) {
                         $mapped[$canonical][] = $columnIndex;
@@ -215,6 +221,7 @@ class PropertyImportService
                 'records' => $records,
                 'errors' => [],
                 'schema' => $isMaquetteSheet ? 'maquette' : 'standard',
+                'header_row' => $headerRow,
                 'source_headers' => $sourceHeaders,
                 'unknown_headers' => $unknownHeaders,
             ];

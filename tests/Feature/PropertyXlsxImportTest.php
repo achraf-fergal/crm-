@@ -12,7 +12,9 @@ use App\Models\PropertyType;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\View\View;
 use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Reader\Csv;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Spatie\Permission\Models\Permission;
@@ -70,7 +72,7 @@ class PropertyXlsxImportTest extends TestCase
             123, 'Appartement Excel', 'Description Excel', 'Résidence Atlas', 'Phase 1', 'Appartement', 'available', 85.5, 1500000.75,
         ]], formats: ['A2' => '00000']);
 
-        $response = $this->actingAs($this->admin)->post(route('properties.import'), ['file' => $file]);
+        $response = $this->importThroughPreview($this->admin, ['file' => $file]);
 
         $response->assertRedirect(route('properties.index'))
             ->assertSessionHas('success')
@@ -92,7 +94,7 @@ class PropertyXlsxImportTest extends TestCase
         $rows = [[750000, 'extra sample', 'Appartement', 'ATLAS-001', 'REORDER-01', 72, 'PHASE-001', 'Bien réordonné', 'Disponible', 'Texte']];
         $file = $this->workbookUpload($headers, $rows, formats: ['N1:N20' => '0.00']);
 
-        $this->actingAs($this->admin)->post(route('properties.import'), ['file' => $file])
+        $this->importThroughPreview($this->admin, ['file' => $file])
             ->assertRedirect(route('properties.index'))
             ->assertSessionHas('import_summary', ['imported' => 0, 'failed' => 0])
             ->assertSessionHas('pending_attribute_summary');
@@ -112,7 +114,7 @@ class PropertyXlsxImportTest extends TestCase
         $values = ['EXTRA-01', 'Bien avec chambres', '', 'ATLAS-001', 'PHASE-001', 'Appartement', '', 72, 750000, 3];
         $file = $this->workbookUpload($headers, [$values]);
 
-        $this->actingAs($this->admin)->post(route('properties.import'), ['file' => $file])
+        $this->importThroughPreview($this->admin, ['file' => $file])
             ->assertRedirect(route('properties.index'))
             ->assertSessionHas('import_summary', ['imported' => 1, 'failed' => 0]);
 
@@ -129,12 +131,140 @@ class PropertyXlsxImportTest extends TestCase
             [...$this->headers(), 'Chambres'],
             [['EXTRA-01', 'Bien mis à jour', '', 'ATLAS-001', 'PHASE-001', 'Appartement', 'unknown protected status', 74, 760000, 4]],
         );
-        $this->actingAs($this->admin)->post(route('properties.import'), ['file' => $updateFile, 'mode' => 'update'])
+        $this->importThroughPreview($this->admin, ['file' => $updateFile, 'mode' => 'update'])
             ->assertSessionHas('import_summary', ['imported' => 1, 'failed' => 0]);
         $this->assertDatabaseHas('properties', [
             'id' => $property->id, 'title' => 'Bien mis à jour', 'property_status_id' => $this->availableStatus->id,
         ]);
         $this->assertSame(1, PropertyAttributeValue::where('property_id', $property->id)->count());
+    }
+
+    public function test_stable_feature_header_maps_to_approved_eav_key(): void
+    {
+        PropertyAttribute::create([
+            'column_key' => 'garden_view', 'column_name' => 'Garden view', 'aliases' => ['Vue jardin'],
+            'data_type' => 'text', 'is_active' => true, 'is_public' => true, 'status' => 'approved',
+        ]);
+        $file = $this->workbookUpload(
+            [...$this->headers(), 'feature.garden_view'],
+            [['FEATURE-01', 'Feature property', '', 'ATLAS-001', 'PHASE-001', 'Appartement', '', 72, 750000, 'quiet garden']],
+        );
+
+        $this->importThroughPreview($this->admin, ['file' => $file])
+            ->assertSessionHas('import_summary', ['imported' => 1, 'failed' => 0]);
+
+        $property = Property::where('reference', 'FEATURE-01')->firstOrFail();
+        $this->assertDatabaseHas('property_attribute_values', [
+            'property_id' => $property->id,
+            'attribute_key' => 'garden_view',
+            'value_text' => 'quiet garden',
+        ]);
+    }
+
+    public function test_preview_reports_unknown_headers_without_creating_properties_or_definitions(): void
+    {
+        $file = $this->workbookUpload(
+            [...$this->headers(), 'Legacy view'],
+            [['PREVIEW-ONLY', 'Preview row', '', 'ATLAS-001', 'PHASE-001', 'Appartement', '', 72, 750000, 'courtyard']],
+        );
+
+        $response = $this->actingAs($this->admin)->post(route('properties.import.preview'), [
+            'file' => $file,
+            'mode' => 'create',
+        ]);
+
+        $response->assertOk()
+            ->assertViewIs('properties.import-preview')
+            ->assertSee('Legacy view')
+            ->assertSee('courtyard')
+            ->assertSee('PREVIEW-ONLY');
+        $this->assertDatabaseMissing('properties', ['reference' => 'PREVIEW-ONLY']);
+        $this->assertDatabaseMissing('property_attributes', ['column_name' => 'Legacy view']);
+    }
+
+    public function test_preview_shows_source_row_and_header_for_row_validation_errors(): void
+    {
+        $file = $this->workbookUpload(
+            $this->headers(),
+            [['PREVIEW-INVALID', 'Invalid surface', '', 'ATLAS-001', 'PHASE-001', 'Appartement', '', 'not a number', 750000]],
+            headerRow: 4,
+        );
+
+        $this->actingAs($this->admin)->post(route('properties.import.preview'), [
+            'file' => $file,
+            'mode' => 'create',
+        ])->assertOk()
+            ->assertSee('Ligne d\'en-tête : 4', false)
+            ->assertSee('5')
+            ->assertSee('Surface')
+            ->assertSee('nombre positif ou nul');
+
+        $this->assertDatabaseMissing('properties', ['reference' => 'PREVIEW-INVALID']);
+    }
+
+    public function test_export_includes_authorized_public_eav_and_excludes_private_disabled_and_unassigned_properties(): void
+    {
+        $public = PropertyAttribute::create([
+            'column_key' => 'garden_view', 'column_name' => 'Garden view', 'aliases' => [], 'data_type' => 'text',
+            'is_active' => true, 'is_public' => true, 'status' => 'approved',
+        ]);
+        $private = PropertyAttribute::create([
+            'column_key' => 'internal_cost', 'column_name' => 'Internal cost', 'aliases' => [], 'data_type' => 'decimal',
+            'is_active' => true, 'is_public' => false, 'status' => 'approved',
+        ]);
+        $disabled = PropertyAttribute::create([
+            'column_key' => 'disabled_detail', 'column_name' => 'Disabled detail', 'aliases' => [], 'data_type' => 'text',
+            'is_active' => false, 'is_public' => true, 'status' => 'disabled',
+        ]);
+        $property = Property::factory()->create([
+            'phase_id' => $this->phase->id,
+            'property_type_id' => $this->propertyType->id,
+            'property_status_id' => $this->availableStatus->id,
+            'reference' => 'EXPORT-01',
+        ]);
+        foreach ([[$public, 'quiet garden'], [$private, 'SECRET-123'], [$disabled, 'disabled']] as [$attribute, $value]) {
+            PropertyAttributeValue::create([
+                'property_id' => $property->id,
+                'attribute_key' => $attribute->column_key,
+                'value_text' => $value,
+                'source_header' => $attribute->column_name,
+            ]);
+        }
+        $foreignProject = Project::factory()->create(['reference' => 'OTHER-001']);
+        $foreignPhase = Phase::factory()->create(['project_id' => $foreignProject->id]);
+        Property::factory()->create([
+            'phase_id' => $foreignPhase->id,
+            'reference' => 'OUTSIDE-ACCESS',
+        ]);
+
+        $csv = $this->actingAs($this->admin)->get(route('properties.export', 'csv'))->assertDownload();
+        $csvReader = new Csv;
+        $csvReader->setDelimiter(';');
+        $csvBook = $csvReader->load($csv->baseResponse->getFile()->getPathname());
+        $csvRows = $csvBook->getActiveSheet()->toArray();
+        $csvBook->disconnectWorksheets();
+
+        $xlsx = $this->actingAs($this->admin)->get(route('properties.export', 'xlsx'))->assertDownload();
+        $xlsxBook = IOFactory::load($xlsx->baseResponse->getFile()->getPathname());
+        $xlsxRows = $xlsxBook->getActiveSheet()->toArray();
+        $xlsxBook->disconnectWorksheets();
+
+        foreach ([$csvRows, $xlsxRows] as $rows) {
+            $this->assertContains('feature.garden_view', $rows[0]);
+            $this->assertNotContains('feature.internal_cost', $rows[0]);
+            $this->assertNotContains('feature.disabled_detail', $rows[0]);
+            $this->assertNotContains('SECRET-123', $rows[1]);
+            $this->assertNotContains('OUTSIDE-ACCESS', array_merge(...$rows));
+            $featureIndex = array_search('feature.garden_view', $rows[0], true);
+            $this->assertSame('quiet garden', $rows[1][$featureIndex]);
+        }
+
+        $xlsxPath = $xlsx->baseResponse->getFile()->getPathname();
+        $roundTripFile = UploadedFile::fake()->createWithContent('round-trip.xlsx', file_get_contents($xlsxPath));
+        $this->importThroughPreview($this->admin, ['file' => $roundTripFile, 'mode' => 'update'])
+            ->assertSessionHas('import_summary', ['imported' => 1, 'failed' => 0]);
+        $this->assertSame(1, PropertyAttributeValue::where('property_id', $property->id)->where('attribute_key', 'garden_view')->count());
+        $this->assertSame('quiet garden', PropertyAttributeValue::where('property_id', $property->id)->where('attribute_key', 'garden_view')->value('value_text'));
     }
 
     public function test_invalid_dynamic_import_values_report_the_excel_row_and_source_column(): void
@@ -150,7 +280,7 @@ class PropertyXlsxImportTest extends TestCase
             headerRow: 5,
         );
 
-        $this->actingAs($this->admin)->post(route('properties.import'), ['file' => $file])
+        $this->importThroughPreview($this->admin, ['file' => $file])
             ->assertSessionHas('import_summary', ['imported' => 0, 'failed' => 1]);
         $this->assertStringContainsString('Ligne Excel 6, colonne « Chambres »', implode(' ', session('import_errors', [])));
         $this->assertDatabaseMissing('properties', ['reference' => 'INVALID-ATTR']);
@@ -168,7 +298,7 @@ class PropertyXlsxImportTest extends TestCase
             [['BOOLEAN-FALSE', 'Bien', '', 'ATLAS-001', 'PHASE-001', 'Appartement', '', 72, 750000, false]],
         );
 
-        $this->actingAs($this->admin)->post(route('properties.import'), ['file' => $file])
+        $this->importThroughPreview($this->admin, ['file' => $file])
             ->assertSessionHas('import_summary', ['imported' => 1, 'failed' => 0]);
         $property = Property::where('reference', 'BOOLEAN-FALSE')->firstOrFail();
         $this->assertDatabaseHas('property_attribute_values', [
@@ -182,7 +312,7 @@ class PropertyXlsxImportTest extends TestCase
         $row = ['DUP-COL-01', 'Bien', '', 'ATLAS-001', 'PHASE-001', 'Appartement', '', 72, 750000, 'a', 'b'];
         $file = $this->workbookUpload($headers, [$row]);
 
-        $this->actingAs($this->admin)->post(route('properties.import'), ['file' => $file])
+        $this->importThroughPreview($this->admin, ['file' => $file])
             ->assertSessionHas('error')
             ->assertSessionHas('import_errors');
         $this->assertDatabaseMissing('properties', ['reference' => 'DUP-COL-01']);
@@ -195,7 +325,7 @@ class PropertyXlsxImportTest extends TestCase
             ['', 'Missing reference', '', 'Résidence Atlas', 'Phase 1', 'Appartement', '', 61, 810000],
         ], headerRow: 7);
 
-        $response = $this->actingAs($this->admin)->post(route('properties.import'), ['file' => $file]);
+        $response = $this->importThroughPreview($this->admin, ['file' => $file]);
         $response->assertRedirect(route('properties.index'))
             ->assertSessionHas('import_summary', ['imported' => 1, 'failed' => 1]);
         $this->assertStringContainsString('Ligne Excel 9', implode(' ', session('import_errors', [])));
@@ -210,7 +340,7 @@ class PropertyXlsxImportTest extends TestCase
             'SPACE-01 ', '  Bien avec espaces  ', ' description ', '  RÉSIDENCE ATLAS ', ' phase 1 ', ' APPARTEMENT ', ' AVAILABLE ', ' 64 ', ' 1 500 000,00 ',
         ]]);
 
-        $this->actingAs($this->admin)->post(route('properties.import'), ['file' => $file])
+        $this->importThroughPreview($this->admin, ['file' => $file])
             ->assertRedirect(route('properties.index'))
             ->assertSessionHas('import_summary', ['imported' => 1, 'failed' => 0]);
         $this->assertDatabaseHas('properties', ['reference' => 'SPACE-01', 'title' => 'Bien avec espaces', 'price' => '1500000.00']);
@@ -223,7 +353,7 @@ class PropertyXlsxImportTest extends TestCase
             'property_type_id' => $this->propertyType->id, 'property_status_id' => $this->availableStatus->id,
         ]);
 
-        $response = $this->actingAs($this->admin)->post(route('properties.import'), [
+        $response = $this->importThroughPreview($this->admin, [
             'file' => $this->workbookUpload($this->headers(), [['DUP-01', 'Duplicate', '', 'Résidence Atlas', 'Phase 1', 'Appartement', '', 50, 500000]]),
         ]);
         $response->assertRedirect(route('properties.index'))
@@ -266,7 +396,7 @@ class PropertyXlsxImportTest extends TestCase
     public function test_corrupt_xlsx_returns_a_controlled_error(): void
     {
         $file = UploadedFile::fake()->createWithContent('broken.xlsx', 'not an Excel workbook');
-        $response = $this->actingAs($this->admin)->post(route('properties.import'), ['file' => $file]);
+        $response = $this->importThroughPreview($this->admin, ['file' => $file]);
 
         $response->assertRedirect(route('properties.index'))
             ->assertSessionHas('error')
@@ -280,7 +410,7 @@ class PropertyXlsxImportTest extends TestCase
             'NUMERIC-01', 'Numeric values', '', 'Résidence Atlas', 'Phase 1', 'Appartement', '', 87.25, 2150000.5,
         ]]);
 
-        $this->actingAs($this->admin)->post(route('properties.import'), ['file' => $file])
+        $this->importThroughPreview($this->admin, ['file' => $file])
             ->assertSessionHas('import_summary', ['imported' => 1, 'failed' => 0]);
         $this->assertDatabaseHas('properties', ['reference' => 'NUMERIC-01', 'surface' => '87.25', 'price' => '2150000.50']);
     }
@@ -326,7 +456,7 @@ class PropertyXlsxImportTest extends TestCase
         $unauthorized = User::factory()->create(['status' => true]);
         $file = $this->workbookUpload($this->headers(), [['FORBIDDEN-01', 'Bien', '', 'Résidence Atlas', 'Phase 1', 'Appartement', '', 50, 500000]]);
 
-        $this->actingAs($unauthorized)->post(route('properties.import'), ['file' => $file])->assertForbidden();
+        $this->importThroughPreview($unauthorized, ['file' => $file])->assertForbidden();
         $this->assertDatabaseMissing('properties', ['reference' => 'FORBIDDEN-01']);
     }
 
@@ -338,7 +468,7 @@ class PropertyXlsxImportTest extends TestCase
             ['PARTIAL-OK-2', 'Good 2', '', 'Résidence Atlas', 'PHASE-001', 'Appartement', '', 52, 500002],
         ], headerRow: 4);
 
-        $response = $this->actingAs($this->admin)->post(route('properties.import'), ['file' => $file]);
+        $response = $this->importThroughPreview($this->admin, ['file' => $file]);
         $response->assertRedirect(route('properties.index'))
             ->assertSessionHas('success')
             ->assertSessionHas('import_summary', ['imported' => 2, 'failed' => 1]);
@@ -352,12 +482,12 @@ class PropertyXlsxImportTest extends TestCase
     {
         $duplicateHeaders = ['Référence', 'Ref', 'Titre', 'Projet', 'Tranche', 'Type', 'Surface', 'Prix'];
         $file = $this->workbookUpload($duplicateHeaders, [['DUP-H', 'DUP-H', 'Bien', 'Résidence Atlas', 'Phase 1', 'Appartement', 50, 500000]]);
-        $this->actingAs($this->admin)->post(route('properties.import'), ['file' => $file])
+        $this->importThroughPreview($this->admin, ['file' => $file])
             ->assertSessionHas('error')->assertSessionHas('import_errors');
 
         $missingHeaders = ['Référence', 'Projet', 'Tranche', 'Type', 'Surface', 'Prix'];
         $missingFile = $this->workbookUpload($missingHeaders, [['MISS-H', 'Résidence Atlas', 'Phase 1', 'Appartement', 50, 500000]]);
-        $this->actingAs($this->admin)->post(route('properties.import'), ['file' => $missingFile])
+        $this->importThroughPreview($this->admin, ['file' => $missingFile])
             ->assertSessionHas('error')->assertSessionHas('import_errors');
     }
 
@@ -367,7 +497,7 @@ class PropertyXlsxImportTest extends TestCase
             'BAD-BOOLEAN', 'Bien avec valeur invalide', '', 'Résidence Atlas', 'Phase 1', 'Appartement', '', 50, 500000, 'peut-être',
         ]]);
 
-        $this->actingAs($this->admin)->post(route('properties.import'), ['file' => $file])
+        $this->importThroughPreview($this->admin, ['file' => $file])
             ->assertRedirect(route('properties.index'))
             ->assertSessionHas('import_summary', ['imported' => 0, 'failed' => 1])
             ->assertSessionHas('import_errors');
@@ -389,7 +519,7 @@ class PropertyXlsxImportTest extends TestCase
             'MAQ-PRESERVE-01', 'Bâtiment A', 'A-12', 'Appartement', 78,
         ]]);
 
-        $this->actingAs($this->admin)->post(route('properties.import'), [
+        $this->importThroughPreview($this->admin, [
             'file' => $file, 'mode' => 'update', 'phase_id' => $this->phase->id,
         ])->assertRedirect(route('properties.index'))
             ->assertSessionHas('import_summary', ['imported' => 1, 'failed' => 0]);
@@ -409,7 +539,7 @@ class PropertyXlsxImportTest extends TestCase
             ],
         );
 
-        $this->actingAs($this->admin)->post(route('properties.import'), [
+        $this->importThroughPreview($this->admin, [
             'file' => $file, 'mode' => 'create', 'phase_id' => $this->phase->id,
         ])->assertRedirect(route('properties.index'))
             ->assertSessionHas('import_summary', ['imported' => 2, 'failed' => 0]);
@@ -445,7 +575,7 @@ class PropertyXlsxImportTest extends TestCase
             'GLOBAL-REF-01', 'Should not move', '', 'Résidence Atlas', 'Phase 1', 'Appartement', '', 50, 500000,
         ]]);
         foreach (['create', 'update'] as $mode) {
-            $this->actingAs($this->admin)->post(route('properties.import'), ['file' => $standard, 'mode' => $mode])
+            $this->importThroughPreview($this->admin, ['file' => $standard, 'mode' => $mode])
                 ->assertSessionHas('import_errors');
         }
 
@@ -453,7 +583,7 @@ class PropertyXlsxImportTest extends TestCase
             'GLOBAL-REF-01', 'Bâtiment B', 'B-01', 'Appartement', 80,
         ]]);
         foreach (['create', 'update'] as $mode) {
-            $this->actingAs($this->admin)->post(route('properties.import'), [
+            $this->importThroughPreview($this->admin, [
                 'file' => $maquette, 'mode' => $mode, 'phase_id' => $this->phase->id,
             ])->assertSessionHas('import_errors');
         }
@@ -468,7 +598,7 @@ class PropertyXlsxImportTest extends TestCase
             'MODE-KEEP-01', 'Bâtiment A', 'A-1', 'Appartement', 60, 'sample',
         ]]);
 
-        $this->actingAs($this->admin)->post(route('properties.import'), [
+        $this->importThroughPreview($this->admin, [
             'file' => $file, 'mode' => 'update', 'phase_id' => $this->phase->id,
         ])->assertRedirect(route('properties.index'))
             ->assertSessionHas('import_mode', 'update');
@@ -477,6 +607,20 @@ class PropertyXlsxImportTest extends TestCase
         $this->get(route('properties.index'))
             ->assertSee('value="update" selected', false)
             ->assertSee('mise a jour', false);
+    }
+
+    /** @param array<string, mixed> $data */
+    private function importThroughPreview(User $user, array $data)
+    {
+        $data['mode'] ??= 'create';
+        $preview = $this->actingAs($user)->post(route('properties.import.preview'), $data);
+        if (! $preview->original instanceof View || $preview->viewData('canConfirm') !== true) {
+            return $preview;
+        }
+
+        return $this->actingAs($user)->post(route('properties.import'), [
+            'preview_token' => $preview->viewData('token'),
+        ]);
     }
 
     /** @return array<int, string> */
@@ -521,7 +665,7 @@ class PropertyXlsxImportTest extends TestCase
     /** @param array<int, mixed> $row */
     private function assertRowImportFails(array $row, string $messagePart): void
     {
-        $response = $this->actingAs($this->admin)->post(route('properties.import'), [
+        $response = $this->importThroughPreview($this->admin, [
             'file' => $this->workbookUpload($this->headers(), [$row]),
         ]);
         $response->assertRedirect(route('properties.index'))

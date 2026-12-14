@@ -37,7 +37,9 @@ return new class extends Migration
         }
 
         foreach ($columns as $column) {
-            DB::table('properties')->whereNull($column)->update([$column => false]);
+            if (DB::table('properties')->whereNull($column)->exists()) {
+                throw new RuntimeException("Cannot rollback {$column}: NULL values exist. Resolve or export them first.");
+            }
         }
 
         Schema::table('properties', function (Blueprint $table) use ($columns): void {

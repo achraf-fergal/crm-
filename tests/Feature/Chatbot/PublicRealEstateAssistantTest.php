@@ -72,7 +72,7 @@ class PublicRealEstateAssistantTest extends TestCase
         PropertyAttribute::create([
             'column_key' => 'near_sea', 'column_name' => 'Near the sea',
             'description' => 'A short walk from the coastline.', 'aliases' => ['près de la mer', 'بالقرب من البحر'],
-            'data_type' => 'boolean', 'is_active' => true, 'is_filterable' => true,
+            'data_type' => 'boolean', 'is_active' => true, 'is_public' => true, 'is_filterable' => true,
             'is_semantic' => true, 'is_chatbot_visible' => true, 'status' => 'approved',
         ]);
 
@@ -94,6 +94,23 @@ class PublicRealEstateAssistantTest extends TestCase
 
         $this->assertSame('Réponse simulée.', $response->text);
         PublicRealEstateAssistant::assertPromptedTimes(1);
+    }
+
+    public function test_agent_does_not_receive_non_public_attribute_vocabulary(): void
+    {
+        PropertyAttribute::create([
+            'column_key' => 'internal_garden_note', 'column_name' => 'Internal garden note',
+            'description' => 'Confidential landscaping details.', 'aliases' => ['private planting'],
+            'data_type' => 'text', 'is_active' => true, 'is_public' => false,
+            'is_filterable' => true, 'is_semantic' => false, 'is_chatbot_visible' => true,
+            'status' => 'approved',
+        ]);
+
+        $instructions = (string) (new PublicRealEstateAssistant)->instructions();
+
+        $this->assertStringNotContainsString('internal_garden_note', $instructions);
+        $this->assertStringNotContainsString('Confidential landscaping details.', $instructions);
+        $this->assertStringNotContainsString('private planting', $instructions);
     }
 
     public function test_agent_messages_ignore_invalid_roles_and_non_string_content(): void

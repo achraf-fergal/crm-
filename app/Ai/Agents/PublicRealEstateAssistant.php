@@ -214,6 +214,7 @@ PROMPT;
             ->values()
             ->all();
         $attributes = PropertyAttribute::approved()
+            ->where('is_public', true)
             ->where('is_filterable', true)
             ->where('is_chatbot_visible', true)
             ->orderBy('column_key')

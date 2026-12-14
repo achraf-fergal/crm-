@@ -11,11 +11,11 @@ use App\Models\Property;
 use App\Models\PropertyStatus;
 use App\Models\PropertyType;
 use App\Models\User;
-use App\Services\MaquetteApiService;
+use App\Services\MaquetteApartmentImportService;
 use App\Services\MaquettePropertyResolver;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Str;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -413,7 +413,7 @@ class AdminMaquetteApiConnectionTest extends TestCase
         $this->assertNotNull($prop2);
 
         // Same connection MUST NOT have duplicate maquette_reference
-        $this->expectException(\Illuminate\Database\QueryException::class);
+        $this->expectException(QueryException::class);
         Property::factory()->create([
             'phase_id' => $phase1->id,
             'property_type_id' => $type->id,
@@ -512,6 +512,55 @@ class AdminMaquetteApiConnectionTest extends TestCase
 
         $resMigrate->assertSessionHas('success');
         $this->assertSame($conn->id, $prop->fresh()->maquette_api_connection_id);
+    }
+
+    public function test_apartment_import_ignores_remote_etat_and_keeps_missing_floor_null(): void
+    {
+        $admin = $this->createAdmin();
+        $project = Project::factory()->create();
+        $phase = Phase::factory()->create(['project_id' => $project->id]);
+        $type = PropertyType::factory()->create(['name' => 'Appartement', 'status' => true]);
+        $crmDefault = PropertyStatus::factory()->create(['code' => 'crm_default', 'is_default' => true, 'active' => true]);
+        $statuses = [
+            'D' => PropertyStatus::factory()->create(['code' => 'kept_d', 'is_default' => false]),
+            'R' => PropertyStatus::factory()->create(['code' => 'kept_r', 'is_default' => false]),
+            'V' => PropertyStatus::factory()->create(['code' => 'kept_v', 'is_default' => false]),
+        ];
+        $connection = ProjectApiConnection::create([
+            'project_id' => $project->id,
+            'name' => 'Maquette status ownership',
+            'base_url' => 'https://ownership.test/api',
+            'created_by' => $admin->id,
+        ]);
+
+        $items = [];
+        foreach ($statuses as $etat => $status) {
+            Property::factory()->create([
+                'phase_id' => $phase->id,
+                'property_type_id' => $type->id,
+                'property_status_id' => $status->id,
+                'reference' => 'KEEP-'.$etat,
+                'maquette_reference' => 'KEEP-'.$etat,
+                'maquette_api_connection_id' => $connection->id,
+                'floor' => 4,
+            ]);
+            $items[] = ['ID_AFFICHE' => 'KEEP-'.$etat, 'TYPE' => 'APP', 'SURFACE_APP' => 75, 'ETAT' => $etat];
+        }
+        $items[] = ['ID_AFFICHE' => 'NEW-MISSING-FLOOR', 'TYPE' => 'APP', 'SURFACE_APP' => 70, 'ETAT' => 'V'];
+        $items[] = ['ID_AFFICHE' => 'NEW-GROUND-FLOOR', 'TYPE' => 'APP', 'SURFACE_APP' => 70, 'ETAT' => 'D', 'ETAGE' => 0];
+        Http::fake(['ownership.test/api/apartments' => Http::response($items, 200)]);
+
+        $summary = app(MaquetteApartmentImportService::class)->import($connection, $phase->id);
+
+        $this->assertSame(5, $summary['total']);
+        foreach ($statuses as $etat => $status) {
+            $this->assertSame($status->id, Property::where('reference', 'KEEP-'.$etat)->value('property_status_id'));
+        }
+        $new = Property::where('reference', 'NEW-MISSING-FLOOR')->firstOrFail();
+        $groundFloor = Property::where('reference', 'NEW-GROUND-FLOOR')->firstOrFail();
+        $this->assertSame($crmDefault->id, $new->property_status_id);
+        $this->assertNull($new->floor);
+        $this->assertSame(0, $groundFloor->floor);
     }
 
     public function test_admin_updating_property_status_syncs_to_maquette(): void

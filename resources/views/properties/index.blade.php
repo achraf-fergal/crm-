@@ -568,7 +568,7 @@
 
 <div class="modal fade" id="importPropertiesModal" tabindex="-1" aria-labelledby="importPropertiesModalLabel" aria-hidden="true">
     <div class="modal-dialog">
-        <form action="{{ route('properties.import') }}" method="POST" enctype="multipart/form-data" class="modal-content">
+        <form action="{{ route('properties.import.preview') }}" method="POST" enctype="multipart/form-data" class="modal-content">
             @csrf
             <div class="modal-header">
                 <h5 class="modal-title" id="importPropertiesModalLabel">Importer des biens</h5>

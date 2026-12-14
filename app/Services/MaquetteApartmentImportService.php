@@ -9,7 +9,6 @@ use App\Models\ProjectApiConnection;
 use App\Models\Property;
 use App\Models\PropertyStatus;
 use App\Models\PropertyType;
-use App\Models\Transaction;
 use App\Support\BooleanValueParser;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -82,10 +81,12 @@ class MaquetteApartmentImportService
             ]);
         }
 
-        // Cache statuses and types
-        $statusAvailable = PropertyStatus::where('code', 'available')->first();
-        $statusReserved = PropertyStatus::where('code', 'reserved')->first();
-        $statusSold = PropertyStatus::where('code', 'sold')->first();
+        // New records use CRM configuration; existing CRM status is never Maquette-owned.
+        $defaultStatus = PropertyStatus::active()->default()->first()
+            ?? PropertyStatus::active()->where('code', 'available')->first();
+        if (! $defaultStatus) {
+            throw new RuntimeException('Aucun statut actif par défaut n’est configuré dans le CRM.');
+        }
 
         $typeAppartement = PropertyType::where('name', 'Appartement')->first();
         $typeMagasin = PropertyType::where('name', 'Magasin')->first()
@@ -110,28 +111,13 @@ class MaquetteApartmentImportService
                 continue;
             }
 
-            $rawEtat = strtoupper(trim((string) ($item['ETAT'] ?? $item['etat'] ?? '')));
-            $propStatus = match ($rawEtat) {
-                'D' => $statusAvailable,
-                'R' => $statusReserved,
-                'V' => $statusSold,
-                default => null,
-            };
-
-            if (! $propStatus) {
-                $errors[] = "État Maquette absent ou non supporté pour {$ref}.";
-                $skipped++;
-
-                continue;
-            }
-
             try {
                 DB::transaction(function () use (
                     $item,
                     $ref,
                     $phase,
                     $connection,
-                    $propStatus,
+                    $defaultStatus,
                     $typeAppartement,
                     $typeMagasin,
                     &$created,
@@ -142,7 +128,10 @@ class MaquetteApartmentImportService
                     $surfaceCad = isset($item['SURFACE_CAD']) && is_numeric($item['SURFACE_CAD']) ? (float) $item['SURFACE_CAD'] : null;
                     $building = trim((string) ($item['IMMEBLE'] ?? ''));
                     $appNum = trim((string) ($item['BIEN'] ?? $item['APP'] ?? ''));
-                    $floor = (int) ($item['ETAGE'] ?? $item['floor'] ?? 0);
+                    $rawFloor = $item['ETAGE'] ?? $item['floor'] ?? null;
+                    $floor = $rawFloor !== null && trim((string) $rawFloor) !== '' && is_numeric($rawFloor)
+                        ? (int) $rawFloor
+                        : null;
                     $rawType = strtoupper(trim((string) ($item['TYPE'] ?? $item['type'] ?? '')));
                     $t360 = trim((string) ($item['T360'] ?? ''));
                     $idGesimo = trim((string) ($item['ID_GESIMO'] ?? ''));
@@ -160,8 +149,8 @@ class MaquetteApartmentImportService
                     // Label / Title
                     $titlePrefix = ($rawType === 'MAG') ? 'Magasin' : 'Appartement';
                     $typeDetails = ! blank($rawType) && $rawType !== 'MAG' ? " ({$rawType}" : '';
-                    $floorDetails = $floor === 0 ? ' - RDC)' : ($typeDetails ? " - Étage {$floor})" : " (Étage {$floor})");
-                    $title = "{$titlePrefix} {$ref}".($typeDetails ? $floorDetails : ($floor === 0 ? ' (RDC)' : " (Étage {$floor})"));
+                    $floorDetails = $floor === null ? '' : ($floor === 0 ? ' - RDC)' : ($typeDetails ? " - Étage {$floor})" : " (Étage {$floor})"));
+                    $title = "{$titlePrefix} {$ref}".($typeDetails && $floor !== null ? $floorDetails : ($floor === null ? '' : ($floor === 0 ? ' (RDC)' : " (Étage {$floor})")));
 
                     // A Maquette reference is only authoritative within its own API connection.
                     $existing = Property::where('maquette_api_connection_id', $connection->id)
@@ -198,26 +187,13 @@ class MaquetteApartmentImportService
                             $updateData['has_3d'] = $has3d;
                         }
 
-                        // Update status if currently in an initial state
-                        $hasActiveTransaction = $existing->transactions()
-                            ->whereIn('status', [
-                                Transaction::STATUS_RESERVATION,
-                                Transaction::STATUS_CONTRAT_SIGNE,
-                                Transaction::STATUS_PAIEMENT,
-                                Transaction::STATUS_VENDU,
-                            ])->exists();
-                        if (! $hasActiveTransaction
-                            && ! in_array($existing->propertyStatus?->code, ['reserved', 'sold'], true)) {
-                            $updateData['property_status_id'] = $propStatus->id;
-                        }
-
                         $existing->update($updateData);
                         $updated++;
                     } else {
                         Property::create([
                             'phase_id' => $phase->id,
                             'property_type_id' => $propType->id,
-                            'property_status_id' => $propStatus->id,
+                            'property_status_id' => $defaultStatus?->id,
                             'reference' => $ref,
                             'maquette_reference' => $ref,
                             'maquette_api_connection_id' => $connection->id,

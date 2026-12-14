@@ -143,6 +143,21 @@ class PropertyAttributeMigrationRehearsalTest extends TestCase
         $migration->down();
     }
 
+    public function test_plan_flag_migration_refuses_rollback_when_null_values_exist(): void
+    {
+        DB::table('properties')->insert(['id' => 30, 'has_2d' => null, 'has_3d' => 1]);
+        $migration = require database_path('migrations/2026_12_12_000002_allow_null_plan_flags_on_properties_table.php');
+
+        try {
+            $migration->down();
+            $this->fail('Rollback must refuse to collapse NULL into false.');
+        } catch (\RuntimeException $exception) {
+            $this->assertStringContainsString('Cannot rollback has_2d', $exception->getMessage());
+        }
+
+        $this->assertNull(DB::table('properties')->where('id', 30)->value('has_2d'));
+    }
+
     private function runStabilizationMigrations(): void
     {
         (require database_path('migrations/2026_12_12_000001_add_is_public_to_property_attributes_table.php'))->up();

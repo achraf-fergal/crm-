@@ -9,6 +9,7 @@ use App\Models\PropertyAttributeValue;
 use App\Models\PropertyType;
 use App\Models\User;
 use App\Services\Chatbot\PublicPropertySearchService;
+use App\Services\PropertyAttributeLegacyBackfillService;
 use App\Services\PropertyAttributeRagRefreshDispatcher;
 use App\Services\PropertyAttributeValueService;
 use App\Support\PropertyCoreAttributeMap;
@@ -83,6 +84,90 @@ class PropertyAttributeValueTest extends TestCase
         $this->assertSame(9007199254740991, $service->normalizeValue($attribute, '9007199254740991'));
     }
 
+    public function test_legacy_select_values_are_suggested_and_reconciled_only_after_option_approval(): void
+    {
+        $property = Property::factory()->create([
+            'dynamic_fields' => ['Sea view' => '  Vue mer  '],
+        ]);
+        $attribute = $this->attribute('sea_view', 'select', [
+            'column_name' => 'Sea view',
+            'aliases' => ['Sea view'],
+        ]);
+        $backfill = app(PropertyAttributeLegacyBackfillService::class);
+
+        $this->assertSame(['Vue mer'], $backfill->suggestedSelectOptions($attribute));
+        $this->assertSame(0, PropertyAttributeValue::where('property_id', $property->id)->count());
+
+        $attribute->options()->create([
+            'option_value' => 'Vue mer', 'option_label' => 'Vue mer', 'is_active' => true,
+        ]);
+        $result = $backfill->reconcileSelect($attribute->fresh());
+
+        $this->assertSame(1, $result['migrated']);
+        $this->assertSame(0, $result['unresolved']);
+        $this->assertDatabaseHas('property_attribute_values', [
+            'property_id' => $property->id,
+            'attribute_key' => 'sea_view',
+            'value_text' => 'Vue mer',
+        ]);
+        $this->assertSame(['Sea view' => '  Vue mer  '], $property->fresh()->dynamic_fields);
+    }
+
+    public function test_invalid_and_conflicting_legacy_select_values_remain_in_json(): void
+    {
+        $conflicting = Property::factory()->create([
+            'dynamic_fields' => ['Sea view' => 'Vue mer', 'Vue mer' => 'Montagne'],
+        ]);
+        $invalid = Property::factory()->create(['dynamic_fields' => ['Sea view' => 'Unlisted']]);
+        $attribute = $this->attribute('sea_view_conflict', 'select', [
+            'column_name' => 'Sea view',
+            'aliases' => ['Sea view', 'Vue mer'],
+        ]);
+        $attribute->options()->createMany([
+            ['option_value' => 'Vue mer', 'option_label' => 'Vue mer', 'is_active' => true],
+            ['option_value' => 'Montagne', 'option_label' => 'Montagne', 'is_active' => true],
+        ]);
+
+        $result = app(PropertyAttributeLegacyBackfillService::class)->reconcileSelect($attribute->fresh());
+
+        $this->assertSame(2, $result['unresolved']);
+        $this->assertDatabaseMissing('property_attribute_values', ['attribute_key' => 'sea_view_conflict']);
+        $this->assertSame(['Sea view' => 'Vue mer', 'Vue mer' => 'Montagne'], $conflicting->fresh()->dynamic_fields);
+        $this->assertSame(['Sea view' => 'Unlisted'], $invalid->fresh()->dynamic_fields);
+    }
+
+    public function test_select_with_unreconciled_legacy_values_stays_private_after_admin_approval(): void
+    {
+        $administrator = User::factory()->create(['status' => true]);
+        $administrator->assignRole(Role::firstOrCreate(['name' => 'Administrateur', 'guard_name' => 'web']));
+        $property = Property::factory()->create(['dynamic_fields' => ['Sea view' => 'Unreviewed']]);
+        $attribute = PropertyAttribute::create([
+            'column_key' => 'sea_view_gate', 'column_name' => 'Sea view', 'aliases' => ['Sea view'],
+            'data_type' => 'select', 'status' => 'pending_review', 'is_active' => false,
+            'is_public' => false, 'is_filterable' => false, 'is_semantic' => false, 'is_chatbot_visible' => false,
+        ]);
+
+        $this->actingAs($administrator)->patch(route('property-attributes.approve', $attribute), [
+            'column_name' => 'Sea view',
+            'description' => 'View category.',
+            'data_type' => 'select',
+            'aliases_text' => 'Sea view',
+            'options_text' => 'Vue mer',
+            'is_public' => '1',
+            'is_filterable' => '1',
+            'is_semantic' => '1',
+            'is_chatbot_visible' => '1',
+        ])->assertRedirect(route('property-attributes.index'))
+            ->assertSessionHas('warning');
+
+        $attribute->refresh();
+        $this->assertFalse($attribute->is_public);
+        $this->assertFalse($attribute->is_filterable);
+        $this->assertFalse($attribute->is_semantic);
+        $this->assertFalse($attribute->is_chatbot_visible);
+        $this->assertSame(['Sea view' => 'Unreviewed'], $property->fresh()->dynamic_fields);
+    }
+
     public function test_shared_typed_normalization_preserves_boolean_null_integer_decimal_select_and_text_values(): void
     {
         $service = app(PropertyAttributeValueService::class);
@@ -110,6 +195,9 @@ class PropertyAttributeValueTest extends TestCase
         $select = $this->attribute('contract_select', 'select');
         $select->options()->create(['option_value' => 'approved-option', 'option_label' => 'Approved', 'is_active' => true]);
         $this->assertSame('approved-option', $service->normalizeValue($select, 'approved-option'));
+        $this->assertSame('approved-option', $service->normalizeValue($select, '  approved-option  '));
+        $text = $this->attribute('contract_text', 'text');
+        $this->assertSame('vue mer', $service->normalizeValue($text, '  vue mer  '));
         $this->expectException(ValidationException::class);
         $service->normalizeValue($select, 'unapproved-option');
     }
@@ -350,6 +438,51 @@ class PropertyAttributeValueTest extends TestCase
             ->assertRedirect(route('property-attributes.index'));
         $this->assertSame('disabled', $attribute->fresh()->status);
         $this->assertFalse($attribute->fresh()->is_active);
+    }
+
+    public function test_administrator_can_create_a_private_dynamic_attribute_definition(): void
+    {
+        $administrator = User::factory()->create(['status' => true]);
+        $administrator->assignRole(Role::firstOrCreate(['name' => 'Administrateur', 'guard_name' => 'web']));
+
+        $this->actingAs($administrator)->post(route('property-attributes.store'), [
+            'column_key' => 'garden_view',
+            'column_name' => 'Garden view',
+            'description' => 'Whether the property overlooks a garden.',
+            'data_type' => 'text',
+            'aliases_text' => 'Vue jardin',
+            'unit' => null,
+        ])->assertRedirect(route('property-attributes.index'));
+
+        $attribute = PropertyAttribute::where('column_key', 'garden_view')->firstOrFail();
+        $this->assertSame('approved', $attribute->status);
+        $this->assertTrue($attribute->is_active);
+        $this->assertFalse($attribute->is_public);
+        $this->assertFalse($attribute->is_filterable);
+        $this->assertFalse($attribute->is_semantic);
+        $this->assertFalse($attribute->is_chatbot_visible);
+    }
+
+    public function test_administrator_cannot_create_an_attribute_with_a_duplicate_alias(): void
+    {
+        $administrator = User::factory()->create(['status' => true]);
+        $administrator->assignRole(Role::firstOrCreate(['name' => 'Administrateur', 'guard_name' => 'web']));
+        $this->attribute('existing_garden', 'text', [
+            'column_name' => 'Garden outlook',
+            'aliases' => ['Vue jardin'],
+        ]);
+
+        $this->actingAs($administrator)->from(route('property-attributes.index'))
+            ->post(route('property-attributes.store'), [
+                'column_key' => 'garden_view',
+                'column_name' => 'Garden view',
+                'description' => 'A different field.',
+                'data_type' => 'text',
+                'aliases_text' => 'Vue jardin',
+            ])->assertRedirect(route('property-attributes.index'))
+            ->assertSessionHasErrors('aliases_text');
+
+        $this->assertDatabaseMissing('property_attributes', ['column_key' => 'garden_view']);
     }
 
     private function attribute(string $key, string $type, array $overrides = []): PropertyAttribute
