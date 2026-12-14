@@ -1,6 +1,6 @@
 <?php
 
-namespace Tests\Fixtures;
+namespace Tests\Fixtures\Chatbot;
 
 use App\Models\Phase;
 use App\Models\Project;
@@ -12,7 +12,7 @@ use App\Services\PropertyAttributeValueService;
 use Illuminate\Support\Facades\Queue;
 
 /** Populates an isolated in-memory SQLite database for Golden Dataset tests. */
-class GoldenDatasetSqliteFixture
+class GoldenDatasetFixtureSeeder
 {
     /** @return array{project: Project, phase: Phase, secondary_project: Project, secondary_phase: Phase, properties: array<int, Property>} */
     public static function seed(): array

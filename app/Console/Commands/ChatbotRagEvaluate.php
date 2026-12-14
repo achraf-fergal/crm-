@@ -22,7 +22,7 @@ class ChatbotRagEvaluate extends Command
 {
     protected $signature = 'chatbot:rag:evaluate
         {--vectors= : JSON file containing precomputed query/document vectors}
-        {--dataset=dataset-v1.json : Versioned dataset filename, or golden-v1 for JSONL}
+        {--dataset=dataset-v1.json : Versioned dataset filename, or golden-v2 for JSONL}
         {--top-k=5 : Retrieval cutoff for Golden JSONL evaluation}
         {--json : Print the Golden evaluation report as JSON}
         {--output= : Simple .json filename only; no directory path is allowed}';
@@ -31,7 +31,7 @@ class ChatbotRagEvaluate extends Command
 
     public function handle(SemanticRetrievalEvaluator $evaluator): int
     {
-        if ($this->option('dataset') === 'golden-v1') {
+        if ($this->option('dataset') === 'golden-v2') {
             return $this->handleGoldenDataset(
                 app(GoldenDatasetMetrics::class),
                 app(PublicKnowledgeDocumentBuilder::class),
@@ -283,8 +283,8 @@ class ChatbotRagEvaluate extends Command
             }
 
             $directory = base_path('docs/chatbot/rag-evaluation');
-            $datasetPath = $directory.DIRECTORY_SEPARATOR.'golden-v1.jsonl';
-            $fixturePath = $directory.DIRECTORY_SEPARATOR.'golden-v1-fixture.json';
+            $datasetPath = $directory.DIRECTORY_SEPARATOR.'golden-v2.jsonl';
+            $fixturePath = $directory.DIRECTORY_SEPARATOR.'golden-v2-fixture.json';
             $datasetJsonl = File::get($datasetPath);
             $fixtureJson = File::get($fixturePath);
             $records = [];
@@ -311,7 +311,7 @@ class ChatbotRagEvaluate extends Command
             foreach ($records as $record) {
                 $id = $record['question_id'];
                 $criteria = $record['expected_sql_criteria'];
-                $references = [];
+                $references = ['property' => [], 'project' => [], 'phase' => []];
                 $sqlHasResults = false;
                 if (is_array($criteria) && $criteria !== []) {
                     $results = match ($record['expected_intent']) {
@@ -321,12 +321,18 @@ class ChatbotRagEvaluate extends Command
                         default => throw new InvalidArgumentException("Question {$id} routes SQL with an unsupported intent."),
                     };
                     $sqlHasResults = $results !== [];
-                    if (in_array($record['expected_intent'], ['property_lookup', 'property_search'], true)) {
-                        $references = array_values(array_filter(array_map(
+                    $entity = match ($record['expected_intent']) {
+                        'property_lookup', 'property_search' => 'property',
+                        'project_lookup', 'project_search' => 'project',
+                        'phase_lookup', 'phase_search' => 'phase',
+                        default => null,
+                    };
+                    if ($entity !== null) {
+                        $references[$entity] = array_values(array_filter(array_map(
                             static fn (array $row): ?string => is_string($row['reference'] ?? null) ? $row['reference'] : null,
                             $results,
                         )));
-                        sort($references, SORT_STRING);
+                        sort($references[$entity], SORT_STRING);
                     }
                 }
 
@@ -336,7 +342,9 @@ class ChatbotRagEvaluate extends Command
                 $eligible = array_slice($eligible, 0, $k);
                 $outcomes[$id] = [
                     'document_keys' => array_column($eligible, 'document_key'),
-                    'property_references' => $references,
+                    'property_references' => $references['property'],
+                    'project_references' => $references['project'],
+                    'phase_references' => $references['phase'],
                     'sql_has_results' => $sqlHasResults,
                 ];
             }
@@ -352,20 +360,32 @@ class ChatbotRagEvaluate extends Command
                 hash_file('sha256', app_path('Services/Chatbot/RagEvaluation/GoldenDatasetMetrics.php')),
             ], JSON_THROW_ON_ERROR));
             $report = [
-                'report_schema_version' => 'crm-mk-immo-rag-evaluation-v1',
-                'dataset' => 'golden-v1',
+                'report_schema_version' => 'crm-mk-immo-rag-evaluation-v2',
+                'dataset' => 'golden-v2',
+                'schema_revision' => 'crm-mk-immo-golden-v2',
                 'dataset_revision' => hash('sha256', $datasetJsonl),
+                'dataset_sha256' => hash('sha256', $datasetJsonl),
                 'sqlite_fixture_revision' => $fixture['sqlite_fixture_revision'],
                 'rag_fixture_revision' => $fixture['rag_fixture_revision'],
                 'app_commit' => $commit->isSuccessful() ? trim($commit->getOutput()) : null,
                 'app_worktree_clean' => $gitStatus->isSuccessful() && trim($gitStatus->getOutput()) === '',
                 'evaluation_source_sha256' => $evaluationSourceSha256,
                 'k' => $k,
-                'evaluation_scope' => 'Deterministic SQL result/eligibility and fixture RAG ranking only; no generated chatbot response is evaluated.',
-                'metadata_only_fields' => ['user_question', 'expected_refusal_or_abstention', 'expected_facts_that_may_be_stated', 'equivalence_group'],
+                'top_k' => $k,
+                'case_ids' => $questionIds,
+                'evaluation_scope' => 'SQL search result sets and offline fixture candidate revalidation/ranking only; actual Supabase retrieval and Gemini generation are not measured.',
+                'retrieval_measurements' => [
+                    'sql_search_evaluation' => true,
+                    'fixture_candidate_revalidation' => true,
+                    'offline_precomputed_vector_ranking' => false,
+                    'actual_supabase_retrieval' => false,
+                    'gemini_generation' => false,
+                ],
+                'metadata_only_fields' => ['user_question', 'answerable', 'expected_refusal_or_abstention', 'expected_facts_that_may_be_stated', 'equivalence_group'],
                 'actual_chatbot_response_evaluation' => false,
                 'retrieval_convention' => 'Binary relevance; empty relevance excluded from ranking metrics; missing positions through K are non-relevant.',
-                'sql_convention' => 'SQL outcome presence uses the selected service result count; exact property-reference correctness is reported separately as case-sensitive set equality.',
+                'sql_convention' => 'SQL outcome presence uses the selected service result count; exact property, project, and phase reference correctness are separate case-sensitive set comparisons.',
+                'evidence_convention' => 'Evidence availability means at least one eligible current SQLite public document survived fixture ranking revalidation; SQL result presence is recorded separately and does not imply answerability.',
                 'fixture_sha256' => hash('sha256', $fixtureJson),
                 'sqlite_public_document_snapshot_sha256' => hash('sha256', json_encode($actualDocuments, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)),
                 'evaluated_at' => now()->toIso8601String(),
@@ -373,7 +393,7 @@ class ChatbotRagEvaluate extends Command
             ];
             $report['baseline'] = $this->compareGoldenBaseline($report);
 
-            $filename = $this->option('output') ?: now()->format('Ymd-His-u').'-golden-v1.json';
+            $filename = $this->option('output') ?: now()->format('Ymd-His-u').'-golden-v2.json';
             if (! is_string($filename) || ! preg_match('/\A[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.json\z/', $filename) || str_contains($filename, '..')) {
                 throw new InvalidArgumentException('Output must be a simple .json filename without path segments.');
             }
@@ -401,7 +421,8 @@ class ChatbotRagEvaluate extends Command
                 $this->line('Regressed cases: '.($report['baseline']['regressed_case_ids'] === [] ? 'none' : implode(', ', $report['baseline']['regressed_case_ids'])));
             }
 
-            return ($report['baseline']['status'] === 'COMPARED' && ! ($report['baseline']['passed'] ?? false))
+            return in_array($report['baseline']['acceptance'], ['NO_GO', 'STALE_BASELINE', 'INVALID_COMPARISON'], true)
+                || ($report['baseline']['status'] === 'COMPARED' && ! ($report['baseline']['passed'] ?? false))
                 ? self::FAILURE
                 : self::SUCCESS;
         } catch (JsonException|InvalidArgumentException $exception) {
@@ -450,13 +471,15 @@ class ChatbotRagEvaluate extends Command
 
     private function validateGoldenRecord(array $record, int $line): void
     {
-        $required = ['schema_version', 'question_id', 'language', 'user_question', 'expected_intent', 'expected_sql_criteria', 'expected_relevant_crm_document_keys', 'expected_property_references', 'answerable', 'expected_refusal_or_abstention', 'expected_facts_that_may_be_stated'];
-        if (array_diff($required, array_keys($record)) !== [] || ($record['schema_version'] ?? null) !== 'crm-mk-immo-golden-v1'
+        $required = ['schema_version', 'question_id', 'language', 'user_question', 'expected_intent', 'expected_sql_criteria', 'expected_relevant_crm_document_keys', 'expected_property_references', 'expected_project_references', 'expected_phase_references', 'answerable', 'expected_refusal_or_abstention', 'expected_facts_that_may_be_stated'];
+        if (array_diff($required, array_keys($record)) !== [] || ($record['schema_version'] ?? null) !== 'crm-mk-immo-golden-v2'
             || ! is_string($record['question_id'] ?? null) || ! is_string($record['user_question'] ?? null)
             || ! in_array($record['language'] ?? null, ['ar', 'darija', 'fr', 'en'], true)
             || ! is_bool($record['answerable'] ?? null)
             || ! is_array($record['expected_relevant_crm_document_keys'] ?? null)
             || ! is_array($record['expected_property_references'] ?? null)
+            || ! is_array($record['expected_project_references'] ?? null)
+            || ! is_array($record['expected_phase_references'] ?? null)
             || ! is_array($record['expected_facts_that_may_be_stated'] ?? null)
             || (! is_null($record['expected_sql_criteria']) && ! is_array($record['expected_sql_criteria']))) {
             throw new InvalidArgumentException("Golden dataset line {$line} is missing required fields or has an invalid type.");
@@ -475,23 +498,33 @@ class ChatbotRagEvaluate extends Command
         try {
             $baseline = json_decode(File::get($baselinePath), true, flags: JSON_THROW_ON_ERROR);
         } catch (JsonException) {
-            return ['status' => 'NO_BASELINE', 'acceptance' => 'NO_BASELINE', 'regressed_case_ids' => [], 'regressed_metrics' => []];
+            return ['status' => 'NO_GO', 'acceptance' => 'NO_GO', 'regressed_case_ids' => [], 'regressed_metrics' => []];
         }
-        if (! is_array($baseline) || ($baseline['reviewed'] ?? false) !== true
+        if (! is_array($baseline)) {
+            return ['status' => 'NO_GO', 'acceptance' => 'NO_GO', 'regressed_case_ids' => [], 'regressed_metrics' => []];
+        }
+        if (($baseline['baseline_kind'] ?? null) === 'minimum-regression-bootstrap'
+            || str_contains((string) ($baseline['revision'] ?? ''), 'sanitized-empty-sqlite-bootstrap')
+            || ($baseline['reviewed'] ?? false) !== true
             || ! is_string($baseline['revision'] ?? null) || trim($baseline['revision']) === ''
-            || ! is_string($baseline['review'] ?? null) || trim($baseline['review']) === ''
-            || ($baseline['dataset_revision'] ?? null) !== $report['dataset_revision']
+            || ! is_string($baseline['review'] ?? null) || trim($baseline['review']) === '') {
+            return ['status' => 'NO_GO', 'acceptance' => 'NO_GO', 'regressed_case_ids' => [], 'regressed_metrics' => []];
+        }
+        if (($baseline['schema_revision'] ?? null) !== $report['schema_revision']
+            || ($baseline['dataset_sha256'] ?? $baseline['dataset_revision'] ?? null) !== $report['dataset_sha256']
+            || ($baseline['fixture_sha256'] ?? null) !== $report['fixture_sha256']
             || ($baseline['sqlite_fixture_revision'] ?? null) !== $report['sqlite_fixture_revision']
             || ($baseline['rag_fixture_revision'] ?? null) !== $report['rag_fixture_revision']
-            || ($baseline['k'] ?? null) !== $report['k']
-            || ($baseline['sqlite_public_document_snapshot_sha256'] ?? null) !== $report['sqlite_public_document_snapshot_sha256']
+            || ($baseline['sqlite_public_document_snapshot_sha256'] ?? null) !== $report['sqlite_public_document_snapshot_sha256']) {
+            return ['status' => 'STALE_BASELINE', 'acceptance' => 'STALE_BASELINE', 'reviewed_baseline_revision' => $baseline['revision'], 'regressed_case_ids' => [], 'regressed_metrics' => []];
+        }
+        if (($baseline['top_k'] ?? $baseline['k'] ?? null) !== $report['top_k']) {
+            return ['status' => 'INVALID_COMPARISON', 'acceptance' => 'INVALID_COMPARISON', 'reviewed_baseline_revision' => $baseline['revision'], 'regressed_case_ids' => [], 'regressed_metrics' => []];
+        }
+        if (! is_array($baseline['case_ids'] ?? null) || $baseline['case_ids'] !== $report['case_ids']
             || ! is_array($baseline['cases'] ?? null) || array_is_list($baseline['cases'])
             || ! is_array($baseline['metrics'] ?? null) || array_is_list($baseline['metrics'])) {
-            return ['status' => 'NO_BASELINE', 'acceptance' => 'NO_BASELINE', 'regressed_case_ids' => [], 'regressed_metrics' => []];
-        }
-        if (array_diff_key($report['cases'], $baseline['cases']) !== []
-            || array_diff_key($baseline['cases'], $report['cases']) !== []) {
-            return ['status' => 'NO_BASELINE', 'acceptance' => 'NO_BASELINE', 'regressed_case_ids' => [], 'regressed_metrics' => []];
+            return ['status' => 'INVALID_COMPARISON', 'acceptance' => 'INVALID_COMPARISON', 'reviewed_baseline_revision' => $baseline['revision'], 'regressed_case_ids' => [], 'regressed_metrics' => []];
         }
         $regressedCases = [];
         foreach ($report['cases'] as $id => $case) {
@@ -508,14 +541,10 @@ class ChatbotRagEvaluate extends Command
                     break;
                 }
             }
-            foreach (['sql_exact', 'correct_abstention', 'sql_has_results'] as $check) {
+            foreach (['sql_exact', 'sql_has_results', 'evidence_available'] as $check) {
                 if (($old[$check] ?? null) === true && ($case[$check] ?? null) !== true) {
                     $regressedCases[] = $id;
                 }
-            }
-            if (($old['answerable'] ?? false) === true && ($old['abstained'] ?? false) === false
-                && ($case['abstained'] ?? false) === true) {
-                $regressedCases[] = $id;
             }
         }
         $regressedCases = array_values(array_unique($regressedCases));
@@ -523,9 +552,7 @@ class ChatbotRagEvaluate extends Command
         $regressedMetrics = [];
         foreach ($baseline['metrics'] as $metric => $value) {
             $actualValue = $report['metrics'][$metric] ?? null;
-            $regressed = $metric === 'false_abstention_rate'
-                ? is_numeric($value) && is_numeric($actualValue) && (float) $actualValue > (float) $value + 1.0e-9
-                : is_numeric($value) && is_numeric($actualValue) && (float) $actualValue + 1.0e-9 < (float) $value;
+            $regressed = is_numeric($value) && is_numeric($actualValue) && (float) $actualValue + 1.0e-9 < (float) $value;
             if ($regressed) {
                 $regressedMetrics[] = $metric;
             }
@@ -533,8 +560,8 @@ class ChatbotRagEvaluate extends Command
 
         return [
             'status' => 'COMPARED',
-            'acceptance' => 'COMPARED',
-            'baseline_revision' => $baseline['revision'],
+            'acceptance' => $regressedCases === [] && $regressedMetrics === [] ? 'GO' : 'NO_GO',
+            'reviewed_baseline_revision' => $baseline['revision'],
             'regressed_case_ids' => $regressedCases,
             'regressed_metrics' => $regressedMetrics,
             'passed' => $regressedCases === [] && $regressedMetrics === [],

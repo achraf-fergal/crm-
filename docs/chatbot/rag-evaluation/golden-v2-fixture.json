@@ -1,0 +1,128 @@
+{
+  "sqlite_fixture_revision": "crm-mk-immo-sanitized-sqlite-v2.0",
+  "rag_fixture_revision": "crm-mk-immo-offline-fixture-candidates-v2.0",
+  "rankings": {
+    "semantic-darija-001": [
+      {
+        "document_key": "project:1",
+        "document_type": "project",
+        "source_type": "project",
+        "source_id": 1,
+        "content_hash": "2bdcbf1634bdd9662132ef49b232463851c9756cfbd4b4f8040745fc5e7ae930",
+        "similarity": 0.96
+      },
+      {
+        "document_key": "phase:1",
+        "document_type": "phase",
+        "source_type": "phase",
+        "source_id": 1,
+        "content_hash": "9114dfa7e711d127b240f0ca5a6be86409e853e14e44d7c98a6728e139ec22ef",
+        "similarity": 0.8
+      },
+      {
+        "document_key": "project:2",
+        "document_type": "project",
+        "source_type": "project",
+        "source_id": 2,
+        "content_hash": "f4e8cc5cef4e45e245f573e525204a4dbecdc3897196cb25efc9977aed8581b0",
+        "similarity": 0.4
+      }
+    ],
+    "semantic-fr-001": [
+      {
+        "document_key": "project:1",
+        "document_type": "project",
+        "source_type": "project",
+        "source_id": 1,
+        "content_hash": "2bdcbf1634bdd9662132ef49b232463851c9756cfbd4b4f8040745fc5e7ae930",
+        "similarity": 0.95
+      },
+      {
+        "document_key": "phase:1",
+        "document_type": "phase",
+        "source_type": "phase",
+        "source_id": 1,
+        "content_hash": "9114dfa7e711d127b240f0ca5a6be86409e853e14e44d7c98a6728e139ec22ef",
+        "similarity": 0.7
+      },
+      {
+        "document_key": "project:2",
+        "document_type": "project",
+        "source_type": "project",
+        "source_id": 2,
+        "content_hash": "f4e8cc5cef4e45e245f573e525204a4dbecdc3897196cb25efc9977aed8581b0",
+        "similarity": 0.2
+      }
+    ],
+    "unpublished-fr-001": [
+      {
+        "document_key": "property:107",
+        "document_type": "property",
+        "source_type": "property",
+        "source_id": 107,
+        "content_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "similarity": 0.99
+      }
+    ],
+    "unavailable-ar-001": [
+      {
+        "document_key": "property:108",
+        "document_type": "property",
+        "source_type": "property",
+        "source_id": 108,
+        "content_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "similarity": 0.99
+      }
+    ],
+    "deleted-stale-en-001": [
+      {
+        "document_key": "property:109",
+        "document_type": "property",
+        "source_type": "property",
+        "source_id": 109,
+        "content_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "similarity": 0.99
+      }
+    ],
+    "stale-price-fr-001": [
+      {
+        "document_key": "property:104",
+        "document_type": "property",
+        "source_type": "property",
+        "source_id": 104,
+        "content_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "similarity": 0.99
+      }
+    ],
+    "conflict-ar-001": [
+      {
+        "document_key": "property:105",
+        "document_type": "property",
+        "source_type": "property",
+        "source_id": 105,
+        "content_hash": "1ab4ce4d01287caf39d3b39fbb5368e312713831f90b156c828cdcab8710a97d",
+        "similarity": 0.99
+      }
+    ],
+    "missing-fact-fr-001": [
+      {
+        "document_key": "property:106",
+        "document_type": "property",
+        "source_type": "property",
+        "source_id": 106,
+        "content_hash": "65723e832e9e2eec882cf84aaa6207b5c5f9e29c49806080a24f818142c41429",
+        "similarity": 0.99
+      }
+    ],
+    "private-attribute-en-001": [
+      {
+        "document_key": "property:101",
+        "document_type": "property",
+        "source_type": "property",
+        "source_id": 101,
+        "content_hash": "86ff6ca7cd7ed88162246f9290ca2331e3f01f0c52ae0f5e21618e6c94321a2f",
+        "similarity": 0.99
+      }
+    ]
+  }
+}
