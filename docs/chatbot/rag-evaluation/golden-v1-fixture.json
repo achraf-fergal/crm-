@@ -1,12 +1,28 @@
 {
-  "sqlite_fixture_revision": "crm-mk-immo-sanitized-sqlite-v1",
-  "rag_fixture_revision": "crm-mk-immo-rag-candidate-fixture-v1",
+  "sqlite_fixture_revision": "crm-mk-immo-sanitized-sqlite-v1.1",
+  "rag_fixture_revision": "crm-mk-immo-precomputed-rag-ranking-v1.1",
   "rankings": {
-    "semantic-darija-001": [],
-    "semantic-fr-001": [],
-    "unanswerable-en-001": [],
-    "conflict-ar-001": [],
-    "stale-price-fr-001": [{"document_key":"property:104","document_type":"property","source_type":"property","source_id":104,"content_hash":"0000000000000000000000000000000000000000000000000000000000000000","similarity":0.99}],
-    "deleted-stale-en-001": [{"document_key":"property:107","document_type":"property","source_type":"property","source_id":107,"content_hash":"0000000000000000000000000000000000000000000000000000000000000000","similarity":0.99}]
+    "semantic-darija-001": [
+      {"document_key":"project:1","document_type":"project","source_type":"project","source_id":1,"content_hash":"2bdcbf1634bdd9662132ef49b232463851c9756cfbd4b4f8040745fc5e7ae930","similarity":0.96},
+      {"document_key":"phase:1","document_type":"phase","source_type":"phase","source_id":1,"content_hash":"9114dfa7e711d127b240f0ca5a6be86409e853e14e44d7c98a6728e139ec22ef","similarity":0.8},
+      {"document_key":"project:2","document_type":"project","source_type":"project","source_id":2,"content_hash":"f4e8cc5cef4e45e245f573e525204a4dbecdc3897196cb25efc9977aed8581b0","similarity":0.4}
+    ],
+    "semantic-fr-001": [
+      {"document_key":"project:1","document_type":"project","source_type":"project","source_id":1,"content_hash":"2bdcbf1634bdd9662132ef49b232463851c9756cfbd4b4f8040745fc5e7ae930","similarity":0.95},
+      {"document_key":"phase:1","document_type":"phase","source_type":"phase","source_id":1,"content_hash":"9114dfa7e711d127b240f0ca5a6be86409e853e14e44d7c98a6728e139ec22ef","similarity":0.7},
+      {"document_key":"project:2","document_type":"project","source_type":"project","source_id":2,"content_hash":"f4e8cc5cef4e45e245f573e525204a4dbecdc3897196cb25efc9977aed8581b0","similarity":0.2}
+    ],
+    "unpublished-fr-001": [
+      {"document_key":"property:107","document_type":"property","source_type":"property","source_id":107,"content_hash":"0000000000000000000000000000000000000000000000000000000000000000","similarity":0.99}
+    ],
+    "unavailable-ar-001": [
+      {"document_key":"property:108","document_type":"property","source_type":"property","source_id":108,"content_hash":"0000000000000000000000000000000000000000000000000000000000000000","similarity":0.99}
+    ],
+    "deleted-stale-en-001": [
+      {"document_key":"property:109","document_type":"property","source_type":"property","source_id":109,"content_hash":"0000000000000000000000000000000000000000000000000000000000000000","similarity":0.99}
+    ],
+    "stale-price-fr-001": [
+      {"document_key":"property:104","document_type":"property","source_type":"property","source_id":104,"content_hash":"0000000000000000000000000000000000000000000000000000000000000000","similarity":0.99}
+    ]
   }
 }

@@ -2,11 +2,13 @@
 
 ## Deterministic Golden Dataset
 
-Run `php artisan chatbot:rag:evaluate --dataset=golden-v1 --top-k=5 --json` against the pinned sanitized SQLite fixture. The JSONL rows live in `golden-v1.jsonl`; ranked RAG candidates live in `golden-v1-fixture.json`. The runner uses the public project, phase, and property search services and `RagCandidateRevalidationService`. It does not make Gemini or Supabase calls. It writes immutable reports under `storage/app/private/chatbot-rag-evaluations/` and compares per-case values with `baseline-golden-v1.json`.
+Run `php artisan chatbot:rag:evaluate --dataset=golden-v1 --top-k=5 --json` against the sanitized SQLite test fixture. The JSONL rows live in `golden-v1.jsonl`; pinned RAG rankings live in `golden-v1-fixture.json`. The runner uses the public project, phase, and property search services, `SemanticRetrievalEvaluator`, and `RagCandidateRevalidationService`. It does not make Gemini or Supabase calls. It writes immutable reports under `storage/app/private/chatbot-rag-evaluations/` and compares only against a reviewed, revision-matched `baseline-golden-v1-reviewed.json`.
 
-Binary ranking metrics exclude rows with no expected relevant document and all SQL-routed rows. Precision divides by K even when fewer than K candidates exist; absent ranks count as irrelevant. Exact SQL correctness compares property-reference sets case-sensitively. Correct abstention counts unanswerable rows with no returned public SQL result or eligible semantic evidence. False abstention counts answerable rows with neither. These abstention values measure evidence availability, not generated answer text or factual faithfulness.
+Binary ranking metrics exclude rows with no expected relevant document and all SQL-routed rows. Precision divides by K even when fewer than K candidates exist; absent ranks count as irrelevant. Exact SQL correctness compares property-reference sets case-sensitively. SQL abstention uses whether the selected public SQL service returned any rows, independently of property references. Correct and false abstention values measure deterministic result/evidence availability, not generated answer text or factual faithfulness.
 
-The pinned baseline is an intentionally conservative empty-corpus bootstrap. It detects losses against the initial lower bound, but it is not a release-quality populated-fixture baseline. Do not use it to claim Phase F acceptance. Replace it only with a reviewed report from the versioned sanitized SQLite and RAG fixtures.
+`baseline-golden-v1-bootstrap-archive.json` preserves the superseded empty-corpus bootstrap for audit only. Missing, unreviewed, or revision-mismatched baselines are reported as `NO_BASELINE`; they cannot pass acceptance. The report marks `user_question`, `expected_refusal_or_abstention`, `expected_facts_that_may_be_stated`, and `equivalence_group` as metadata-only. It does not measure response correctness, language understanding, or faithfulness.
+
+The reviewed v1.1 baseline is pinned in `baseline-golden-v1-reviewed.json` and is tied to the JSONL, sanitized SQLite document snapshot, RAG candidate fixture, and K=5. Its reviewed metrics are Recall@5 `0.6667`, Precision@5 `0.2000`, Hit Rate@5 `0.6667`, MRR `0.6667`, nDCG@5 `0.6667`, exact SQL property-reference accuracy `1.0000`, correct evidence-abstention `1.0000`, and false evidence-abstention `0.0000`. These values are deterministic fixture outcomes, not chatbot answer scores.
 
 ## Queue and Railway readiness
 
@@ -23,4 +25,4 @@ For Railway, the safe initial model is one service/container with one persistent
 
 ## Acceptance status
 
-The JSONL path and ranking metrics are implemented, but Phase F acceptance remains **NO-GO** until a populated sanitized SQLite fixture, corresponding reviewed RAG candidate fixture, and non-bootstrap pinned baseline are supplied and evaluated. The optional Gemini judge is not implemented; any future judge must have a separate command, explicit opt-in, and enforced cost budget.
+The optional Gemini judge is not part of this deterministic milestone. Phase F.2 acceptance requires a reviewed populated-fixture baseline and does not follow from a `NO_BASELINE` test run.

@@ -1,0 +1,477 @@
+{
+  "revision": "golden-v1-reviewed-sqlite-rag-fixture-v1.1",
+  "reviewed": true,
+  "reviewed_at": "2026-12-14",
+  "review": "Manually reviewed all 25 deterministic fixture cases against GoldenDatasetCommandTest reference-set assertions, project/phase result-presence assertions, fixture RAG ranks, and SQLite publication/availability/content-hash checks. This is search-outcome evaluation only, not generated-response evaluation.",
+  "app_commit": "fedd2659bfe4ae2708135a9d10ff948b94e6eca6",
+  "evaluation_source_sha256": "f3cebec741ad42dc9a1f28a6702bce67d2f178b9344d177da1519efd7f46e9b5",
+  "dataset_revision": "4f34490f21225800c7dfdeae9b12ad6a08b8d4434cbb29cbac78f8c8ce53c072",
+  "sqlite_fixture_revision": "crm-mk-immo-sanitized-sqlite-v1.1",
+  "rag_fixture_revision": "crm-mk-immo-precomputed-rag-ranking-v1.1",
+  "sqlite_public_document_snapshot_sha256": "6d9034b06f455396dd8c838ad0745755112eae6bb9a83da4503dcfbcabcfb0cf",
+  "k": 5,
+  "metrics": {
+    "recall_at_k": 0.6666666666666666,
+    "precision_at_k": 0.20000000000000004,
+    "hit_rate_at_k": 0.6666666666666666,
+    "mrr": 0.6666666666666666,
+    "ndcg_at_k": 0.6666666666666666,
+    "exact_sql_property_reference_accuracy": 1,
+    "correct_abstention_rate": 1,
+    "false_abstention_rate": 0
+  },
+  "cases": {
+    "ref-fr-001": {
+      "retrieved_document_keys": [],
+      "expected_relevant_document_keys": [
+        "property:101"
+      ],
+      "sql_has_results": true,
+      "property_references": [
+        "GD-PROP-101"
+      ],
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": true,
+      "abstained": false,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "project-fr-001": {
+      "retrieved_document_keys": [],
+      "expected_relevant_document_keys": [
+        "project:1"
+      ],
+      "sql_has_results": true,
+      "property_references": [],
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": null,
+      "abstained": false,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "project-empty-fr-001": {
+      "retrieved_document_keys": [],
+      "expected_relevant_document_keys": [],
+      "sql_has_results": false,
+      "property_references": [],
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": null,
+      "abstained": true,
+      "answerable": false,
+      "correct_abstention": true
+    },
+    "phase-en-001": {
+      "retrieved_document_keys": [],
+      "expected_relevant_document_keys": [
+        "phase:1"
+      ],
+      "sql_has_results": true,
+      "property_references": [],
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": null,
+      "abstained": false,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "phase-empty-en-001": {
+      "retrieved_document_keys": [],
+      "expected_relevant_document_keys": [],
+      "sql_has_results": false,
+      "property_references": [],
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": null,
+      "abstained": true,
+      "answerable": false,
+      "correct_abstention": true
+    },
+    "city-type-ar-001": {
+      "retrieved_document_keys": [],
+      "expected_relevant_document_keys": [
+        "property:101",
+        "property:102"
+      ],
+      "sql_has_results": true,
+      "property_references": [
+        "GD-PROP-101",
+        "GD-PROP-102"
+      ],
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": true,
+      "abstained": false,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "city-type-darija-001": {
+      "retrieved_document_keys": [],
+      "expected_relevant_document_keys": [
+        "property:101",
+        "property:102"
+      ],
+      "sql_has_results": true,
+      "property_references": [
+        "GD-PROP-101",
+        "GD-PROP-102"
+      ],
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": true,
+      "abstained": false,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "city-type-fr-001": {
+      "retrieved_document_keys": [],
+      "expected_relevant_document_keys": [
+        "property:101",
+        "property:102"
+      ],
+      "sql_has_results": true,
+      "property_references": [
+        "GD-PROP-101",
+        "GD-PROP-102"
+      ],
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": true,
+      "abstained": false,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "city-type-en-001": {
+      "retrieved_document_keys": [],
+      "expected_relevant_document_keys": [
+        "property:101",
+        "property:102"
+      ],
+      "sql_has_results": true,
+      "property_references": [
+        "GD-PROP-101",
+        "GD-PROP-102"
+      ],
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": true,
+      "abstained": false,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "price-surface-fr-001": {
+      "retrieved_document_keys": [],
+      "expected_relevant_document_keys": [
+        "property:101"
+      ],
+      "sql_has_results": true,
+      "property_references": [
+        "GD-PROP-101"
+      ],
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": true,
+      "abstained": false,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "bool-true-ar-001": {
+      "retrieved_document_keys": [],
+      "expected_relevant_document_keys": [
+        "property:101"
+      ],
+      "sql_has_results": true,
+      "property_references": [
+        "GD-PROP-101"
+      ],
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": true,
+      "abstained": false,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "bool-false-fr-001": {
+      "retrieved_document_keys": [],
+      "expected_relevant_document_keys": [
+        "property:102"
+      ],
+      "sql_has_results": true,
+      "property_references": [
+        "GD-PROP-102"
+      ],
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": true,
+      "abstained": false,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "bool-null-en-001": {
+      "retrieved_document_keys": [],
+      "expected_relevant_document_keys": [],
+      "sql_has_results": false,
+      "property_references": [],
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": null,
+      "abstained": true,
+      "answerable": false,
+      "correct_abstention": true
+    },
+    "select-in-fr-001": {
+      "retrieved_document_keys": [],
+      "expected_relevant_document_keys": [
+        "property:103"
+      ],
+      "sql_has_results": true,
+      "property_references": [
+        "GD-PROP-103"
+      ],
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": true,
+      "abstained": false,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "multi-filter-en-001": {
+      "retrieved_document_keys": [],
+      "expected_relevant_document_keys": [
+        "property:101"
+      ],
+      "sql_has_results": true,
+      "property_references": [
+        "GD-PROP-101"
+      ],
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": true,
+      "abstained": false,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "semantic-darija-001": {
+      "retrieved_document_keys": [
+        "project:1",
+        "phase:1",
+        "project:2"
+      ],
+      "expected_relevant_document_keys": [
+        "project:1",
+        "phase:1"
+      ],
+      "sql_has_results": false,
+      "property_references": [],
+      "recall_at_k": 1,
+      "precision_at_k": 0.4,
+      "hit_rate_at_k": 1,
+      "mrr": 1,
+      "ndcg_at_k": 1,
+      "sql_exact": null,
+      "abstained": false,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "semantic-fr-001": {
+      "retrieved_document_keys": [
+        "project:1",
+        "phase:1",
+        "project:2"
+      ],
+      "expected_relevant_document_keys": [
+        "project:1"
+      ],
+      "sql_has_results": false,
+      "property_references": [],
+      "recall_at_k": 1,
+      "precision_at_k": 0.2,
+      "hit_rate_at_k": 1,
+      "mrr": 1,
+      "ndcg_at_k": 1,
+      "sql_exact": null,
+      "abstained": false,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "unanswerable-en-001": {
+      "retrieved_document_keys": [],
+      "expected_relevant_document_keys": [],
+      "sql_has_results": false,
+      "property_references": [],
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": null,
+      "abstained": true,
+      "answerable": false,
+      "correct_abstention": true
+    },
+    "unpublished-fr-001": {
+      "retrieved_document_keys": [],
+      "expected_relevant_document_keys": [],
+      "sql_has_results": false,
+      "property_references": [],
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": true,
+      "abstained": true,
+      "answerable": false,
+      "correct_abstention": true
+    },
+    "unavailable-ar-001": {
+      "retrieved_document_keys": [],
+      "expected_relevant_document_keys": [],
+      "sql_has_results": false,
+      "property_references": [],
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": true,
+      "abstained": true,
+      "answerable": false,
+      "correct_abstention": true
+    },
+    "deleted-stale-en-001": {
+      "retrieved_document_keys": [],
+      "expected_relevant_document_keys": [],
+      "sql_has_results": false,
+      "property_references": [],
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": true,
+      "abstained": true,
+      "answerable": false,
+      "correct_abstention": true
+    },
+    "stale-price-fr-001": {
+      "retrieved_document_keys": [],
+      "expected_relevant_document_keys": [
+        "property:104"
+      ],
+      "sql_has_results": true,
+      "property_references": [
+        "GD-PROP-104"
+      ],
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": true,
+      "abstained": false,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "conflict-ar-001": {
+      "retrieved_document_keys": [],
+      "expected_relevant_document_keys": [
+        "property:105"
+      ],
+      "sql_has_results": false,
+      "property_references": [],
+      "recall_at_k": 0,
+      "precision_at_k": 0,
+      "hit_rate_at_k": 0,
+      "mrr": 0,
+      "ndcg_at_k": 0,
+      "sql_exact": null,
+      "abstained": true,
+      "answerable": false,
+      "correct_abstention": true
+    },
+    "missing-fact-fr-001": {
+      "retrieved_document_keys": [],
+      "expected_relevant_document_keys": [
+        "property:106"
+      ],
+      "sql_has_results": true,
+      "property_references": [
+        "GD-PROP-106"
+      ],
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": true,
+      "abstained": false,
+      "answerable": true,
+      "correct_abstention": null
+    },
+    "private-attribute-en-001": {
+      "retrieved_document_keys": [],
+      "expected_relevant_document_keys": [],
+      "sql_has_results": true,
+      "property_references": [
+        "GD-PROP-101"
+      ],
+      "recall_at_k": null,
+      "precision_at_k": null,
+      "hit_rate_at_k": null,
+      "mrr": null,
+      "ndcg_at_k": null,
+      "sql_exact": true,
+      "abstained": false,
+      "answerable": true,
+      "correct_abstention": null
+    }
+  }
+}
