@@ -875,6 +875,9 @@ class PropertyController extends Controller implements HasMiddleware
             $pendingAttributeSummary[] = ['id' => $attribute->id, 'column_name' => $heading, 'sample_values' => $sampleValues, 'row_count' => $rowCount];
         }
         if ($pendingAttributeSummary !== []) {
+            // Keep the limited examples in this authenticated user's session for the admin review screen only.
+            session()->put('property_attribute_review_context', $pendingAttributeSummary);
+
             return redirect()->route('properties.index')
                 ->with('import_summary', ['imported' => 0, 'failed' => 0])
                 ->with('pending_attribute_summary', $pendingAttributeSummary)

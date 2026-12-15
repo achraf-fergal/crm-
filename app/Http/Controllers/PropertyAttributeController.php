@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\AuditLog;
 use App\Models\PropertyAttribute;
+use App\Models\PropertyAttributeOption;
 use App\Models\PropertyType;
 use App\Services\PropertyAttributeLegacyBackfillService;
 use App\Services\PropertyAttributeRagRefreshDispatcher;
@@ -15,61 +17,77 @@ use Illuminate\View\View;
 
 class PropertyAttributeController extends Controller
 {
+    private const DATA_TYPES = ['boolean', 'integer', 'decimal', 'text', 'select'];
+
+    private const STATUSES = ['pending_review', 'approved', 'disabled', 'rejected'];
+
     public function index(Request $request): View
     {
-        abort_unless($request->user()?->hasAnyRole(['Super Administrateur', 'Administrateur']), 403);
-        $attributes = PropertyAttribute::with('propertyTypes')->orderByRaw("CASE WHEN status = 'pending_review' THEN 0 ELSE 1 END")
-            ->orderBy('column_name')->paginate(30);
-        $propertyTypes = PropertyType::orderBy('name')->get();
-        $backfill = app(PropertyAttributeLegacyBackfillService::class);
-        $legacySelectOptionSuggestions = $backfill->suggestedSelectOptionsFor(
-            $attributes->getCollection()->where('data_type', 'select'),
-        );
+        $this->ensureAdministrator($request);
 
-        return view('property-attributes.index', compact('attributes', 'propertyTypes', 'legacySelectOptionSuggestions'));
+        $filters = $request->validate([
+            'q' => ['nullable', 'string', 'max:120'],
+            'status' => ['nullable', 'in:pending_review,approved,disabled,rejected'],
+            'data_type' => ['nullable', 'in:boolean,integer,decimal,text,select'],
+        ]);
+
+        $query = PropertyAttribute::query()->with(['propertyTypes', 'options'])->withCount('values');
+        $query->when($filters['q'] ?? null, function ($attributes, string $search): void {
+            $search = trim($search);
+            $attributes->where(function ($matches) use ($search): void {
+                $matches->where('column_name', 'like', '%'.$search.'%')
+                    ->orWhere('column_key', 'like', '%'.$search.'%');
+            });
+        });
+        $query->when($filters['status'] ?? null, fn ($attributes, string $status) => $attributes->where('status', $status));
+        $query->when($filters['data_type'] ?? null, fn ($attributes, string $type) => $attributes->where('data_type', $type));
+        $attributes = $query->orderByRaw("CASE WHEN status = 'pending_review' THEN 0 ELSE 1 END")
+            ->orderBy('column_name')->paginate(20)->withQueryString();
+
+        $reviewContext = collect(session('property_attribute_review_context', []))->keyBy('id');
+        session()->forget('property_attribute_review_context');
+        $legacySelectOptionSuggestions = app(PropertyAttributeLegacyBackfillService::class)
+            ->suggestedSelectOptionsFor($attributes->getCollection()->where('data_type', 'select'));
+
+        return view('property-attributes.index', [
+            'attributes' => $attributes,
+            'propertyTypes' => PropertyType::orderBy('name')->get(),
+            'pendingCount' => PropertyAttribute::where('status', 'pending_review')->count(),
+            'legacySelectOptionSuggestions' => $legacySelectOptionSuggestions,
+            'excelReviewContext' => $reviewContext,
+            'filters' => $filters,
+        ]);
+    }
+
+    public function create(Request $request): View
+    {
+        $this->ensureAdministrator($request);
+
+        return view('property-attributes.create', ['propertyTypes' => PropertyType::orderBy('name')->get()]);
     }
 
     public function store(Request $request): RedirectResponse
     {
-        abort_unless($request->user()?->hasAnyRole(['Super Administrateur', 'Administrateur']), 403);
-        $data = $request->validate([
-            'column_key' => ['required', 'string', 'max:120', 'regex:/^[a-z][a-z0-9_]*$/', 'unique:property_attributes,column_key'],
-            'column_name' => ['required', 'string', 'max:255'],
-            'description' => ['required', 'string', 'max:3000'],
-            'data_type' => ['required', 'in:boolean,integer,decimal,text,select'],
-            'aliases_text' => ['nullable', 'string', 'max:8000'],
-            'unit' => ['nullable', 'string', 'max:40'],
-            'property_type_ids' => ['nullable', 'array'],
-            'property_type_ids.*' => ['integer', 'exists:property_types,id'],
-            'options_text' => ['nullable', 'string', 'max:10000'],
-            'is_filterable' => ['nullable', 'boolean'],
-            'is_public' => ['nullable', 'boolean'],
-            'is_semantic' => ['nullable', 'boolean'],
-            'is_chatbot_visible' => ['nullable', 'boolean'],
-        ]);
+        $this->ensureAdministrator($request);
 
-        $aliases = array_values(array_unique(array_filter(array_map('trim', preg_split('/\R/u', (string) ($data['aliases_text'] ?? '')) ?: []))));
-        $options = array_values(array_unique(array_filter(array_map('trim', preg_split('/\R/u', (string) ($data['options_text'] ?? '')) ?: []))));
-        $candidateAliases = array_values(array_unique([$data['column_key'], $data['column_name'], ...$aliases]));
-        if ($this->isCorePropertyHeading($data['column_key'])) {
-            return back()->withErrors(['column_key' => 'Cette clé correspond à un champ principal du bien.'])->withInput();
+        $data = $request->validate($this->definitionRules(true));
+        $aliases = $this->normalizeLines($data['aliases_text'] ?? '');
+        $options = $this->normalizeLines($data['options_text'] ?? '');
+
+        if ($this->hasCoreHeading($data['column_key'], $data['column_name'], $aliases)) {
+            return back()->withErrors(['aliases_text' => 'A core property field cannot be registered as a dynamic attribute.'])->withInput();
         }
-        if (collect($candidateAliases)->contains(fn ($alias) => $this->isCorePropertyHeading((string) $alias))) {
-            return back()->withErrors(['aliases_text' => 'Ce nom correspond à un champ principal du bien.'])->withInput();
-        }
-        $normalizedAliases = array_map(AttributeHeadingNormalizer::normalize(...), $candidateAliases);
-        foreach (PropertyAttribute::query()->get(['column_key', 'column_name', 'aliases']) as $existing) {
-            foreach ([$existing->column_key, $existing->column_name, ...($existing->aliases ?? [])] as $existingAlias) {
-                if (in_array(AttributeHeadingNormalizer::normalize((string) $existingAlias), $normalizedAliases, true)) {
-                    return back()->withErrors(['aliases_text' => 'Cet alias correspond déjà à une autre définition.'])->withInput();
-                }
-            }
+        if ($this->hasDuplicateAlias($data['column_key'], $data['column_name'], $aliases)) {
+            return back()->withErrors(['aliases_text' => 'This heading or alias is already assigned to another definition.'])->withInput();
         }
         if ($data['data_type'] === 'select' && $options === []) {
-            return back()->withErrors(['options_text' => 'Un attribut de type liste doit avoir au moins un choix.'])->withInput();
+            return back()->withErrors(['options_text' => 'A select attribute needs at least one option.'])->withInput();
+        }
+        if (collect($options)->contains(fn (string $option): bool => mb_strlen($option) > 255)) {
+            return back()->withErrors(['options_text' => 'Each option value must be 255 characters or fewer.'])->withInput();
         }
 
-        $reconciliation = DB::transaction(function () use ($data, $aliases, $options): array {
+        $attribute = DB::transaction(function () use ($data, $aliases, $options): PropertyAttribute {
             $attribute = PropertyAttribute::create([
                 'column_key' => $data['column_key'],
                 'column_name' => $data['column_name'],
@@ -77,159 +95,333 @@ class PropertyAttributeController extends Controller
                 'aliases' => array_values(array_unique([$data['column_name'], ...$aliases])),
                 'data_type' => $data['data_type'],
                 'unit' => $data['unit'] ?? null,
-                'is_active' => true,
+                'is_active' => false,
                 'is_public' => (bool) ($data['is_public'] ?? false),
                 'is_filterable' => (bool) ($data['is_filterable'] ?? false),
                 'is_semantic' => (bool) ($data['is_semantic'] ?? false),
                 'is_chatbot_visible' => (bool) ($data['is_chatbot_visible'] ?? false),
-                'status' => 'approved',
+                'status' => 'pending_review',
             ]);
             $attribute->propertyTypes()->sync($data['property_type_ids'] ?? []);
-            if ($data['data_type'] === 'select') {
-                foreach ($options as $position => $option) {
-                    $attribute->options()->create([
-                        'option_value' => $option,
-                        'option_label' => $option,
-                        'sort_order' => $position,
-                        'is_active' => true,
-                    ]);
-                }
-            }
-            $reconciliation = app(PropertyAttributeLegacyBackfillService::class)->reconcile($attribute->fresh());
-            if ($reconciliation['unresolved'] > 0) {
-                $attribute->update([
-                    'is_public' => false,
-                    'is_filterable' => false,
-                    'is_semantic' => false,
-                    'is_chatbot_visible' => false,
-                ]);
-            }
-            app(PropertyAttributeRagRefreshDispatcher::class)->dispatchAttribute($attribute);
-            return $reconciliation;
+            $this->createOptions($attribute, $options);
+
+            return $attribute;
         });
 
-        if ($reconciliation['unresolved'] > 0) {
-            return redirect()->route('property-attributes.index')->with('warning', sprintf(
-                'Definition created; %d legacy value(s) need manual reconciliation. See application logs for limited samples. Visibility and filters are disabled until resolved.',
-                $reconciliation['unresolved'],
-            ));
-        }
+        $this->audit($request, $attribute, 'created_pending_review', ['definition']);
 
-        return redirect()->route('property-attributes.index')->with('success', 'La définition a été créée.');
+        return redirect()->route('property-attributes.show', $attribute)
+            ->with('success', 'Definition created in the review queue. It is inactive until an administrator approves it.');
     }
 
-    public function approve(Request $request, PropertyAttribute $propertyAttribute): RedirectResponse
+    public function show(Request $request, PropertyAttribute $propertyAttribute): View
     {
-        abort_unless($request->user()?->hasAnyRole(['Super Administrateur', 'Administrateur']), 403);
-        $data = $request->validate([
-            'description' => ['required', 'string', 'max:3000'],
-            'column_name' => ['required', 'string', 'max:255'],
-            'data_type' => ['required', 'in:boolean,integer,decimal,text,select'],
-            'aliases_text' => ['nullable', 'string', 'max:8000'],
-            'unit' => ['nullable', 'string', 'max:40'],
-            'property_type_ids' => ['nullable', 'array'],
-            'property_type_ids.*' => ['integer', 'exists:property_types,id'],
-            'options_text' => ['nullable', 'string', 'max:10000'],
-            'is_filterable' => ['nullable', 'boolean'],
-            'is_public' => ['nullable', 'boolean'],
-            'is_semantic' => ['nullable', 'boolean'],
-            'is_chatbot_visible' => ['nullable', 'boolean'],
+        $this->ensureAdministrator($request);
+        $propertyAttribute->load(['propertyTypes', 'options'])->loadCount('values');
+
+        return view('property-attributes.show', ['attribute' => $propertyAttribute]);
+    }
+
+    public function edit(Request $request, PropertyAttribute $propertyAttribute): View
+    {
+        $this->ensureAdministrator($request);
+        $propertyAttribute->load(['propertyTypes', 'options'])->loadCount('values');
+
+        return view('property-attributes.edit', [
+            'attribute' => $propertyAttribute,
+            'propertyTypes' => PropertyType::orderBy('name')->get(),
         ]);
-        $aliases = preg_split('/\R/u', (string) ($data['aliases_text'] ?? '')) ?: [];
-        $options = preg_split('/\R/u', (string) ($data['options_text'] ?? '')) ?: [];
-        $aliases = array_values(array_unique(array_filter(array_map('trim', $aliases))));
-        $options = array_values(array_unique(array_filter(array_map('trim', $options))));
-        $candidateAliases = array_values(array_unique([$propertyAttribute->column_key, $data['column_name'], ...$aliases]));
-        if ($this->isCorePropertyHeading($propertyAttribute->column_key)) {
-            return back()->withErrors(['column_name' => 'Cette définition correspond à un champ principal du bien.'])->withInput();
+    }
+
+    public function update(Request $request, PropertyAttribute $propertyAttribute): RedirectResponse
+    {
+        $this->ensureAdministrator($request);
+        abort_if($propertyAttribute->status === 'rejected', 403);
+
+        $data = $request->validate($this->definitionRules(false));
+        $aliases = $this->normalizeLines($data['aliases_text'] ?? '');
+        if ($this->hasCoreHeading($propertyAttribute->column_key, $data['column_name'], $aliases)) {
+            return back()->withErrors(['aliases_text' => 'A core property field cannot be registered as a dynamic attribute.'])->withInput();
         }
-        if (collect($candidateAliases)->contains(fn ($alias) => $this->isCorePropertyHeading((string) $alias))) {
-            return back()->withErrors(['aliases_text' => 'Ce nom désigne déjà un champ principal du bien.'])->withInput();
+        if ($this->hasDuplicateAlias($propertyAttribute->column_key, $data['column_name'], $aliases, $propertyAttribute->id)) {
+            return back()->withErrors(['aliases_text' => 'This heading or alias is already assigned to another definition.'])->withInput();
         }
-        $normalizedAliases = array_map(AttributeHeadingNormalizer::normalize(...), $candidateAliases);
-        foreach (PropertyAttribute::query()->where('id', '<>', $propertyAttribute->id)->get(['column_key', 'column_name', 'aliases']) as $existing) {
-            foreach ([$existing->column_key, $existing->column_name, ...($existing->aliases ?? [])] as $existingAlias) {
-                if (in_array(AttributeHeadingNormalizer::normalize((string) $existingAlias), $normalizedAliases, true)) {
-                    return back()->withErrors(['aliases_text' => 'Cet alias correspond déjà à une autre définition.'])->withInput();
-                }
-            }
+        if ($propertyAttribute->values()->exists() && $data['data_type'] !== $propertyAttribute->data_type) {
+            return back()->withErrors(['data_type' => 'The data type cannot change while property values use this definition.'])->withInput();
         }
-        if ($data['data_type'] === 'select' && $options === []) {
-            return back()->withErrors(['options' => 'Un attribut de type liste doit avoir au moins un choix.'])->withInput();
+        if ($data['data_type'] === 'select' && ! $propertyAttribute->options()->where('is_active', true)->exists()) {
+            return back()->withErrors(['data_type' => 'Add at least one approved option before using the select data type.'])->withInput();
         }
 
-        $hasStoredValues = DB::table('property_attribute_values')->where('attribute_key', $propertyAttribute->column_key)->exists();
-        if ($hasStoredValues && $data['data_type'] !== $propertyAttribute->data_type) {
-            return back()->withErrors(['data_type' => 'Le type ne peut pas changer tant que des biens utilisent cet attribut.'])->withInput();
-        }
-        if ($propertyAttribute->data_type === 'select' && $data['data_type'] === 'select') {
-            $removedUsedOption = DB::table('property_attribute_values')
-                ->where('attribute_key', $propertyAttribute->column_key)
-                ->whereNotNull('value_text')
-                ->whereNotIn('value_text', $options ?: [''])
-                ->exists();
-            if ($removedUsedOption) {
-                return back()->withErrors(['options_text' => 'Un choix utilisé par un bien ne peut pas être retiré.'])->withInput();
+        $oldVisibility = $this->visibilityState($propertyAttribute);
+        $visibilityUpdates = $this->visibilityUpdates($data);
+        $reconciliation = DB::transaction(function () use ($data, $aliases, $visibilityUpdates, $propertyAttribute): array {
+            if ($propertyAttribute->data_type === 'select' && $data['data_type'] !== 'select') {
+                $propertyAttribute->options()->delete();
             }
-        }
-
-        $reconciliation = DB::transaction(function () use ($propertyAttribute, $data, $aliases, $options): array {
             $propertyAttribute->update([
                 'column_name' => $data['column_name'],
                 'description' => $data['description'],
                 'data_type' => $data['data_type'],
-                'aliases' => array_values(array_unique(array_filter([$data['column_name'], ...$aliases]))),
+                'aliases' => array_values(array_unique([$data['column_name'], ...$aliases])),
                 'unit' => $data['unit'] ?? null,
-                'is_active' => true,
-                'is_public' => (bool) ($data['is_public'] ?? false),
-                'is_filterable' => (bool) ($data['is_filterable'] ?? false),
-                'is_semantic' => (bool) ($data['is_semantic'] ?? false),
-                'is_chatbot_visible' => (bool) ($data['is_chatbot_visible'] ?? false),
-                'status' => 'approved',
+                ...$visibilityUpdates,
             ]);
             $propertyAttribute->propertyTypes()->sync($data['property_type_ids'] ?? []);
-            if ($data['data_type'] === 'select') {
-                foreach ($propertyAttribute->options()->get() as $existingOption) {
-                    if (! in_array($existingOption->option_value, $options, true)) {
-                        $existingOption->update(['is_active' => false]);
-                    }
-                }
-                foreach ($options as $position => $value) {
-                    $propertyAttribute->options()->updateOrCreate(
-                        ['option_value' => $value],
-                        ['option_label' => $value, 'sort_order' => $position, 'is_active' => true],
-                    );
-                }
-            }
-            $reconciliation = app(PropertyAttributeLegacyBackfillService::class)
-                ->reconcile($propertyAttribute->fresh());
-            if ($reconciliation['unresolved'] > 0) {
-                $propertyAttribute->update([
-                    'is_public' => false,
-                    'is_filterable' => false,
-                    'is_semantic' => false,
-                    'is_chatbot_visible' => false,
-                ]);
-            }
-            app(PropertyAttributeRagRefreshDispatcher::class)->dispatchAttribute($propertyAttribute->fresh());
+
+            return app(PropertyAttributeLegacyBackfillService::class)->reconcile($propertyAttribute->fresh());
+        });
+
+        $propertyAttribute->refresh();
+        $this->audit($request, $propertyAttribute, 'metadata_updated', ['definition']);
+        if ($oldVisibility !== $this->visibilityState($propertyAttribute)) {
+            $this->audit($request, $propertyAttribute, 'visibility_updated', ['public', 'filterable', 'semantic', 'chatbot']);
+        }
+        app(PropertyAttributeRagRefreshDispatcher::class)->dispatchAttribute($propertyAttribute);
+
+        $response = redirect()->route('property-attributes.show', $propertyAttribute);
+        if ($reconciliation['unresolved'] > 0) {
+            return $response->with('warning', $reconciliation['unresolved'].' legacy value(s) could not be reconciled. Visibility settings were preserved; unresolved values remain excluded from EAV and public RAG.');
+        }
+
+        return $response->with('success', 'Attribute metadata updated. Review status and active state were not changed.');
+    }
+
+    public function approve(Request $request, PropertyAttribute $propertyAttribute): RedirectResponse
+    {
+        $this->ensureAdministrator($request);
+        abort_unless($propertyAttribute->status === 'pending_review', 422);
+
+        $data = $request->validate($this->definitionRules(false));
+        $aliases = $this->normalizeLines($data['aliases_text'] ?? '');
+        if ($this->hasCoreHeading($propertyAttribute->column_key, $data['column_name'], $aliases)) {
+            return back()->withErrors(['aliases_text' => 'A core property field cannot be registered as a dynamic attribute.'])->withInput();
+        }
+        if ($this->hasDuplicateAlias($propertyAttribute->column_key, $data['column_name'], $aliases, $propertyAttribute->id)) {
+            return back()->withErrors(['aliases_text' => 'This heading or alias is already assigned to another definition.'])->withInput();
+        }
+        if ($propertyAttribute->values()->exists() && $data['data_type'] !== $propertyAttribute->data_type) {
+            return back()->withErrors(['data_type' => 'The data type cannot change while property values use this definition.'])->withInput();
+        }
+        if ($data['data_type'] === 'select' && ! $propertyAttribute->options()->where('is_active', true)->exists()) {
+            return back()->withErrors(['data_type' => 'Add at least one option before approving a select attribute.'])->withInput();
+        }
+
+        $oldVisibility = $this->visibilityState($propertyAttribute);
+        $visibilityUpdates = $this->visibilityUpdates($data);
+        $reconciliation = DB::transaction(function () use ($data, $aliases, $visibilityUpdates, $propertyAttribute): array {
+            $propertyAttribute->update([
+                'column_name' => $data['column_name'],
+                'description' => $data['description'],
+                'data_type' => $data['data_type'],
+                'aliases' => array_values(array_unique([$data['column_name'], ...$aliases])),
+                'unit' => $data['unit'] ?? null,
+                ...$visibilityUpdates,
+                'status' => 'approved',
+                'is_active' => true,
+            ]);
+            $propertyAttribute->propertyTypes()->sync($data['property_type_ids'] ?? []);
+            $reconciliation = app(PropertyAttributeLegacyBackfillService::class)->reconcile($propertyAttribute->fresh());
+            $propertyAttribute->update(['is_active' => false]);
 
             return $reconciliation;
         });
 
-        if ($reconciliation['unresolved'] > 0) {
-            $sampleDetails = implode('; ', array_map(
-                static fn (array $sample): string => $sample['property_id'].': '.$sample['reason'],
-                $reconciliation['samples'],
-            ));
+        $propertyAttribute->refresh();
+        $this->audit($request, $propertyAttribute, 'approved', ['status']);
+        if ($oldVisibility !== $this->visibilityState($propertyAttribute)) {
+            $this->audit($request, $propertyAttribute, 'visibility_updated', ['public', 'filterable', 'semantic', 'chatbot']);
+        }
+        app(PropertyAttributeRagRefreshDispatcher::class)->dispatchAttribute($propertyAttribute);
 
-            return redirect()->route('property-attributes.index')->with('warning', sprintf(
-                'Attribut approuve, mais %d valeur(s) historique(s) restent a reconcilier. Echantillons (bien : raison) : %s. Les valeurs non reconnues restent dans les donnees historiques; la visibilite et les filtres restent desactives.',
+        $response = redirect()->route('property-attributes.show', $propertyAttribute);
+        if ($reconciliation['unresolved'] > 0) {
+            return $response->with('warning', sprintf(
+                'Definition approved but remains inactive. %d legacy value(s) require review; visibility choices were preserved.',
                 $reconciliation['unresolved'],
-                $sampleDetails !== '' ? $sampleDetails : 'voir les journaux',
             ));
         }
 
-        return redirect()->route('property-attributes.index')->with('success', 'La définition est approuvée.');
+        return $response->with('success', 'Definition approved and remains inactive until explicitly enabled. Visibility choices were preserved.');
+    }
+
+    public function setActive(Request $request, PropertyAttribute $propertyAttribute): RedirectResponse
+    {
+        $this->ensureAdministrator($request);
+        $data = $request->validate(['is_active' => ['required', 'boolean']]);
+        $active = (bool) $data['is_active'];
+        if ($active && $propertyAttribute->status !== 'approved') {
+            return back()->withErrors(['is_active' => 'Only an approved definition can be activated.']);
+        }
+
+        $reconciliation = DB::transaction(function () use ($propertyAttribute, $active): array {
+            $propertyAttribute->update(['is_active' => $active]);
+
+            return $active
+                ? app(PropertyAttributeLegacyBackfillService::class)->reconcile($propertyAttribute->fresh())
+                : ['unresolved' => 0];
+        });
+        $this->audit($request, $propertyAttribute, $active ? 'activated' : 'deactivated', ['is_active']);
+        app(PropertyAttributeRagRefreshDispatcher::class)->dispatchAttribute($propertyAttribute->fresh());
+
+        $response = redirect()->route('property-attributes.show', $propertyAttribute);
+        if ($reconciliation['unresolved'] > 0) {
+            return $response->with('warning', $active
+                ? 'Attribute activated. Some legacy values remain unresolved and are excluded from EAV and public RAG.'
+                : 'Attribute deactivated. Visibility settings were preserved.');
+        }
+
+        return $response->with('success', $active ? 'Attribute activated.' : 'Attribute deactivated.');
+    }
+
+    public function disable(Request $request, PropertyAttribute $propertyAttribute): RedirectResponse
+    {
+        $this->ensureAdministrator($request);
+        $propertyAttribute->update(['is_active' => false]);
+        $this->audit($request, $propertyAttribute, 'deactivated', ['is_active']);
+        app(PropertyAttributeRagRefreshDispatcher::class)->dispatchAttribute($propertyAttribute->fresh());
+
+        return redirect()->route('property-attributes.show', $propertyAttribute)->with('success', 'Attribute deactivated. Its approval status and visibility settings were preserved.');
+    }
+
+    public function reject(Request $request, PropertyAttribute $propertyAttribute): RedirectResponse
+    {
+        $this->ensureAdministrator($request);
+        abort_unless($propertyAttribute->status === 'pending_review', 422);
+
+        $propertyAttribute->update(['status' => 'rejected', 'is_active' => false]);
+        $this->audit($request, $propertyAttribute, 'rejected', ['status']);
+        app(PropertyAttributeRagRefreshDispatcher::class)->dispatchAttribute($propertyAttribute->fresh());
+
+        return redirect()->route('property-attributes.index')->with('success', 'Definition rejected and retained for audit. No property values were imported.');
+    }
+
+    public function restore(Request $request, PropertyAttribute $propertyAttribute): RedirectResponse
+    {
+        $this->ensureAdministrator($request);
+        abort_unless($propertyAttribute->status === 'disabled', 422);
+
+        $propertyAttribute->update(['status' => 'approved', 'is_active' => false]);
+        $this->audit($request, $propertyAttribute, 'restored_inactive', ['status']);
+
+        return redirect()->route('property-attributes.show', $propertyAttribute)->with('success', 'Approval restored. The attribute remains inactive until separately enabled.');
+    }
+
+    public function storeOption(Request $request, PropertyAttribute $propertyAttribute): RedirectResponse
+    {
+        $this->ensureAdministrator($request);
+        abort_unless($propertyAttribute->data_type === 'select', 422);
+        $request->merge([
+            'option_value' => trim((string) $request->input('option_value', '')),
+            'option_label' => trim((string) $request->input('option_label', '')),
+        ]);
+        $data = $request->validate([
+            'option_value' => ['required', 'string', 'min:1', 'max:255', 'unique:property_attribute_options,option_value,NULL,id,property_attribute_id,'.$propertyAttribute->id],
+            'option_label' => ['required', 'string', 'min:1', 'max:255'],
+            'sort_order' => ['nullable', 'integer', 'min:0', 'max:65535'],
+        ]);
+
+        $propertyAttribute->options()->create([
+            'option_value' => trim($data['option_value']),
+            'option_label' => trim($data['option_label']),
+            'sort_order' => $data['sort_order'] ?? ($propertyAttribute->options()->max('sort_order') + 1),
+            'is_active' => true,
+        ]);
+        $this->audit($request, $propertyAttribute, 'option_created', ['options']);
+
+        return redirect()->route('property-attributes.show', $propertyAttribute)->with('success', 'Select option added. Its stored value is stable.');
+    }
+
+    public function updateOption(Request $request, PropertyAttribute $propertyAttribute, PropertyAttributeOption $option): RedirectResponse
+    {
+        $this->ensureAdministrator($request);
+        $this->assertOptionBelongsToAttribute($propertyAttribute, $option);
+        $request->merge(['option_label' => trim((string) $request->input('option_label', ''))]);
+        $data = $request->validate([
+            'option_label' => ['required', 'string', 'min:1', 'max:255'],
+            'sort_order' => ['required', 'integer', 'min:0', 'max:65535'],
+        ]);
+        $option->update(['option_label' => trim($data['option_label']), 'sort_order' => $data['sort_order']]);
+        $this->audit($request, $propertyAttribute, 'option_label_updated', ['options']);
+
+        return redirect()->route('property-attributes.show', $propertyAttribute)->with('success', 'Option label updated; the stable option value was not changed.');
+    }
+
+    public function destroyOption(Request $request, PropertyAttribute $propertyAttribute, PropertyAttributeOption $option): RedirectResponse
+    {
+        $this->ensureAdministrator($request);
+        $this->assertOptionBelongsToAttribute($propertyAttribute, $option);
+        $inUse = DB::table('property_attribute_values')
+            ->where('attribute_key', $propertyAttribute->column_key)
+            ->where('value_text', $option->option_value)
+            ->exists();
+        if ($inUse) {
+            return redirect()->route('property-attributes.show', $propertyAttribute)
+                ->withErrors(['option' => 'This option is used by a property and cannot be deleted.']);
+        }
+
+        $option->delete();
+        $this->audit($request, $propertyAttribute, 'option_deleted', ['options']);
+
+        return redirect()->route('property-attributes.show', $propertyAttribute)->with('success', 'Unused option deleted.');
+    }
+
+    private function ensureAdministrator(Request $request): void
+    {
+        abort_unless($request->user()?->hasAnyRole(['Super Administrateur', 'Administrateur']), 403);
+    }
+
+    private function definitionRules(bool $creating): array
+    {
+        return [
+            ...($creating ? ['column_key' => ['required', 'string', 'max:120', 'regex:/^[a-z][a-z0-9_]*$/', 'unique:property_attributes,column_key']] : []),
+            'column_name' => ['required', 'string', 'max:255'],
+            'description' => ['required', 'string', 'max:3000'],
+            'data_type' => ['required', 'in:'.implode(',', self::DATA_TYPES)],
+            'aliases_text' => ['nullable', 'string', 'max:8000'],
+            'unit' => ['nullable', 'string', 'max:40'],
+            'property_type_ids' => ['nullable', 'array'],
+            'property_type_ids.*' => ['integer', 'exists:property_types,id'],
+            ...($creating ? ['options_text' => ['nullable', 'string', 'max:10000']] : []),
+            'is_filterable' => ['nullable', 'boolean'],
+            'is_public' => ['nullable', 'boolean'],
+            'is_semantic' => ['nullable', 'boolean'],
+            'is_chatbot_visible' => ['nullable', 'boolean'],
+        ];
+    }
+
+    /** @return list<string> */
+    private function normalizeLines(string $input): array
+    {
+        return array_values(array_unique(array_filter(array_map('trim', preg_split('/\R/u', $input) ?: []), static fn (string $line): bool => $line !== '')));
+    }
+
+    /** @param list<string> $aliases */
+    private function hasCoreHeading(string $key, string $name, array $aliases): bool
+    {
+        foreach ([$key, $name, ...$aliases] as $heading) {
+            if ($this->isCorePropertyHeading($heading)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @param list<string> $aliases */
+    private function hasDuplicateAlias(string $key, string $name, array $aliases, ?int $exceptId = null): bool
+    {
+        $normalized = array_map(AttributeHeadingNormalizer::normalize(...), [$key, $name, ...$aliases]);
+        $query = PropertyAttribute::query()->when($exceptId !== null, fn ($attributes) => $attributes->whereKeyNot($exceptId));
+        foreach ($query->get(['column_key', 'column_name', 'aliases']) as $existing) {
+            foreach ([$existing->column_key, $existing->column_name, ...($existing->aliases ?? [])] as $existingAlias) {
+                if (in_array(AttributeHeadingNormalizer::normalize((string) $existingAlias), $normalized, true)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private function isCorePropertyHeading(string $heading): bool
@@ -250,14 +442,67 @@ class PropertyAttributeController extends Controller
         );
     }
 
-    public function disable(Request $request, PropertyAttribute $propertyAttribute): RedirectResponse
+    /** @param list<string> $lines */
+    private function createOptions(PropertyAttribute $attribute, array $lines): void
     {
-        abort_unless($request->user()?->hasAnyRole(['Super Administrateur', 'Administrateur']), 403);
-        DB::transaction(function () use ($propertyAttribute): void {
-            $propertyAttribute->update(['status' => 'disabled', 'is_active' => false]);
-            app(PropertyAttributeRagRefreshDispatcher::class)->dispatchAttribute($propertyAttribute->fresh());
-        });
+        foreach ($lines as $position => $value) {
+            $attribute->options()->create([
+                'option_value' => $value,
+                'option_label' => $value,
+                'sort_order' => $position,
+                'is_active' => true,
+            ]);
+        }
+    }
 
-        return redirect()->route('property-attributes.index')->with('success', 'La définition est désactivée.');
+    private function assertOptionBelongsToAttribute(PropertyAttribute $attribute, PropertyAttributeOption $option): void
+    {
+        abort_unless((int) $option->property_attribute_id === (int) $attribute->id, 404);
+    }
+
+    /** @return array<string, bool> */
+    private function visibilityState(PropertyAttribute $attribute): array
+    {
+        return [
+            'is_public' => (bool) $attribute->is_public,
+            'is_filterable' => (bool) $attribute->is_filterable,
+            'is_semantic' => (bool) $attribute->is_semantic,
+            'is_chatbot_visible' => (bool) $attribute->is_chatbot_visible,
+        ];
+    }
+
+    /** @param array<string, mixed> $data
+     * @return array<string, bool>
+     */
+    private function visibilityUpdates(array $data): array
+    {
+        $updates = [];
+        foreach (['is_public', 'is_filterable', 'is_semantic', 'is_chatbot_visible'] as $flag) {
+            if (array_key_exists($flag, $data)) {
+                $updates[$flag] = (bool) $data[$flag];
+            }
+        }
+
+        return $updates;
+    }
+
+    /** @param list<string> $changedFields */
+    private function audit(Request $request, PropertyAttribute $attribute, string $action, array $changedFields): void
+    {
+        $risk = AuditLog::riskLevel(AuditLog::PROPERTY_ATTRIBUTE_CHANGED);
+        AuditLog::create([
+            'user_id' => $request->user()?->getKey(),
+            'action' => AuditLog::PROPERTY_ATTRIBUTE_CHANGED,
+            'description' => 'Property attribute '.$action,
+            'ip_address' => $request->ip(),
+            'risk_score' => $risk['score'],
+            'details' => [
+                'attribute_id' => $attribute->id,
+                'column_key' => $attribute->column_key,
+                'change' => $action,
+                'changed_fields' => $changedFields,
+                'risk_label' => $risk['label'],
+            ],
+        ]);
     }
 }

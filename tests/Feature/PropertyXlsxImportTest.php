@@ -10,6 +10,7 @@ use App\Models\PropertyAttributeValue;
 use App\Models\PropertyStatus;
 use App\Models\PropertyType;
 use App\Models\User;
+use App\Support\AttributeColumnKey;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\View\View;
@@ -100,6 +101,58 @@ class PropertyXlsxImportTest extends TestCase
             ->assertSessionHas('pending_attribute_summary');
         $this->assertDatabaseMissing('properties', ['reference' => 'REORDER-01']);
         $this->assertDatabaseHas('property_attributes', ['column_name' => 'Colonne libre', 'status' => 'pending_review', 'is_active' => 0]);
+    }
+
+    public function test_unknown_excel_heading_is_reviewed_before_import_and_reupload_uses_the_stable_eav_key(): void
+    {
+        $this->admin->assignRole(Role::firstOrCreate(['name' => 'Administrateur', 'guard_name' => 'web']));
+        $file = $this->workbookUpload(
+            [...$this->headers(), 'Legacy view'],
+            [['EXCEL-EAV-01', 'Property with an unknown feature', '', 'ATLAS-001', 'PHASE-001', 'Appartement', '', 72, 750000, 'courtyard']],
+        );
+
+        $this->importThroughPreview($this->admin, ['file' => $file])
+            ->assertRedirect(route('properties.index'))
+            ->assertSessionHas('import_summary', ['imported' => 0, 'failed' => 0])
+            ->assertSessionHas('pending_attribute_summary')
+            ->assertSessionHas('property_attribute_review_context');
+        $this->assertDatabaseMissing('properties', ['reference' => 'EXCEL-EAV-01']);
+
+        $columnKey = AttributeColumnKey::fromHeading('Legacy view');
+        $attribute = PropertyAttribute::where('column_key', $columnKey)->firstOrFail();
+        $this->assertSame('Legacy view', $attribute->column_name);
+        $this->assertSame('pending_review', $attribute->status);
+        $this->actingAs($this->admin)->get(route('property-attributes.index'))
+            ->assertOk()->assertSee('Legacy view')->assertSee('courtyard');
+
+        $this->actingAs($this->admin)->patch(route('property-attributes.approve', $attribute), [
+            'column_name' => 'Legacy view',
+            'description' => 'Description of the outdoor view.',
+            'data_type' => 'text',
+            'aliases_text' => 'Legacy view',
+            'is_public' => '0',
+            'is_filterable' => '0',
+            'is_semantic' => '0',
+            'is_chatbot_visible' => '0',
+        ])->assertRedirect(route('property-attributes.show', $attribute));
+        $this->assertFalse($attribute->fresh()->is_active);
+
+        $this->actingAs($this->admin)->patch(route('property-attributes.active', $attribute), ['is_active' => '1']);
+        $reupload = $this->workbookUpload(
+            [...$this->headers(), 'Legacy view'],
+            [['EXCEL-EAV-01', 'Property with an unknown feature', '', 'ATLAS-001', 'PHASE-001', 'Appartement', '', 72, 750000, 'courtyard']],
+        );
+        $this->importThroughPreview($this->admin, ['file' => $reupload])
+            ->assertRedirect(route('properties.index'))
+            ->assertSessionHas('import_summary', ['imported' => 1, 'failed' => 0]);
+
+        $property = Property::where('reference', 'EXCEL-EAV-01')->firstOrFail();
+        $this->assertDatabaseHas('property_attribute_values', [
+            'property_id' => $property->id,
+            'attribute_key' => $columnKey,
+            'value_text' => 'courtyard',
+            'source_header' => 'Legacy view',
+        ]);
     }
 
     public function test_approved_attribute_alias_is_imported_through_the_shared_typed_value_service(): void

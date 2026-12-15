@@ -138,7 +138,7 @@ class PropertyAttributeValueTest extends TestCase
         $this->assertSame(['Sea view' => 'Unlisted'], $invalid->fresh()->dynamic_fields);
     }
 
-    public function test_select_with_unreconciled_legacy_values_stays_private_after_admin_approval(): void
+    public function test_approval_preserves_visibility_choices_and_unreconciled_values_stay_out_of_eav(): void
     {
         $administrator = User::factory()->create(['status' => true]);
         $administrator->assignRole(Role::firstOrCreate(['name' => 'Administrateur', 'guard_name' => 'web']));
@@ -148,6 +148,7 @@ class PropertyAttributeValueTest extends TestCase
             'data_type' => 'select', 'status' => 'pending_review', 'is_active' => false,
             'is_public' => false, 'is_filterable' => false, 'is_semantic' => false, 'is_chatbot_visible' => false,
         ]);
+        $attribute->options()->create(['option_value' => 'sea', 'option_label' => 'Vue mer', 'is_active' => true]);
 
         $this->actingAs($administrator)->patch(route('property-attributes.approve', $attribute), [
             'column_name' => 'Sea view',
@@ -159,15 +160,17 @@ class PropertyAttributeValueTest extends TestCase
             'is_filterable' => '1',
             'is_semantic' => '1',
             'is_chatbot_visible' => '1',
-        ])->assertRedirect(route('property-attributes.index'))
+        ])->assertRedirect(route('property-attributes.show', $attribute))
             ->assertSessionHas('warning');
 
         $attribute->refresh();
-        $this->assertFalse($attribute->is_public);
-        $this->assertFalse($attribute->is_filterable);
-        $this->assertFalse($attribute->is_semantic);
-        $this->assertFalse($attribute->is_chatbot_visible);
+        $this->assertTrue($attribute->is_public);
+        $this->assertTrue($attribute->is_filterable);
+        $this->assertTrue($attribute->is_semantic);
+        $this->assertTrue($attribute->is_chatbot_visible);
+        $this->assertFalse($attribute->is_active);
         $this->assertSame(['Sea view' => 'Unreviewed'], $property->fresh()->dynamic_fields);
+        $this->assertDatabaseMissing('property_attribute_values', ['attribute_key' => $attribute->column_key]);
     }
 
     public function test_generic_legacy_backfill_uses_strict_types_is_idempotent_and_preserves_invalid_json(): void
@@ -326,9 +329,9 @@ class PropertyAttributeValueTest extends TestCase
         $text = $this->attribute('protected_text', 'text');
         app(PropertyAttributeValueService::class)->save($property, ['protected_text' => 'kept']);
 
-        $this->actingAs($administrator)->patch(route('property-attributes.approve', $text), [
+        $this->actingAs($administrator)->put(route('property-attributes.update', $text), [
             'column_name' => 'Protected text', 'description' => 'A stable field.', 'data_type' => 'decimal',
-            'aliases_text' => 'Protected text', 'options_text' => '',
+            'aliases_text' => 'Protected text', 'is_public' => '0', 'is_filterable' => '1', 'is_semantic' => '0', 'is_chatbot_visible' => '1',
         ])->assertSessionHasErrors('data_type');
         $this->assertSame('text', $text->fresh()->data_type);
 
@@ -337,10 +340,10 @@ class PropertyAttributeValueTest extends TestCase
         $select->options()->create(['option_value' => 'unused', 'option_label' => 'Unused', 'is_active' => true]);
         app(PropertyAttributeValueService::class)->save($property, ['protected_select' => 'used']);
 
-        $this->actingAs($administrator)->patch(route('property-attributes.approve', $select), [
-            'column_name' => 'Protected select', 'description' => 'A list.', 'data_type' => 'select',
-            'aliases_text' => 'Protected select', 'options_text' => 'unused',
-        ])->assertSessionHasErrors('options_text');
+        $usedOption = $select->options()->where('option_value', 'used')->firstOrFail();
+        $this->actingAs($administrator)->delete(route('property-attributes.options.destroy', [$select, $usedOption]))
+            ->assertRedirect(route('property-attributes.show', $select))
+            ->assertSessionHasErrors('option');
         $this->assertDatabaseHas('property_attribute_options', [
             'property_attribute_id' => $select->id, 'option_value' => 'used', 'is_active' => 1,
         ]);
@@ -382,10 +385,10 @@ class PropertyAttributeValueTest extends TestCase
         app(PropertyAttributeValueService::class)->save($property, ['courtyard_view' => 'quiet courtyard']);
         Queue::fake();
 
-        $this->actingAs($administrator)->patch(route('property-attributes.approve', $attribute), [
+        $this->actingAs($administrator)->put(route('property-attributes.update', $attribute), [
             'column_name' => 'Courtyard view', 'description' => 'A protected courtyard.', 'data_type' => 'text',
             'aliases_text' => 'Courtyard view', 'is_semantic' => '1', 'is_public' => '1', 'is_chatbot_visible' => '1',
-        ])->assertRedirect(route('property-attributes.index'));
+        ])->assertRedirect(route('property-attributes.show', $attribute));
 
         Queue::assertPushed(RefreshPropertyAttributeRagDocuments::class, fn ($job) => $job->attributeKey === $attribute->column_key && $job->afterCommit === true);
     }
@@ -570,7 +573,7 @@ class PropertyAttributeValueTest extends TestCase
         app(PropertyAttributeValueService::class)->save($property, [$attribute->column_key => 'private']);
     }
 
-    public function test_administrator_approval_activates_definition_and_public_permissions(): void
+    public function test_administrator_approval_and_active_state_are_independent(): void
     {
         $administratorRole = Role::firstOrCreate(['name' => 'Administrateur', 'guard_name' => 'web']);
         $administrator = User::factory()->create(['status' => true]);
@@ -590,21 +593,27 @@ class PropertyAttributeValueTest extends TestCase
             'is_public' => '1',
             'is_semantic' => '1',
             'is_chatbot_visible' => '1',
-        ])->assertRedirect(route('property-attributes.index'));
+        ])->assertRedirect(route('property-attributes.show', $attribute));
 
         $attribute->refresh();
         $this->assertSame('approved', $attribute->status);
-        $this->assertTrue($attribute->is_active);
+        $this->assertFalse($attribute->is_active);
         $this->assertTrue($attribute->is_filterable);
         $this->assertTrue($attribute->is_public);
         $this->assertTrue($attribute->is_semantic);
         $this->assertTrue($attribute->is_chatbot_visible);
         $this->assertSame('boolean', $attribute->data_type);
 
+        $this->actingAs($administrator)->patch(route('property-attributes.active', $attribute), ['is_active' => '1'])
+            ->assertRedirect(route('property-attributes.show', $attribute));
+        $this->assertTrue($attribute->fresh()->is_active);
+
         $this->actingAs($administrator)->patch(route('property-attributes.disable', $attribute))
-            ->assertRedirect(route('property-attributes.index'));
-        $this->assertSame('disabled', $attribute->fresh()->status);
+            ->assertRedirect(route('property-attributes.show', $attribute));
+        $this->assertSame('approved', $attribute->fresh()->status);
         $this->assertFalse($attribute->fresh()->is_active);
+        $this->assertTrue($attribute->fresh()->is_public);
+        $this->assertTrue($attribute->fresh()->is_semantic);
     }
 
     public function test_administrator_can_create_a_private_dynamic_attribute_definition(): void
@@ -619,11 +628,11 @@ class PropertyAttributeValueTest extends TestCase
             'data_type' => 'text',
             'aliases_text' => 'Vue jardin',
             'unit' => null,
-        ])->assertRedirect(route('property-attributes.index'));
+        ])->assertRedirect(route('property-attributes.show', PropertyAttribute::where('column_key', 'garden_view')->first()));
 
         $attribute = PropertyAttribute::where('column_key', 'garden_view')->firstOrFail();
-        $this->assertSame('approved', $attribute->status);
-        $this->assertTrue($attribute->is_active);
+        $this->assertSame('pending_review', $attribute->status);
+        $this->assertFalse($attribute->is_active);
         $this->assertFalse($attribute->is_public);
         $this->assertFalse($attribute->is_filterable);
         $this->assertFalse($attribute->is_semantic);

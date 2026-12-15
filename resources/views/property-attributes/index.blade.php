@@ -1,78 +1,61 @@
-@extends('layouts.app')
+@extends('layouts.admin-pro')
+
+@section('page-eyebrow', 'Configuration des biens')
+@section('page-title', 'Attributs dynamiques')
 
 @section('content')
-<div class="container py-4">
-    <h1 class="h3 mb-3">Attributs des biens</h1>
-    <p class="text-muted">Les nouveaux en-têtes Excel restent désactivés et exclus des recherches jusqu’à leur validation.</p>
-    @if($errors->any()) <div class="alert alert-danger">{{ $errors->first() }}</div> @endif
-    @if(session('success')) <div class="alert alert-success">{{ session('success') }}</div> @endif
-    @if(session('warning')) <div class="alert alert-warning">{{ session('warning') }}</div> @endif
-    <div class="card mb-4">
-        <div class="card-header"><strong>Nouvel attribut</strong></div>
-        <form method="POST" action="{{ route('property-attributes.store') }}" class="card-body">
-            @csrf
-            <div class="row g-3">
-                <div class="col-md-4"><label class="form-label">Clé stable</label><input class="form-control" name="column_key" value="{{ old('column_key') }}" pattern="[a-z][a-z0-9_]*" maxlength="120" required><small class="form-text">Minuscules, chiffres et soulignés.</small></div>
-                <div class="col-md-4"><label class="form-label">Nom de colonne</label><input class="form-control" name="column_name" value="{{ old('column_name') }}" maxlength="255" required></div>
-                <div class="col-md-4"><label class="form-label">Type</label><select class="form-select" name="data_type">@foreach(['boolean','integer','decimal','text','select'] as $type)<option value="{{ $type }}" @selected(old('data_type', 'text') === $type)>{{ $type }}</option>@endforeach</select></div>
-                <div class="col-12"><label class="form-label">Description</label><textarea class="form-control" name="description" required>{{ old('description') }}</textarea></div>
-                <div class="col-md-4"><label class="form-label">Unité</label><input class="form-control" name="unit" value="{{ old('unit') }}" maxlength="40"></div>
-                <div class="col-md-4"><label class="form-label">Alias (un par ligne)</label><textarea class="form-control" name="aliases_text">{{ old('aliases_text') }}</textarea></div>
-                <div class="col-md-4"><label class="form-label">Options Select (une par ligne)</label><textarea class="form-control" name="options_text">{{ old('options_text') }}</textarea></div>
-                <div class="col-md-6"><label class="form-label">Types de bien concernés (vide = tous)</label><select class="form-select" name="property_type_ids[]" multiple>@foreach($propertyTypes as $type)<option value="{{ $type->id }}" @selected(in_array((string) $type->id, old('property_type_ids', []), true))>{{ $type->name }}</option>@endforeach</select></div>
-                <div class="col-12 d-flex gap-3 flex-wrap">
-                    <label><input type="checkbox" name="is_public" value="1" @checked(old('is_public'))> Public</label>
-                    <label><input type="checkbox" name="is_filterable" value="1" @checked(old('is_filterable'))> Filtrable</label>
-                    <label><input type="checkbox" name="is_semantic" value="1" @checked(old('is_semantic'))> Sémantique</label>
-                    <label><input type="checkbox" name="is_chatbot_visible" value="1" @checked(old('is_chatbot_visible'))> Visible chatbot</label>
-                </div>
-            </div>
-            <button class="btn btn-primary mt-3">Créer l'attribut</button>
-        </form>
-    </div>
-    @foreach($attributes as $attribute)
-        <div class="card mb-3">
-            <div class="card-header d-flex justify-content-between">
-                <strong>{{ $attribute->column_name }}</strong>
-                <span>{{ $attribute->status }} · {{ $attribute->column_key }}</span>
-            </div>
-            @if($attribute->status !== 'disabled')
-                <form method="POST" action="{{ route('property-attributes.approve', $attribute) }}" class="card-body">
-                    @csrf @method('PATCH')
-                    <div class="row g-3">
-                        <div class="col-md-6"><label class="form-label">Nom affiché</label><input class="form-control" name="column_name" value="{{ old('column_name', $attribute->column_name) }}" required></div>
-                        <div class="col-md-6"><label class="form-label">Type</label><select class="form-select" name="data_type">@foreach(['boolean','integer','decimal','text','select'] as $type)<option value="{{ $type }}" @selected($attribute->data_type === $type)>{{ $type }}</option>@endforeach</select></div>
-                        <div class="col-12"><label class="form-label">Sens métier</label><textarea class="form-control" name="description" required>{{ old('description', $attribute->description) }}</textarea></div>
-                        <div class="col-md-6"><label class="form-label">Unité</label><input class="form-control" name="unit" value="{{ old('unit', $attribute->unit) }}"></div>
-                        <div class="col-md-6"><label class="form-label">Alias (un par ligne)</label><textarea class="form-control" name="aliases_text">{{ implode("\n", $attribute->aliases ?? [$attribute->column_name]) }}</textarea></div>
-                        <div class="col-md-6"><label class="form-label">Types de bien concernés (vide = tous)</label><select class="form-select" name="property_type_ids[]" multiple>@foreach($propertyTypes as $type)<option value="{{ $type->id }}" @selected($attribute->propertyTypes->contains('id', $type->id))>{{ $type->name }}</option>@endforeach</select></div>
-                        <div class="col-md-6"><label class="form-label">Choix si type liste (un par ligne)</label><textarea class="form-control" name="options_text">{{ $attribute->options->where('is_active', true)->pluck('option_value')->implode("\n") }}</textarea>
-                            @if(!empty($legacySelectOptionSuggestions[$attribute->id]))
-                                <small class="form-text">Valeurs historiques détectées (à examiner avant de les ajouter aux choix approuvés) : {{ implode(', ', $legacySelectOptionSuggestions[$attribute->id]) }}</small>
-                            @endif
-                        </div>
-                        <div class="col-12 d-flex gap-3">
-                            <label><input type="checkbox" name="is_filterable" value="1" @checked($attribute->is_filterable)> Filtrable</label>
-                            <label><input type="checkbox" name="is_public" value="1" @checked($attribute->is_public)> Afficher sur le site public</label>
-                            <label><input type="checkbox" name="is_semantic" value="1" @checked($attribute->is_semantic)> Sémantique</label>
-                            <label><input type="checkbox" name="is_chatbot_visible" value="1" @checked($attribute->is_chatbot_visible)> Visible chatbot</label>
-                        </div>
-                    </div>
-                    <button class="btn btn-primary mt-3">{{ $attribute->status === 'approved' ? 'Enregistrer les modifications' : 'Approuver' }}</button>
-                </form>
-            @else
-                <div class="card-body d-flex justify-content-between align-items-start">
-                    <div>{{ $attribute->description }}</div>
-                    @if($attribute->status === 'approved')
-                        <form method="POST" action="{{ route('property-attributes.disable', $attribute) }}">
-                            @csrf @method('PATCH')
-                            <button class="btn btn-outline-danger btn-sm">Désactiver</button>
-                        </form>
-                    @endif
-                </div>
-            @endif
+<div class="container-fluid py-4">
+    @if(session('success'))<div class="alert alert-success">{{ session('success') }}</div>@endif
+    @if(session('warning'))<div class="alert alert-warning">{{ session('warning') }}</div>@endif
+    @if($errors->any())<div class="alert alert-danger">{{ $errors->first() }}</div>@endif
+
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+        <div>
+            <h2 class="h4 mb-1">Gestion des attributs de biens</h2>
+            <p class="text-muted mb-0">Les définitions sont des métadonnées EAV. Leur création n'ajoute aucune colonne SQLite.</p>
         </div>
-    @endforeach
-    {{ $attributes->links() }}
+        <div class="d-flex gap-2 align-items-center">
+            <span class="badge text-bg-warning">{{ $pendingCount }} en attente de revue</span>
+            <a class="btn btn-primary" href="{{ route('property-attributes.create') }}"><i class="ri-add-line me-1"></i>Nouvel attribut</a>
+        </div>
+    </div>
+
+    <form method="GET" action="{{ route('property-attributes.index') }}" class="card card-body border-0 shadow-sm mb-4">
+        <div class="row g-3 align-items-end">
+            <div class="col-lg-5"><label class="form-label" for="attribute-search">Recherche</label><input id="attribute-search" class="form-control" name="q" value="{{ $filters['q'] ?? '' }}" placeholder="Nom ou column_key"></div>
+            <div class="col-md-4 col-lg-3"><label class="form-label" for="attribute-status">Statut de revue</label><select id="attribute-status" name="status" class="form-select"><option value="">Tous</option>@foreach(['pending_review' => 'En attente', 'approved' => 'Approuvé', 'disabled' => 'Désactivé', 'rejected' => 'Rejeté'] as $value => $label)<option value="{{ $value }}" @selected(($filters['status'] ?? '') === $value)>{{ $label }}</option>@endforeach</select></div>
+            <div class="col-md-4 col-lg-2"><label class="form-label" for="attribute-type">Type de donnée</label><select id="attribute-type" name="data_type" class="form-select"><option value="">Tous</option>@foreach(['boolean', 'integer', 'decimal', 'text', 'select'] as $type)<option value="{{ $type }}" @selected(($filters['data_type'] ?? '') === $type)>{{ $type }}</option>@endforeach</select></div>
+            <div class="col-md-4 col-lg-2 d-flex gap-2"><button class="btn btn-outline-primary">Filtrer</button><a class="btn btn-outline-secondary" href="{{ route('property-attributes.index') }}">Effacer</a></div>
+        </div>
+    </form>
+
+    <div class="card border-0 shadow-sm">
+        <div class="table-responsive">
+            <table class="table align-middle mb-0">
+                <thead class="table-light"><tr><th>Attribut</th><th>Revue</th><th>Actif</th><th>Type</th><th>Visibilités</th><th>Applicabilité</th><th>Valeurs</th><th></th></tr></thead>
+                <tbody>
+                @forelse($attributes as $attribute)
+                    @php($excelContext = $excelReviewContext->get($attribute->id))
+                    <tr>
+                        <td><a class="fw-semibold text-decoration-none" href="{{ route('property-attributes.show', $attribute) }}">{{ $attribute->column_name }}</a><div class="small text-muted font-monospace">{{ $attribute->column_key }}</div>
+                            @if($attribute->status === 'pending_review')<div class="small text-warning-emphasis">Source heading: {{ $attribute->column_name }}</div>@endif
+                            @if($excelContext)<div class="small text-muted mt-1">{{ $excelContext['row_count'] ?? 0 }} ligne(s) détectée(s) · échantillons de votre import : {{ collect($excelContext['sample_values'] ?? [])->implode(', ') ?: 'aucune valeur' }}</div>@endif
+                        </td>
+                        <td><span class="badge text-bg-{{ $attribute->status === 'approved' ? 'success' : ($attribute->status === 'pending_review' ? 'warning' : 'secondary') }}">{{ $attribute->status }}</span></td>
+                        <td>{{ $attribute->is_active ? 'Oui' : 'Non' }}</td>
+                        <td><span class="badge text-bg-light">{{ $attribute->data_type }}</span>@if($attribute->unit)<div class="small text-muted">{{ $attribute->unit }}</div>@endif</td>
+                        <td class="small"><div>Public: {{ $attribute->is_public ? 'oui' : 'non' }}</div><div>Filtre SQL: {{ $attribute->is_filterable ? 'oui' : 'non' }}</div><div>Sémantique: {{ $attribute->is_semantic ? 'oui' : 'non' }}</div><div>Chatbot: {{ $attribute->is_chatbot_visible ? 'oui' : 'non' }}</div></td>
+                        <td>{{ $attribute->propertyTypes->isEmpty() ? 'Tous les types' : $attribute->propertyTypes->pluck('name')->implode(', ') }}</td>
+                        <td>{{ $attribute->values_count }}</td>
+                        <td class="text-end text-nowrap"><a class="btn btn-sm btn-outline-secondary" href="{{ route('property-attributes.show', $attribute) }}">Détails</a><a class="btn btn-sm btn-outline-primary" href="{{ route('property-attributes.edit', $attribute) }}">Modifier</a></td>
+                    </tr>
+                @empty
+                    <tr><td colspan="8" class="text-center text-muted py-5">Aucun attribut ne correspond aux filtres.</td></tr>
+                @endforelse
+                </tbody>
+            </table>
+        </div>
+        <div class="card-body">{{ $attributes->links() }}</div>
+    </div>
 </div>
 @endsection

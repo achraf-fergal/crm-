@@ -543,10 +543,24 @@ Route::middleware(['auth', 'account.active', 'mfa', 'maintenance'])->group(funct
     Route::patch('/properties/{property}/status', [PropertyController::class, 'updateStatus'])
         ->name('properties.status.update');
     Route::resource('properties', PropertyController::class);
-    Route::get('/property-attributes', [PropertyAttributeController::class, 'index'])->name('property-attributes.index');
-    Route::post('/property-attributes', [PropertyAttributeController::class, 'store'])->name('property-attributes.store');
-    Route::patch('/property-attributes/{propertyAttribute}/approve', [PropertyAttributeController::class, 'approve'])->name('property-attributes.approve');
-    Route::patch('/property-attributes/{propertyAttribute}/disable', [PropertyAttributeController::class, 'disable'])->name('property-attributes.disable');
+    Route::prefix('property-attributes')->name('property-attributes.')
+        ->middleware('role:Super Administrateur|Administrateur')
+        ->group(function (): void {
+            Route::get('/', [PropertyAttributeController::class, 'index'])->name('index');
+            Route::get('/create', [PropertyAttributeController::class, 'create'])->name('create');
+            Route::post('/', [PropertyAttributeController::class, 'store'])->name('store');
+            Route::get('/{propertyAttribute}', [PropertyAttributeController::class, 'show'])->name('show');
+            Route::get('/{propertyAttribute}/edit', [PropertyAttributeController::class, 'edit'])->name('edit');
+            Route::put('/{propertyAttribute}', [PropertyAttributeController::class, 'update'])->name('update');
+            Route::patch('/{propertyAttribute}/approve', [PropertyAttributeController::class, 'approve'])->name('approve');
+            Route::patch('/{propertyAttribute}/reject', [PropertyAttributeController::class, 'reject'])->name('reject');
+            Route::patch('/{propertyAttribute}/restore', [PropertyAttributeController::class, 'restore'])->name('restore');
+            Route::patch('/{propertyAttribute}/active', [PropertyAttributeController::class, 'setActive'])->name('active');
+            Route::patch('/{propertyAttribute}/disable', [PropertyAttributeController::class, 'disable'])->name('disable');
+            Route::post('/{propertyAttribute}/options', [PropertyAttributeController::class, 'storeOption'])->name('options.store');
+            Route::put('/{propertyAttribute}/options/{option}', [PropertyAttributeController::class, 'updateOption'])->name('options.update');
+            Route::delete('/{propertyAttribute}/options/{option}', [PropertyAttributeController::class, 'destroyOption'])->name('options.destroy');
+        });
     Route::get('/properties/export/{format}', [PropertyController::class, 'export'])
         ->where('format', 'csv|xlsx')
         ->name('properties.export');

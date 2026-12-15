@@ -640,7 +640,7 @@
                     <small>Exemples : {{ implode(', ', $pending['sample_values']) ?: 'aucune valeur' }}</small></div>
             @endforeach
             <p>Le fichier n'a pas ete importe. Approuvez les definitions puis reimportez-le en mode {{ session('import_mode', 'create') === 'update' ? 'mise a jour' : 'creation' }}.</p>
-            <a href="{{ route('property-attributes.index') }}">Examiner les définitions</a>
+            @if(auth()->user()?->hasAnyRole(['Super Administrateur', 'Administrateur']))<a href="{{ route('property-attributes.index') }}">Examiner et traiter la file de revue dans le Dashboard</a>@endif
         </div>
     </div>
 </div>

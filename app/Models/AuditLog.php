@@ -77,6 +77,8 @@ class AuditLog extends Model
 
     public const PROPERTY_TYPE_DELETED = 'property_type_deleted';
 
+    public const PROPERTY_ATTRIBUTE_CHANGED = 'property_attribute_changed';
+
     // Biens
     public const PROPERTY_CREATED = 'property_created';
 
@@ -250,6 +252,9 @@ class AuditLog extends Model
             self::PROPERTY_TYPE_UPDATED => 'Modification d’un type de bien',
             self::PROPERTY_TYPE_DELETED => 'Suppression d’un type de bien',
 
+            // Attributs dynamiques des biens
+            self::PROPERTY_ATTRIBUTE_CHANGED => 'Gestion d’un attribut dynamique',
+
             // Biens
             self::PROPERTY_CREATED => 'Création d’un bien',
             self::PROPERTY_UPDATED => 'Modification d’un bien',
@@ -337,6 +342,7 @@ class AuditLog extends Model
 
             self::PHASE_CREATED, self::PROJECT_CREATED, self::PROPERTY_TYPE_CREATED, self::PROPERTY_CREATED => ['score' => 15, 'label' => 'Faible'],
             self::PHASE_UPDATED, self::PROJECT_UPDATED, self::PROPERTY_TYPE_UPDATED, self::PROPERTY_UPDATED, self::PROPERTY_STATUS_CHANGED => ['score' => 30, 'label' => 'Moyen'],
+            self::PROPERTY_ATTRIBUTE_CHANGED => ['score' => 30, 'label' => 'Moyen'],
             self::PHASE_DELETED, self::PROJECT_DELETED, self::PROPERTY_TYPE_DELETED, self::PROPERTY_DELETED => ['score' => 60, 'label' => 'Moyen-élevé'],
 
             self::PERMISSION_CREATED => ['score' => 70, 'label' => 'Élevé'],
