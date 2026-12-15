@@ -89,12 +89,48 @@ class SemanticRetrievalEvaluatorTest extends TestCase
         $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $report['corpus_sha256']);
         $this->assertNull($report['vector_input_sha256']);
         $this->assertEqualsWithDelta(0.5, $report['metrics']['top1_accuracy'], 0.000001);
+        $this->assertEqualsWithDelta(0.5, $report['metrics']['hit_rate_at_1'], 0.000001);
+        $this->assertEqualsWithDelta(0.5, $report['metrics']['hit_rate_at_3'], 0.000001);
         $this->assertEqualsWithDelta(0.5, $report['metrics']['recall_at_3'], 0.000001);
         $this->assertEqualsWithDelta(0.5, $report['metrics']['recall_at_5'], 0.000001);
         $this->assertEqualsWithDelta(2 / 15, $report['metrics']['precision_at_5'], 0.000001);
         $this->assertEqualsWithDelta(0.5, $report['metrics']['mrr_at_5'], 0.000001);
+        $this->assertGreaterThan(0.0, $report['metrics']['ndcg_at_5']);
         $this->assertEqualsWithDelta(1.0, $report['metrics']['negative_empty_result_accuracy'], 0.000001);
         $this->assertSame(['status' => 'unknown', 'amount' => null, 'currency' => null], $report['actual_cost']);
+    }
+
+    public function test_ndcg_and_hit_metrics_cover_perfect_reversed_empty_and_partial_rankings(): void
+    {
+        $evaluator = new SemanticRetrievalEvaluator;
+        $dataset = [
+            'documents' => array_map(static fn (string $id): array => ['document_id' => $id], ['a', 'b', 'x', 'y', 'z']),
+            'questions' => [[
+                'id' => 'q',
+                'retrieval_mode' => 'semantic',
+                'relevant_document_ids' => ['a', 'b'],
+                'is_negative' => false,
+            ]],
+        ];
+        $embedding = ['model' => 'test', 'dimension' => 2, 'input_format' => 'test'];
+        $ranking = static fn (array $ids): array => array_map(
+            static fn (string $id, int $index): array => ['document_id' => $id, 'cosine_similarity' => 1 - ($index / 10)],
+            $ids,
+            array_keys($ids),
+        );
+
+        $perfect = $evaluator->evaluate($dataset, ['q' => $ranking(['a', 'b'])], $embedding);
+        $reversed = $evaluator->evaluate($dataset, ['q' => $ranking(['x', 'y', 'z', 'b', 'a'])], $embedding);
+        $empty = $evaluator->evaluate($dataset, ['q' => []], $embedding);
+        $partial = $evaluator->evaluate($dataset, ['q' => $ranking(['a'])], $embedding);
+
+        $this->assertSame(1.0, $perfect['metrics']['ndcg_at_5']);
+        $this->assertEqualsWithDelta(1.0, $perfect['metrics']['hit_rate_at_1'], 0.000001);
+        $this->assertEqualsWithDelta(0.0, $reversed['metrics']['hit_rate_at_3'], 0.000001);
+        $this->assertLessThan(1.0, $reversed['metrics']['ndcg_at_5']);
+        $this->assertEqualsWithDelta(0.0, $empty['metrics']['ndcg_at_5'], 0.000001);
+        $this->assertEqualsWithDelta(0.5, $partial['metrics']['recall_at_5'], 0.000001);
+        $this->assertEqualsWithDelta(0.2, $partial['metrics']['precision_at_5'], 0.000001);
     }
 
     public function test_treats_explicit_empty_results_separately_from_missing_rankings(): void

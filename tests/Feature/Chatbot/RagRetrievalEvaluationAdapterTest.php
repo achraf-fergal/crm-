@@ -1,0 +1,121 @@
+<?php
+
+namespace Tests\Feature\Chatbot;
+
+use App\Services\Chatbot\PublicKnowledgeDocumentBuilder;
+use App\Services\Chatbot\Rag\RagCandidateRevalidationService;
+use App\Services\Chatbot\Rag\RagSemanticVectorSearchService;
+use App\Services\Chatbot\RagEvaluation\RagRetrievalEvaluationAdapter;
+use App\Services\Chatbot\RagEvaluation\SemanticRetrievalEvaluator;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Mockery;
+use RuntimeException;
+use Tests\TestCase;
+
+class RagRetrievalEvaluationAdapterTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_adapter_reports_raw_and_eligible_rankings_without_document_content(): void
+    {
+        $search = Mockery::mock(RagSemanticVectorSearchService::class);
+        $search->shouldReceive('search')->once()->with('public apartment?', 5)->andReturn([[
+            'document_key' => 'property:12',
+            'document_type' => 'property',
+            'source_type' => 'property',
+            'source_id' => 12,
+            'similarity' => 0.95,
+            'content_hash' => str_repeat('a', 64),
+        ], [
+            'document_key' => 'property:13',
+            'document_type' => 'property',
+            'source_type' => 'property',
+            'source_id' => 13,
+            'similarity' => 0.9,
+            'content_hash' => str_repeat('b', 64),
+        ]]);
+        $revalidation = Mockery::mock(RagCandidateRevalidationService::class);
+        $revalidation->shouldReceive('evaluateCandidates')->once()->withArgs(fn (array $candidates): bool => $candidates[0]['raw_rank'] === 1 && $candidates[1]['raw_rank'] === 2)->andReturn([[
+            'document_key' => 'property:12',
+            'raw_rank' => 1,
+            'eligible_rank' => null,
+            'indexed_content_hash' => str_repeat('a', 64),
+            'current_source_hash' => null,
+            'similarity' => 0.95,
+            'eligible' => false,
+            'rejection_reason_code' => 'no_current_public_document',
+        ], [
+            'document_key' => 'property:13',
+            'raw_rank' => 2,
+            'eligible_rank' => 1,
+            'indexed_content_hash' => str_repeat('b', 64),
+            'current_source_hash' => str_repeat('b', 64),
+            'similarity' => 0.9,
+            'eligible' => true,
+            'rejection_reason_code' => 'eligible',
+        ]]);
+        $documents = Mockery::mock(PublicKnowledgeDocumentBuilder::class);
+        $documents->shouldReceive('iterateEligibleDocuments')->once()->andReturn((static function (): \Generator {
+            yield ['document_key' => 'property:13', 'document_type' => 'property', 'content' => 'PRIVATE CONTENT MUST NOT BE REPORTED'];
+        })());
+
+        $adapter = new RagRetrievalEvaluationAdapter($search, $revalidation, $documents, new SemanticRetrievalEvaluator);
+        $report = $adapter->evaluateLive($this->dataset(), true);
+
+        $this->assertEqualsWithDelta(0.0, $report['raw_vector_retrieval']['metrics']['hit_rate_at_1'], 0.000001);
+        $this->assertEqualsWithDelta(1.0, $report['post_sql_revalidation']['metrics']['ndcg_at_5'], 0.000001);
+        $this->assertLessThan($report['post_sql_revalidation']['metrics']['ndcg_at_5'], $report['raw_vector_retrieval']['metrics']['ndcg_at_5']);
+        $this->assertSame(1, $report['raw_vector_retrieval']['retrieval_question_count']);
+        $this->assertSame(['sql-only'], $report['raw_vector_retrieval']['sql_routed_question_ids']);
+        $this->assertSame(1, $report['candidate_decisions']['positive'][1]['eligible_rank']);
+        $this->assertSame(2, $report['candidate_decisions']['positive'][1]['raw_rank']);
+        $this->assertStringNotContainsString('PRIVATE CONTENT MUST NOT BE REPORTED', json_encode($report, JSON_THROW_ON_ERROR));
+    }
+
+    public function test_adapter_requires_explicit_live_opt_in_and_reviewed_semantic_labels(): void
+    {
+        $search = Mockery::mock(RagSemanticVectorSearchService::class);
+        $search->shouldReceive('search')->never();
+        $revalidation = Mockery::mock(RagCandidateRevalidationService::class);
+        $documents = Mockery::mock(PublicKnowledgeDocumentBuilder::class);
+        $adapter = new RagRetrievalEvaluationAdapter($search, $revalidation, $documents, new SemanticRetrievalEvaluator);
+
+        try {
+            $adapter->evaluateLive($this->dataset(), false);
+            $this->fail('Expected live evaluation opt-in to be required.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('explicit opt-in', $exception->getMessage());
+        }
+
+        try {
+            $adapter->evaluateLive($this->dataset(false), true);
+            $this->fail('Expected unreviewed relevance labels to be rejected.');
+        } catch (\InvalidArgumentException $exception) {
+            $this->assertStringContainsString('not human-reviewed', $exception->getMessage());
+        }
+    }
+
+    private function dataset(bool $reviewed = true): array
+    {
+        return [
+            'dataset_revision' => 'test-live-cases-v1',
+            'questions' => [
+                [
+                    'id' => 'positive',
+                    'question' => 'public apartment?',
+                    'retrieval_mode' => 'semantic',
+                    'relevant_document_ids' => ['property:13'],
+                    'is_negative' => false,
+                    'relevance_reviewed' => $reviewed,
+                ],
+                [
+                    'id' => 'sql-only',
+                    'question' => 'price exact match',
+                    'retrieval_mode' => 'sql',
+                    'relevant_document_ids' => [],
+                    'is_negative' => false,
+                ],
+            ],
+        ];
+    }
+}

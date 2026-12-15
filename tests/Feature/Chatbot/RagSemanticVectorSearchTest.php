@@ -153,6 +153,52 @@ class RagSemanticVectorSearchTest extends TestCase
         $this->assertArrayNotHasKey('content', $results[0]);
     }
 
+    public function test_evaluation_revalidation_assigns_reasons_and_eligible_ranks_without_exposing_private_sources(): void
+    {
+        $property = $this->publicProperty();
+        $valid = $this->candidate('property', $property->id);
+        $wrongIdentity = $valid;
+        $wrongIdentity['document_type'] = 'project';
+        $invalidHash = $valid;
+        $invalidHash['content_hash'] = 'bad-hash';
+        $missing = $this->candidate('property', 999999);
+        $stale = $valid;
+        $stale['content_hash'] = str_repeat('0', 64);
+        $ranked = [
+            ['raw_rank' => 10],
+            $wrongIdentity + ['raw_rank' => 11],
+            $invalidHash + ['raw_rank' => 12],
+            $missing + ['raw_rank' => 13],
+            $stale + ['raw_rank' => 14],
+            $valid + ['raw_rank' => 15],
+            $valid + ['raw_rank' => 16],
+        ];
+
+        $decisions = app(RagCandidateRevalidationService::class)->evaluateCandidates($ranked);
+
+        $this->assertSame([
+            'invalid_candidate',
+            'source_identity_mismatch',
+            'invalid_content_hash',
+            'no_current_public_document',
+            'stale_content_hash',
+            'eligible',
+            'duplicate_source',
+        ], array_column($decisions, 'rejection_reason_code'));
+        $this->assertSame([10, 11, 12, 13, 14, 15, 16], array_column($decisions, 'raw_rank'));
+        $this->assertSame([null, null, null, null, null, 1, null], array_column($decisions, 'eligible_rank'));
+        $this->assertSame([null, null, null, null, null, $valid['content_hash'], null], array_column($decisions, 'current_source_hash'));
+
+        $productionResults = app(RagCandidateRevalidationService::class)->filterEligible([$valid]);
+        $this->assertSame([[
+            'document_key' => $valid['document_key'],
+            'document_type' => 'property',
+            'source_type' => 'property',
+            'source_id' => $property->id,
+            'similarity' => 0.8,
+        ]], $productionResults);
+    }
+
     public function test_search_public_knowledge_returns_deduplicated_current_sqlite_evidence_for_cross_language_query(): void
     {
         $property = $this->publicProperty();

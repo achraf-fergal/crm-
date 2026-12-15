@@ -99,6 +99,13 @@ class GoldenDatasetCommandTest extends TestCase
         );
         $this->assertSame([
             'app.timezone',
+            'chatbot-rag.gemini_embedding_2.dimensions',
+            'chatbot-rag.gemini_embedding_2.model',
+            'chatbot-rag.gemini_embedding_2.query_format_version',
+            'chatbot-rag.runtime_connection',
+            'chatbot-rag.semantic_search.maximum_top_k',
+            'chatbot-rag.semantic_search.profile_key',
+            'chatbot-rag.semantic_search.top_k',
             'chatbot.project_search.max_results',
             'chatbot.property_search.batch_size',
             'chatbot.property_search.max_results',

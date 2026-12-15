@@ -8,7 +8,7 @@ use RuntimeException;
 /** Fingerprint the reviewed local code/configuration that determines Golden v2 outcomes. */
 final class GoldenEvaluationSourceManifest
 {
-    public const REVISION = 'crm-mk-immo-golden-v2-evaluation-source-v4';
+    public const REVISION = 'crm-mk-immo-golden-v2-evaluation-source-v5';
 
     /** @var list<string> */
     public const DEPENDENCY_PATHS = [
@@ -28,8 +28,15 @@ final class GoldenEvaluationSourceManifest
         'app/Services/Chatbot/PublicPropertySearchService.php',
         'app/Services/Chatbot/PublicPropertyTypeResolver.php',
         'app/Services/Chatbot/Rag/RagCandidateRevalidationService.php',
+        'app/Services/Chatbot/Rag/RagEmbeddingProfileService.php',
+        'app/Services/Chatbot/Rag/RagEmbeddingResponseValidator.php',
+        'app/Services/Chatbot/Rag/RagRuntimeConnectionGuard.php',
+        'app/Services/Chatbot/Rag/RagSemanticVectorSearchService.php',
+        'app/Services/Chatbot/Rag/GeminiEmbedding2InputFormatter.php',
+        'app/Services/Chatbot/Rag/GeminiEmbeddingClient.php',
         'app/Services/Chatbot/RagEvaluation/GoldenDatasetMetrics.php',
         'app/Services/Chatbot/RagEvaluation/GoldenEvaluationSourceManifest.php',
+        'app/Services/Chatbot/RagEvaluation/RagRetrievalEvaluationAdapter.php',
         'app/Services/Chatbot/RagEvaluation/SemanticRetrievalEvaluator.php',
         'app/Services/Chatbot/RagEvaluation/SqliteEvaluationSchemaFingerprint.php',
         'app/Services/PropertyAttributeValueService.php',
@@ -39,6 +46,7 @@ final class GoldenEvaluationSourceManifest
         'app/Support/PropertyCoreAttributeMap.php',
         'config/app.php',
         'config/chatbot.php',
+        'config/chatbot-rag.php',
         'config/database.php',
         'composer.json',
         'composer.lock',

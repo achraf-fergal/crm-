@@ -192,10 +192,12 @@ class SemanticRetrievalEvaluator
         $positiveCount = 0;
         $negativeCount = 0;
         $top1Hits = 0;
+        $hit3 = 0;
         $recall3 = 0.0;
         $recall5 = 0.0;
         $precision5 = 0.0;
         $reciprocalRank5 = 0.0;
+        $ndcg5 = 0.0;
         $negativeEmptyHits = 0;
         $resultRecords = [];
         $emptySearchResultQuestionIds = [];
@@ -214,10 +216,14 @@ class SemanticRetrievalEvaluator
                 if (isset($relevant[$rankedIds[0] ?? ''])) {
                     $top1Hits++;
                 }
+                if (array_intersect(array_keys($relevant), array_slice($rankedIds, 0, 3)) !== []) {
+                    $hit3++;
+                }
                 $relevantIds = array_keys($relevant);
                 $recall3 += count(array_intersect($relevantIds, array_slice($rankedIds, 0, 3))) / count($relevant);
                 $recall5 += count(array_intersect($relevantIds, array_slice($rankedIds, 0, 5))) / count($relevant);
                 $reciprocalRank5 += $this->reciprocalRank($relevant, array_slice($rankedIds, 0, 5));
+                $ndcg5 += $this->ndcgAtFive($relevant, $rankedIds);
             } else {
                 $negativeCount++;
                 if ($rankedIds === []) {
@@ -256,11 +262,15 @@ class SemanticRetrievalEvaluator
             'empty_search_result_count' => count($emptySearchResultQuestionIds),
             'empty_search_result_question_ids' => $emptySearchResultQuestionIds,
             'metrics' => [
+                'hit_rate_at_1' => $positiveCount === 0 ? 0.0 : $top1Hits / $positiveCount,
+                'hit_rate_at_3' => $positiveCount === 0 ? 0.0 : $hit3 / $positiveCount,
                 'top1_accuracy' => $positiveCount === 0 ? 0.0 : $top1Hits / $positiveCount,
                 'recall_at_3' => $positiveCount === 0 ? 0.0 : $recall3 / $positiveCount,
                 'recall_at_5' => $positiveCount === 0 ? 0.0 : $recall5 / $positiveCount,
+                // Precision uses five slots per semantic/abstention query; absent ranks count as non-relevant.
                 'precision_at_5' => $retrievalQuestionCount === 0 ? 0.0 : $precision5 / $retrievalQuestionCount,
                 'mrr_at_5' => $positiveCount === 0 ? 0.0 : $reciprocalRank5 / $positiveCount,
+                'ndcg_at_5' => $positiveCount === 0 ? 0.0 : $ndcg5 / $positiveCount,
                 'negative_empty_result_accuracy' => $negativeCount === 0 ? 0.0 : $negativeEmptyHits / $negativeCount,
             ],
             'actual_cost' => ['status' => 'unknown', 'amount' => null, 'currency' => null],
@@ -327,5 +337,25 @@ class SemanticRetrievalEvaluator
         }
 
         return 0.0;
+    }
+
+    /** @param array<string, true> $relevant
+     * @param  list<string>  $rankedIds
+     */
+    private function ndcgAtFive(array $relevant, array $rankedIds): float
+    {
+        $dcg = 0.0;
+        foreach (array_slice($rankedIds, 0, 5) as $index => $documentId) {
+            if (isset($relevant[$documentId])) {
+                $dcg += 1 / log($index + 2, 2);
+            }
+        }
+        $idealRelevantCount = min(5, count($relevant));
+        $idealDcg = 0.0;
+        for ($index = 0; $index < $idealRelevantCount; $index++) {
+            $idealDcg += 1 / log($index + 2, 2);
+        }
+
+        return $idealDcg === 0.0 ? 0.0 : $dcg / $idealDcg;
     }
 }
