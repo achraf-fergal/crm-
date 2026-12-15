@@ -7,6 +7,7 @@ use App\Models\PropertyAttribute;
 use App\Models\PropertyAttributeOption;
 use App\Models\PropertyType;
 use App\Services\PropertyAttributeLegacyBackfillService;
+use App\Services\PropertyAttributeReviewContextStore;
 use App\Services\PropertyAttributeRagRefreshDispatcher;
 use App\Support\AttributeHeadingNormalizer;
 use App\Support\PropertyCoreAttributeMap;
@@ -44,8 +45,8 @@ class PropertyAttributeController extends Controller
         $attributes = $query->orderByRaw("CASE WHEN status = 'pending_review' THEN 0 ELSE 1 END")
             ->orderBy('column_name')->paginate(20)->withQueryString();
 
-        $reviewContext = collect(session('property_attribute_review_context', []))->keyBy('id');
-        session()->forget('property_attribute_review_context');
+        $reviewContext = app(PropertyAttributeReviewContextStore::class)
+            ->forAttributes($attributes->getCollection());
         $legacySelectOptionSuggestions = app(PropertyAttributeLegacyBackfillService::class)
             ->suggestedSelectOptionsFor($attributes->getCollection()->where('data_type', 'select'));
 
@@ -153,6 +154,7 @@ class PropertyAttributeController extends Controller
             return back()->withErrors(['data_type' => 'Add at least one approved option before using the select data type.'])->withInput();
         }
 
+        $oldSnapshot = $this->definitionSnapshot($propertyAttribute);
         $oldVisibility = $this->visibilityState($propertyAttribute);
         $visibilityUpdates = $this->visibilityUpdates($data);
         $reconciliation = DB::transaction(function () use ($data, $aliases, $visibilityUpdates, $propertyAttribute): array {
@@ -173,7 +175,10 @@ class PropertyAttributeController extends Controller
         });
 
         $propertyAttribute->refresh();
-        $this->audit($request, $propertyAttribute, 'metadata_updated', ['definition']);
+        $this->audit($request, $propertyAttribute, 'metadata_updated', ['definition'], [
+            'before' => ['definition' => $oldSnapshot],
+            'after' => ['definition' => $this->definitionSnapshot($propertyAttribute)],
+        ]);
         if ($oldVisibility !== $this->visibilityState($propertyAttribute)) {
             $this->audit($request, $propertyAttribute, 'visibility_updated', ['public', 'filterable', 'semantic', 'chatbot']);
         }
@@ -207,6 +212,7 @@ class PropertyAttributeController extends Controller
             return back()->withErrors(['data_type' => 'Add at least one option before approving a select attribute.'])->withInput();
         }
 
+        $oldSnapshot = $this->definitionSnapshot($propertyAttribute);
         $oldVisibility = $this->visibilityState($propertyAttribute);
         $visibilityUpdates = $this->visibilityUpdates($data);
         $reconciliation = DB::transaction(function () use ($data, $aliases, $visibilityUpdates, $propertyAttribute): array {
@@ -228,7 +234,11 @@ class PropertyAttributeController extends Controller
         });
 
         $propertyAttribute->refresh();
-        $this->audit($request, $propertyAttribute, 'approved', ['status']);
+        $this->audit($request, $propertyAttribute, 'approved', ['status'], [
+            'before' => ['definition' => $oldSnapshot],
+            'after' => ['definition' => $this->definitionSnapshot($propertyAttribute)],
+        ]);
+        app(PropertyAttributeReviewContextStore::class)->forget($propertyAttribute);
         if ($oldVisibility !== $this->visibilityState($propertyAttribute)) {
             $this->audit($request, $propertyAttribute, 'visibility_updated', ['public', 'filterable', 'semantic', 'chatbot']);
         }
@@ -249,6 +259,7 @@ class PropertyAttributeController extends Controller
     {
         $this->ensureAdministrator($request);
         $data = $request->validate(['is_active' => ['required', 'boolean']]);
+        $before = $this->definitionSnapshot($propertyAttribute);
         $active = (bool) $data['is_active'];
         if ($active && $propertyAttribute->status !== 'approved') {
             return back()->withErrors(['is_active' => 'Only an approved definition can be activated.']);
@@ -261,7 +272,10 @@ class PropertyAttributeController extends Controller
                 ? app(PropertyAttributeLegacyBackfillService::class)->reconcile($propertyAttribute->fresh())
                 : ['unresolved' => 0];
         });
-        $this->audit($request, $propertyAttribute, $active ? 'activated' : 'deactivated', ['is_active']);
+        $this->audit($request, $propertyAttribute, $active ? 'activated' : 'deactivated', ['is_active'], [
+            'before' => ['definition' => $before],
+            'after' => ['definition' => $this->definitionSnapshot($propertyAttribute)],
+        ]);
         app(PropertyAttributeRagRefreshDispatcher::class)->dispatchAttribute($propertyAttribute->fresh());
 
         $response = redirect()->route('property-attributes.show', $propertyAttribute);
@@ -274,14 +288,44 @@ class PropertyAttributeController extends Controller
         return $response->with('success', $active ? 'Attribute activated.' : 'Attribute deactivated.');
     }
 
-    public function disable(Request $request, PropertyAttribute $propertyAttribute): RedirectResponse
-    {
+    public function disable(
+        Request $request,
+        PropertyAttribute $propertyAttribute
+    ): RedirectResponse {
         $this->ensureAdministrator($request);
-        $propertyAttribute->update(['is_active' => false]);
-        $this->audit($request, $propertyAttribute, 'deactivated', ['is_active']);
-        app(PropertyAttributeRagRefreshDispatcher::class)->dispatchAttribute($propertyAttribute->fresh());
 
-        return redirect()->route('property-attributes.show', $propertyAttribute)->with('success', 'Attribute deactivated. Its approval status and visibility settings were preserved.');
+        abort_unless($propertyAttribute->status === 'approved', 422);
+        $before = $this->definitionSnapshot($propertyAttribute);
+
+        DB::transaction(function () use ($propertyAttribute): void {
+            $propertyAttribute->update([
+                'status' => 'disabled',
+                'is_active' => false,
+            ]);
+        });
+
+        $propertyAttribute->refresh();
+
+        $this->audit(
+            $request,
+            $propertyAttribute,
+            'disabled',
+            ['status', 'is_active'],
+            [
+                'before' => ['definition' => $before],
+                'after' => ['definition' => $this->definitionSnapshot($propertyAttribute)],
+            ]
+        );
+
+        app(PropertyAttributeRagRefreshDispatcher::class)
+            ->dispatchAttribute($propertyAttribute);
+
+        return redirect()
+            ->route('property-attributes.show', $propertyAttribute)
+            ->with(
+                'success',
+                'Attribute disabled. It can be restored as approved but inactive.'
+            );
     }
 
     public function reject(Request $request, PropertyAttribute $propertyAttribute): RedirectResponse
@@ -289,8 +333,13 @@ class PropertyAttributeController extends Controller
         $this->ensureAdministrator($request);
         abort_unless($propertyAttribute->status === 'pending_review', 422);
 
+        $before = $this->definitionSnapshot($propertyAttribute);
         $propertyAttribute->update(['status' => 'rejected', 'is_active' => false]);
-        $this->audit($request, $propertyAttribute, 'rejected', ['status']);
+        $this->audit($request, $propertyAttribute, 'rejected', ['status'], [
+            'before' => ['definition' => $before],
+            'after' => ['definition' => $this->definitionSnapshot($propertyAttribute)],
+        ]);
+        app(PropertyAttributeReviewContextStore::class)->forget($propertyAttribute);
         app(PropertyAttributeRagRefreshDispatcher::class)->dispatchAttribute($propertyAttribute->fresh());
 
         return redirect()->route('property-attributes.index')->with('success', 'Definition rejected and retained for audit. No property values were imported.');
@@ -301,8 +350,12 @@ class PropertyAttributeController extends Controller
         $this->ensureAdministrator($request);
         abort_unless($propertyAttribute->status === 'disabled', 422);
 
+        $before = $this->definitionSnapshot($propertyAttribute);
         $propertyAttribute->update(['status' => 'approved', 'is_active' => false]);
-        $this->audit($request, $propertyAttribute, 'restored_inactive', ['status']);
+        $this->audit($request, $propertyAttribute, 'restored_inactive', ['status'], [
+            'before' => ['definition' => $before],
+            'after' => ['definition' => $this->definitionSnapshot($propertyAttribute)],
+        ]);
 
         return redirect()->route('property-attributes.show', $propertyAttribute)->with('success', 'Approval restored. The attribute remains inactive until separately enabled.');
     }
@@ -321,13 +374,17 @@ class PropertyAttributeController extends Controller
             'sort_order' => ['nullable', 'integer', 'min:0', 'max:65535'],
         ]);
 
-        $propertyAttribute->options()->create([
+        $option = $propertyAttribute->options()->create([
             'option_value' => trim($data['option_value']),
             'option_label' => trim($data['option_label']),
             'sort_order' => $data['sort_order'] ?? ($propertyAttribute->options()->max('sort_order') + 1),
             'is_active' => true,
         ]);
-        $this->audit($request, $propertyAttribute, 'option_created', ['options']);
+        $this->audit($request, $propertyAttribute, 'option_created', ['options'], [
+            'before' => ['option' => null],
+            'after' => ['option' => $this->optionSnapshot($option)],
+        ]);
+        app(PropertyAttributeRagRefreshDispatcher::class)->dispatchAttribute($propertyAttribute->fresh());
 
         return redirect()->route('property-attributes.show', $propertyAttribute)->with('success', 'Select option added. Its stored value is stable.');
     }
@@ -341,8 +398,16 @@ class PropertyAttributeController extends Controller
             'option_label' => ['required', 'string', 'min:1', 'max:255'],
             'sort_order' => ['required', 'integer', 'min:0', 'max:65535'],
         ]);
-        $option->update(['option_label' => trim($data['option_label']), 'sort_order' => $data['sort_order']]);
-        $this->audit($request, $propertyAttribute, 'option_label_updated', ['options']);
+        $before = $this->optionSnapshot($option);
+        DB::transaction(function () use ($option, $data): void {
+            $option->update(['option_label' => trim($data['option_label']), 'sort_order' => $data['sort_order']]);
+        });
+        $option->refresh();
+        $this->audit($request, $propertyAttribute, 'option_label_updated', ['options'], [
+            'before' => ['option' => $before],
+            'after' => ['option' => $this->optionSnapshot($option)],
+        ]);
+        app(PropertyAttributeRagRefreshDispatcher::class)->dispatchAttribute($propertyAttribute->fresh());
 
         return redirect()->route('property-attributes.show', $propertyAttribute)->with('success', 'Option label updated; the stable option value was not changed.');
     }
@@ -360,8 +425,12 @@ class PropertyAttributeController extends Controller
                 ->withErrors(['option' => 'This option is used by a property and cannot be deleted.']);
         }
 
+        $before = $this->optionSnapshot($option);
         $option->delete();
-        $this->audit($request, $propertyAttribute, 'option_deleted', ['options']);
+        $this->audit($request, $propertyAttribute, 'option_deleted', ['options'], [
+            'before' => ['option' => $before],
+            'after' => ['option' => null],
+        ]);
 
         return redirect()->route('property-attributes.show', $propertyAttribute)->with('success', 'Unused option deleted.');
     }
@@ -471,6 +540,36 @@ class PropertyAttributeController extends Controller
         ];
     }
 
+    /** @return array<string, mixed> */
+    private function definitionSnapshot(PropertyAttribute $attribute): array
+    {
+        return [
+            'column_name' => $attribute->column_name,
+            'description' => $attribute->description,
+            'data_type' => $attribute->data_type,
+            'unit' => $attribute->unit,
+            'aliases' => array_values($attribute->aliases ?? []),
+            'status' => $attribute->status,
+            'is_active' => (bool) $attribute->is_active,
+            'is_public' => (bool) $attribute->is_public,
+            'is_filterable' => (bool) $attribute->is_filterable,
+            'is_semantic' => (bool) $attribute->is_semantic,
+            'is_chatbot_visible' => (bool) $attribute->is_chatbot_visible,
+        ];
+    }
+
+    /** @return array{id: int, option_value: string, option_label: string, sort_order: int, is_active: bool} */
+    private function optionSnapshot(PropertyAttributeOption $option): array
+    {
+        return [
+            'id' => (int) $option->getKey(),
+            'option_value' => (string) $option->option_value,
+            'option_label' => (string) $option->option_label,
+            'sort_order' => (int) $option->sort_order,
+            'is_active' => (bool) $option->is_active,
+        ];
+    }
+
     /** @param array<string, mixed> $data
      * @return array<string, bool>
      */
@@ -487,7 +586,13 @@ class PropertyAttributeController extends Controller
     }
 
     /** @param list<string> $changedFields */
-    private function audit(Request $request, PropertyAttribute $attribute, string $action, array $changedFields): void
+    private function audit(
+        Request $request,
+        PropertyAttribute $attribute,
+        string $action,
+        array $changedFields,
+        array $snapshots = [],
+    ): void
     {
         $risk = AuditLog::riskLevel(AuditLog::PROPERTY_ATTRIBUTE_CHANGED);
         AuditLog::create([
@@ -502,6 +607,7 @@ class PropertyAttributeController extends Controller
                 'change' => $action,
                 'changed_fields' => $changedFields,
                 'risk_label' => $risk['label'],
+                ...$snapshots,
             ],
         ]);
     }

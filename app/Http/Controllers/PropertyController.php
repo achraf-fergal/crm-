@@ -19,6 +19,7 @@ use App\Models\User;
 use App\Models\VisitReport;
 use App\Services\ExportService;
 use App\Services\PropertyAttributeValueService;
+use App\Services\PropertyAttributeReviewContextStore;
 use App\Services\PropertyImportPreviewService;
 use App\Services\PropertyImportService;
 use App\Services\PropertyStatusSyncManager;
@@ -873,11 +874,9 @@ class PropertyController extends Controller implements HasMiddleware
             $sampleValues = collect($parsed['records'])->pluck($unknownKey)->filter(fn ($value) => $value !== null && $value !== '')->take(3)->values()->all();
             $rowCount = collect($parsed['records'])->filter(fn ($record) => isset($record[$unknownKey]) && $record[$unknownKey] !== '')->count();
             $pendingAttributeSummary[] = ['id' => $attribute->id, 'column_name' => $heading, 'sample_values' => $sampleValues, 'row_count' => $rowCount];
+            app(PropertyAttributeReviewContextStore::class)->put($attribute, $rowCount, $sampleValues);
         }
         if ($pendingAttributeSummary !== []) {
-            // Keep the limited examples in this authenticated user's session for the admin review screen only.
-            session()->put('property_attribute_review_context', $pendingAttributeSummary);
-
             return redirect()->route('properties.index')
                 ->with('import_summary', ['imported' => 0, 'failed' => 0])
                 ->with('pending_attribute_summary', $pendingAttributeSummary)

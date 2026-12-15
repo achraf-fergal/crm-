@@ -562,6 +562,40 @@ class PropertyAttributeValueTest extends TestCase
         app(PropertyAttributeValueService::class)->save($property, [$attribute->column_key => 'gas']);
     }
 
+    public function test_select_display_value_uses_active_label_and_falls_back_to_stable_value(): void
+    {
+        $property = Property::factory()->create();
+        $attribute = $this->attribute('terrace_finish_display', 'select', [
+            'status' => 'approved', 'is_active' => true,
+        ]);
+        $attribute->options()->createMany([
+            ['option_value' => 'stone', 'option_label' => 'Pierre naturelle', 'is_active' => true],
+            ['option_value' => 'wood', 'option_label' => 'Bois', 'is_active' => false],
+        ]);
+        PropertyAttributeValue::create([
+            'property_id' => $property->id, 'attribute_key' => $attribute->column_key,
+            'value_text' => 'stone', 'source_header' => 'Terrace finish',
+        ]);
+        $inactiveProperty = Property::factory()->create();
+        PropertyAttributeValue::create([
+            'property_id' => $inactiveProperty->id, 'attribute_key' => $attribute->column_key,
+            'value_text' => 'wood', 'source_header' => 'Terrace finish',
+        ]);
+        $legacyProperty = Property::factory()->create();
+        PropertyAttributeValue::create([
+            'property_id' => $legacyProperty->id, 'attribute_key' => $attribute->column_key,
+            'value_text' => 'legacy', 'source_header' => 'Terrace finish',
+        ]);
+
+        $values = PropertyAttributeValue::query()->with('attribute.options')
+            ->orderBy('id')->get();
+
+        $this->assertSame('stone', $values[0]->typedValue());
+        $this->assertSame('Pierre naturelle', $values[0]->displayValue());
+        $this->assertSame('wood', $values[1]->displayValue());
+        $this->assertSame('legacy', $values[2]->displayValue());
+    }
+
     public function test_property_type_applicability_is_checked_before_saving(): void
     {
         $property = Property::factory()->create();

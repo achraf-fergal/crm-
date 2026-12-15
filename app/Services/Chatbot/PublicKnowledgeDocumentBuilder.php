@@ -39,6 +39,7 @@ class PublicKnowledgeDocumentBuilder
                 'phase.project:id,reference,label,city',
                 'propertyType:id,name,fields',
                 'attributeValues.attribute.propertyTypes:id',
+                'attributeValues.attribute.options',
             ])
             ->orderBy('id')
             ->get();
@@ -161,6 +162,7 @@ class PublicKnowledgeDocumentBuilder
                 'phase.project:id,reference,label,city',
                 'propertyType:id,name,fields',
                 'attributeValues.attribute.propertyTypes:id',
+                'attributeValues.attribute.options',
             ])
             ->whereKey($id)
             ->first();
@@ -341,7 +343,7 @@ class PublicKnowledgeDocumentBuilder
                 && ! $definition->propertyTypes->contains('id', (int) $property->property_type_id)) {
                 continue;
             }
-            $typedValue = $value->typedValue();
+            $typedValue = $value->displayValue();
             if ($typedValue === null || $typedValue === '') {
                 continue;
             }

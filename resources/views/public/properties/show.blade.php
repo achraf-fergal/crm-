@@ -233,7 +233,7 @@
                             continue;
                         }
 
-                        $value = $entry->typedValue();
+                        $value = $entry->displayValue();
 
                         if ($value === null || $value === '') {
                             continue;

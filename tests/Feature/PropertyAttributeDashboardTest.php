@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Property;
+use App\Models\AuditLog;
 use App\Models\PropertyAttribute;
 use App\Models\PropertyAttributeValue;
 use App\Models\PropertyType;
@@ -10,6 +11,11 @@ use App\Models\User;
 use App\Services\PropertyAttributeValueService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Artisan;
+use App\Jobs\RefreshPropertyAttributeRagDocuments;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
@@ -76,6 +82,58 @@ class PropertyAttributeDashboardTest extends TestCase
         $this->assertNull(app(PropertyAttributeValueService::class)->resolve('Orientation terrasse'));
     }
 
+    public function test_admin_can_disable_and_restore_an_attribute_without_reactivating_it(): void
+    {
+        $admin = $this->userWithRole('Administrateur');
+
+        $attribute = $this->attribute('garden_finish', 'Garden finish', 'select', 'approved', true);
+        $attribute->options()->create([
+            'option_value' => 'stone', 'option_label' => 'Stone terrace', 'is_active' => true,
+        ]);
+        $property = Property::factory()->create();
+        app(PropertyAttributeValueService::class)->save($property, [$attribute->column_key => 'stone']);
+        $commercial = $this->userWithRole('Commercial');
+
+        $this->actingAs($commercial)
+            ->patch(route('property-attributes.disable', $attribute))
+            ->assertForbidden();
+
+        $this->actingAs($admin)->get(route('property-attributes.show', $attribute))
+            ->assertOk()->assertSee('Archiver la définition')
+            ->assertSee(route('property-attributes.disable', $attribute));
+
+        $this->actingAs($admin)
+            ->patch(route('property-attributes.disable', $attribute))
+            ->assertRedirect(route('property-attributes.show', $attribute));
+
+        $attribute->refresh();
+
+        $this->assertSame('disabled', $attribute->status);
+        $this->assertFalse($attribute->is_active);
+        $this->assertDatabaseHas('property_attribute_values', [
+            'property_id' => $property->id, 'attribute_key' => $attribute->column_key, 'value_text' => 'stone',
+        ]);
+        $this->assertDatabaseHas('property_attribute_options', [
+            'property_attribute_id' => $attribute->id, 'option_value' => 'stone',
+        ]);
+
+        $this->actingAs($commercial)
+            ->patch(route('property-attributes.restore', $attribute))
+            ->assertForbidden();
+
+        $this->actingAs($admin)
+            ->patch(route('property-attributes.restore', $attribute))
+            ->assertRedirect(route('property-attributes.show', $attribute));
+
+        $attribute->refresh();
+
+        $this->assertSame('approved', $attribute->status);
+        $this->assertFalse($attribute->is_active);
+        $this->assertDatabaseHas('property_attribute_values', [
+            'property_id' => $property->id, 'attribute_key' => $attribute->column_key, 'value_text' => 'stone',
+        ]);
+    }
+
     public function test_create_detail_and_edit_pages_render_in_the_admin_layout(): void
     {
         $admin = $this->userWithRole('Administrateur');
@@ -138,6 +196,11 @@ class PropertyAttributeDashboardTest extends TestCase
         $this->assertFalse($attribute->is_filterable);
         $this->assertTrue($attribute->is_semantic);
         $this->assertFalse($attribute->is_chatbot_visible);
+        $metadataAudit = AuditLog::where('action', AuditLog::PROPERTY_ATTRIBUTE_CHANGED)
+            ->get()->first(fn (AuditLog $log): bool => ($log->details['change'] ?? null) === 'metadata_updated');
+        $this->assertSame('Terrace note', $metadataAudit->details['before']['definition']['column_name']);
+        $this->assertSame('Terrace aspect', $metadataAudit->details['after']['definition']['column_name']);
+        $this->assertSame('approved', $metadataAudit->details['after']['definition']['status']);
     }
 
     public function test_option_labels_can_change_but_used_values_cannot_be_deleted(): void
@@ -157,11 +220,21 @@ class PropertyAttributeDashboardTest extends TestCase
             'source_header' => 'Terrace type',
         ]);
 
+        Queue::fake();
         $this->actingAs($admin)->put(route('property-attributes.options.update', [$attribute, $used]), [
+            'option_value' => 'changed-stable-key',
             'option_label' => 'Private rooftop', 'sort_order' => 4,
         ])->assertRedirect(route('property-attributes.show', $attribute));
         $this->assertSame('roof', $used->fresh()->option_value);
         $this->assertSame('Private rooftop', $used->fresh()->option_label);
+        $optionAudit = AuditLog::where('action', AuditLog::PROPERTY_ATTRIBUTE_CHANGED)
+            ->latest('id')->firstOrFail()->details;
+        $this->assertSame('roof', $optionAudit['before']['option']['option_value']);
+        $this->assertSame('Roof terrace', $optionAudit['before']['option']['option_label']);
+        $this->assertSame('Private rooftop', $optionAudit['after']['option']['option_label']);
+        $this->assertArrayNotHasKey('property_values', $optionAudit);
+        Queue::assertPushed(RefreshPropertyAttributeRagDocuments::class,
+            fn ($job) => $job->attributeKey === $attribute->column_key && $job->afterCommit === true);
 
         $this->actingAs($admin)->delete(route('property-attributes.options.destroy', [$attribute, $used]))
             ->assertRedirect(route('property-attributes.show', $attribute))->assertSessionHasErrors('option');
@@ -184,20 +257,46 @@ class PropertyAttributeDashboardTest extends TestCase
         $this->assertNull(app(PropertyAttributeValueService::class)->resolve($attribute->column_key));
     }
 
-    public function test_excel_review_examples_are_visible_once_in_admin_dashboard_queue(): void
+    public function test_excel_review_examples_are_visible_until_the_shared_cache_context_expires(): void
     {
         $admin = $this->userWithRole('Administrateur');
         $attribute = $this->attribute('legacy_view', 'Legacy view', 'text', 'pending_review');
-        $this->withSession(['property_attribute_review_context' => [[
+        Cache::store('database')->put('property_attribute_review_context:'.$attribute->id, [
             'id' => $attribute->id,
             'column_name' => 'Legacy view',
             'row_count' => 2,
             'sample_values' => ['courtyard', 'garden'],
-        ]]])->actingAs($admin)->get(route('property-attributes.index'))
+        ], now()->addMinutes(30));
+
+        $this->actingAs($admin)->get(route('property-attributes.index'))
             ->assertOk()->assertSee('Legacy view')->assertSee('2 ligne(s) détectée(s)')
             ->assertSee('courtyard')->assertSee('garden');
 
-        $this->assertFalse(session()->has('property_attribute_review_context'));
+        $this->assertNotNull(Cache::store('database')->get('property_attribute_review_context:'.$attribute->id));
+        $this->travel(31)->minutes();
+        $this->actingAs($admin)->get(route('property-attributes.index'))
+            ->assertOk()->assertDontSee('courtyard')->assertDontSee('garden');
+        $this->assertNull(Cache::store('database')->get('property_attribute_review_context:'.$attribute->id));
+    }
+
+    public function test_review_context_cleanup_only_removes_expired_review_context_cache_rows(): void
+    {
+        $cacheTable = config('cache.stores.database.table', 'cache');
+        $prefix = Cache::store('database')->getStore()->getPrefix();
+        $expiredContextKey = $prefix.'property_attribute_review_context:expired-test';
+        $activeContextKey = $prefix.'property_attribute_review_context:active-test';
+        $unrelatedKey = $prefix.'unrelated-expired-cache-entry';
+        DB::table($cacheTable)->insert([
+            ['key' => $expiredContextKey, 'value' => serialize(['sample_values' => ['hidden-example']]), 'expiration' => now()->subMinute()->timestamp],
+            ['key' => $activeContextKey, 'value' => serialize(['sample_values' => ['still-needed']]), 'expiration' => now()->addMinute()->timestamp],
+            ['key' => $unrelatedKey, 'value' => serialize(['other' => true]), 'expiration' => now()->subMinute()->timestamp],
+        ]);
+
+        $this->assertSame(0, Artisan::call('property-attributes:prune-review-context'));
+
+        $this->assertDatabaseMissing($cacheTable, ['key' => $expiredContextKey]);
+        $this->assertDatabaseHas($cacheTable, ['key' => $activeContextKey]);
+        $this->assertDatabaseHas($cacheTable, ['key' => $unrelatedKey]);
     }
 
     private function userWithRole(string $roleName): User

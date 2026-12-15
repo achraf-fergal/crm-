@@ -136,7 +136,7 @@ class PropertyController extends Controller
         $projectReference = trim((string) $request->query('project', ''));
 
         $query = Property::published()
-            ->with(['phase.project', 'propertyType', 'propertyStatus', 'images', 'coverImage', 'maquetteApiConnection', 'attributeValues.attribute.propertyTypes:id']);
+            ->with(['phase.project', 'propertyType', 'propertyStatus', 'images', 'coverImage', 'maquetteApiConnection', 'attributeValues.attribute.propertyTypes:id', 'attributeValues.attribute.options']);
 
         if ($connectionPublicId !== '') {
             $query->whereHas('maquetteApiConnection', function ($q) use ($connectionPublicId) {

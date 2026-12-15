@@ -11,11 +11,13 @@
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
         <div><h2 class="h4 mb-1">{{ $attribute->column_name }}</h2><div class="text-muted font-monospace">{{ $attribute->column_key }}</div></div>
         <div class="d-flex gap-2"><a class="btn btn-outline-secondary" href="{{ route('property-attributes.index') }}">Liste</a>@if($attribute->status !== 'rejected')<a class="btn btn-outline-primary" href="{{ route('property-attributes.edit', $attribute) }}">Modifier les métadonnées</a>@endif</div>
+
     </div>
 
     <div class="row g-4">
         <div class="col-xl-8">
             <div class="card border-0 shadow-sm mb-4"><div class="card-header bg-white d-flex justify-content-between"><strong>Définition</strong><span class="badge text-bg-{{ $attribute->status === 'approved' ? 'success' : ($attribute->status === 'pending_review' ? 'warning' : 'secondary') }}">{{ $attribute->status }}</span></div>
+
                 <div class="card-body"><dl class="row mb-0">
                     <dt class="col-sm-4">Description</dt><dd class="col-sm-8">{{ $attribute->description ?: 'Description à compléter pendant la revue.' }}</dd>
                     <dt class="col-sm-4">Type / unité</dt><dd class="col-sm-8">{{ $attribute->data_type }}{{ $attribute->unit ? ' · '.$attribute->unit : '' }}</dd>
@@ -63,6 +65,19 @@
                 <div class="card border-0 shadow-sm"><div class="card-header bg-white"><strong>État actif</strong></div><div class="card-body">
                     <p>{{ $attribute->is_active ? 'La définition approuvée est active.' : 'La définition approuvée est inactive.' }}</p>
                     <form method="POST" action="{{ route('property-attributes.active', $attribute) }}">@csrf @method('PATCH')<input type="hidden" name="is_active" value="{{ $attribute->is_active ? 0 : 1 }}"><button class="btn {{ $attribute->is_active ? 'btn-outline-danger' : 'btn-success' }} w-100">{{ $attribute->is_active ? 'Désactiver sans changer les visibilités' : 'Activer sans changer les visibilités' }}</button></form>
+                    <form
+                        method="POST"
+                        action="{{ route('property-attributes.disable', $attribute) }}"
+                        class="mt-3"
+                        onsubmit="return confirm('Archiver cette définition ? Les valeurs existantes seront conservées.')"
+                    >
+                        @csrf
+                        @method('PATCH')
+
+                        <button class="btn btn-outline-danger w-100">
+                            Archiver la définition
+                        </button>
+                    </form>
                 </div></div>
             @endif
             @if($attribute->status === 'rejected')

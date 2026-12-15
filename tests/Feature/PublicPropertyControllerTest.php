@@ -308,4 +308,26 @@ class PublicPropertyControllerTest extends TestCase
             ->assertDontSee('TECH-T360-SECRET')
             ->assertDontSee('TECH-GESIMO-SECRET');
     }
+
+    public function test_public_detail_displays_select_option_label_without_changing_stored_value(): void
+    {
+        $property = $this->createProperty(['reference' => 'PUBLIC-SELECT-LABEL-01']);
+        $attribute = PropertyAttribute::create([
+            'column_key' => 'terrace_finish_public', 'column_name' => 'Terrace finish', 'aliases' => [],
+            'data_type' => 'select', 'is_active' => true, 'is_filterable' => false,
+            'is_public' => true, 'is_semantic' => false, 'is_chatbot_visible' => false, 'status' => 'approved',
+        ]);
+        $attribute->options()->create([
+            'option_value' => 'stone', 'option_label' => 'Pierre naturelle', 'is_active' => true,
+        ]);
+        app(PropertyAttributeValueService::class)->save($property, [$attribute->column_key => 'stone']);
+
+        $this->get(route('public.properties.show', $property->reference))->assertOk()
+            ->assertSee('Pierre naturelle')
+            ->assertDontSee('>stone</div>', false);
+
+        $this->assertDatabaseHas('property_attribute_values', [
+            'property_id' => $property->id, 'attribute_key' => $attribute->column_key, 'value_text' => 'stone',
+        ]);
+    }
 }

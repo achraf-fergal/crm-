@@ -115,7 +115,7 @@ class PropertyXlsxImportTest extends TestCase
             ->assertRedirect(route('properties.index'))
             ->assertSessionHas('import_summary', ['imported' => 0, 'failed' => 0])
             ->assertSessionHas('pending_attribute_summary')
-            ->assertSessionHas('property_attribute_review_context');
+            ->assertSessionMissing('property_attribute_review_context');
         $this->assertDatabaseMissing('properties', ['reference' => 'EXCEL-EAV-01']);
 
         $columnKey = AttributeColumnKey::fromHeading('Legacy view');
@@ -153,6 +153,46 @@ class PropertyXlsxImportTest extends TestCase
             'value_text' => 'courtyard',
             'source_header' => 'Legacy view',
         ]);
+    }
+
+    public function test_admin_can_review_commercial_unknown_column_upload_without_importing_rows_or_exposing_samples_to_commercial(): void
+    {
+        $administrator = User::factory()->create(['status' => true]);
+        $administrator->assignRole(Role::firstOrCreate(['name' => 'Administrateur', 'guard_name' => 'web']));
+        $commercial = User::factory()->create(['status' => true]);
+        $commercial->assignRole($this->admin->roles()->firstOrFail());
+        $commercial->assignRole(Role::firstOrCreate(['name' => 'Commercial', 'guard_name' => 'web']));
+        $this->project->agents()->attach($commercial);
+        $sensitiveExample = 'commercial-review-example-unique';
+
+        $file = $this->workbookUpload(
+            [...$this->headers(), 'Balcony material'],
+            [['COMMERCIAL-UNKNOWN-01', 'Bien commercial', '', 'ATLAS-001', 'PHASE-001', 'Appartement', '', 75, 900000, $sensitiveExample]],
+        );
+
+        $this->importThroughPreview($commercial, ['file' => $file])
+            ->assertRedirect(route('properties.index'))
+            ->assertSessionHas('import_summary', ['imported' => 0, 'failed' => 0])
+            ->assertSessionHas('pending_attribute_summary');
+        $this->assertDatabaseMissing('properties', ['reference' => 'COMMERCIAL-UNKNOWN-01']);
+        $attribute = PropertyAttribute::where('column_name', 'Balcony material')->firstOrFail();
+        $this->assertSame('pending_review', $attribute->status);
+
+        // Simulate the administrator's separate browser session.
+        $this->flushSession();
+        $this->actingAs($administrator)->get(route('property-attributes.index'))
+            ->assertOk()->assertSee('Balcony material')->assertSee($sensitiveExample);
+
+        $this->flushSession();
+        $otherCommercial = User::factory()->create(['status' => true]);
+        $otherCommercial->assignRole($this->admin->roles()->firstOrFail());
+        $otherCommercial->assignRole(Role::firstOrCreate(['name' => 'Commercial', 'guard_name' => 'web']));
+        $this->actingAs($otherCommercial)->get(route('property-attributes.index'))->assertForbidden();
+        $this->actingAs($otherCommercial)->get(route('properties.index'))
+            ->assertOk()->assertDontSee($sensitiveExample);
+
+        $serializedAudit = json_encode(\App\Models\AuditLog::all()->pluck('details')->all(), JSON_THROW_ON_ERROR);
+        $this->assertStringNotContainsString($sensitiveExample, $serializedAudit);
     }
 
     public function test_approved_attribute_alias_is_imported_through_the_shared_typed_value_service(): void

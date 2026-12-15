@@ -46,6 +46,7 @@ class PublicPropertySearchService
                 'propertyType:id,name',
                 'maquetteApiConnection:id,public_id',
                 'attributeValues.attribute.propertyTypes:id',
+                'attributeValues.attribute.options',
             ])
             ->select([
                 'id', 'phase_id', 'property_type_id', 'property_status_id',
@@ -675,7 +676,7 @@ class PublicPropertySearchService
                 ->map(fn ($value): array => [
                     'code' => $value->attribute->column_key,
                     'label' => $value->attribute->column_name,
-                    'value' => $value->typedValue(),
+                    'value' => $value->displayValue(),
                     'unit' => $value->attribute->unit,
                 ])->values()->all(),
             'description' => $description !== '' ? Str::limit($description, 400) : null,

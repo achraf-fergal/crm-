@@ -36,4 +36,20 @@ class PropertyAttributeValue extends Model
             default => $this->value_text,
         };
     }
+
+    public function displayValue(): mixed
+    {
+        $value = $this->typedValue();
+        $attribute = $this->attribute;
+
+        if ($value === null || $attribute?->data_type !== 'select' || ! $attribute->relationLoaded('options')) {
+            return $value;
+        }
+
+        $option = $attribute->options->first(fn (PropertyAttributeOption $option): bool =>
+            $option->is_active && $option->option_value === (string) $value
+        );
+
+        return $option?->option_label ?? $value;
+    }
 }

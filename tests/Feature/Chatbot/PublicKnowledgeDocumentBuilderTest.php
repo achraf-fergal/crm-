@@ -510,6 +510,28 @@ class PublicKnowledgeDocumentBuilderTest extends TestCase
         $this->assertSame('sqlite', config('database.default'));
     }
 
+    public function test_select_option_label_is_used_in_rag_document_while_stable_value_is_stored(): void
+    {
+        $property = $this->property();
+        $attribute = $this->attribute('terrace_finish_rag', 'Terrace finish', 'select');
+        $attribute->options()->create([
+            'option_value' => 'stone', 'option_label' => 'Pierre naturelle', 'is_active' => true,
+        ]);
+        app(PropertyAttributeValueService::class)->save($property, [$attribute->column_key => 'stone']);
+
+        $document = $this->propertyDocument($property);
+
+        $this->assertStringContainsString('Terrace finish', $document['content']);
+        $this->assertStringContainsString('Pierre naturelle', $document['content']);
+        $this->assertStringNotContainsString(' : stone', $document['content']);
+        $this->assertSame('stone', PropertyAttributeValue::where('property_id', $property->id)
+            ->where('attribute_key', $attribute->column_key)->value('value_text'));
+        $searchResult = collect(app(PublicPropertySearchService::class)->search([
+            'reference' => $property->reference,
+        ]))->firstWhere('reference', $property->reference);
+        $this->assertSame('Pierre naturelle', collect($searchResult['attributes'])->firstWhere('code', $attribute->column_key)['value']);
+    }
+
     public function test_empty_metadata_and_nullable_display_fields_match_the_document_contract(): void
     {
         $project = $this->project([

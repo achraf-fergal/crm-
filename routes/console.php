@@ -13,4 +13,5 @@ Schedule::command('visit-reports:send-follow-up-reminders')->dailyAt('08:00');
 Schedule::command('notifications:clean-old')->dailyAt('02:00');
 Schedule::command('backup:run')->dailyAt('02:30');
 Schedule::command('maintenance:disable-scheduled')->everyMinute();
+Schedule::command('property-attributes:prune-review-context')->dailyAt('02:15');
 RagSynchronizationSchedule::register(Schedule::getFacadeRoot());
