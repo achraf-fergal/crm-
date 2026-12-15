@@ -11,6 +11,7 @@ use App\Services\Chatbot\RagEvaluation\GoldenDatasetMetrics;
 use App\Services\Chatbot\RagEvaluation\GoldenEvaluationSourceManifest;
 use App\Services\Chatbot\RagEvaluation\SemanticRetrievalEvaluator;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
@@ -354,13 +355,20 @@ class ChatbotRagEvaluate extends Command
             $gitStatus = new Process(['git', 'status', '--porcelain'], base_path());
             $gitStatus->run();
             $databaseConnection = (string) config('database.default');
+            $databaseDriver = (string) config('database.connections.'.$databaseConnection.'.driver');
+            $sqliteRuntimeVersion = $databaseDriver === 'sqlite'
+                ? DB::connection($databaseConnection)->selectOne('select sqlite_version() as version')?->version
+                : null;
             $evaluationSourceConfiguration = [
                 'app.timezone' => (string) config('app.timezone'),
                 'chatbot.project_search.max_results' => (int) config('chatbot.project_search.max_results', 5),
                 'chatbot.property_search.batch_size' => (int) config('chatbot.property_search.batch_size', 200),
                 'chatbot.property_search.max_results' => (int) config('chatbot.property_search.max_results', 5),
                 'database.default' => $databaseConnection,
-                'database.driver' => (string) config('database.connections.'.$databaseConnection.'.driver'),
+                'database.driver' => $databaseDriver,
+                'runtime.php_version' => PHP_VERSION,
+                'runtime.laravel_version' => app()->version(),
+                'runtime.sqlite_version' => is_string($sqliteRuntimeVersion) ? $sqliteRuntimeVersion : null,
             ];
             $evaluationSourceManifest = (new GoldenEvaluationSourceManifest)->build(base_path(), $evaluationSourceConfiguration);
             $report = [

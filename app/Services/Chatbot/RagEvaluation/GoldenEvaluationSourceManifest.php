@@ -8,7 +8,7 @@ use RuntimeException;
 /** Fingerprint the reviewed local code/configuration that determines Golden v2 outcomes. */
 final class GoldenEvaluationSourceManifest
 {
-    public const REVISION = 'crm-mk-immo-golden-v2-evaluation-source-v2';
+    public const REVISION = 'crm-mk-immo-golden-v2-evaluation-source-v3';
 
     /** @var list<string> */
     public const DEPENDENCY_PATHS = [
@@ -39,6 +39,23 @@ final class GoldenEvaluationSourceManifest
         'config/app.php',
         'config/chatbot.php',
         'config/database.php',
+        'composer.lock',
+        'database/migrations/2026_07_14_112223_create_property_types_table.php',
+        'database/migrations/2026_07_14_121549_create_projects_table.php',
+        'database/migrations/2026_07_14_124930_create_phases_table.php',
+        'database/migrations/2026_07_14_141551_add_fields_to_property_types_table.php',
+        'database/migrations/2026_07_15_102713_create_properties_table.php',
+        'database/migrations/2026_08_04_090000_create_property_statuses_table.php',
+        'database/migrations/2026_08_04_090001_add_property_status_id_to_properties.php',
+        'database/migrations/2026_08_04_100000_migrate_source_and_status_data.php',
+        'database/migrations/2026_08_04_100100_drop_status_column_from_properties.php',
+        'database/migrations/2026_08_10_131412_add_publication_fields_to_projects_phases_properties.php',
+        'database/migrations/2026_11_24_161318_add_maquette_architectural_fields_to_properties_table.php',
+        'database/migrations/2026_11_24_173105_make_properties_reference_unique_per_project_or_phase.php',
+        'database/migrations/2026_12_11_000001_create_property_attribute_tables.php',
+        'database/migrations/2026_12_12_000001_add_is_public_to_property_attributes_table.php',
+        'database/migrations/2026_12_12_000002_allow_null_plan_flags_on_properties_table.php',
+        'database/migrations/2026_12_12_000003_stabilize_property_attribute_backfill.php',
         'database/factories/PhaseFactory.php',
         'database/factories/ProjectFactory.php',
         'database/factories/PropertyFactory.php',
