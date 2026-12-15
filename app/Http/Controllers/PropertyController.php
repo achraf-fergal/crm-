@@ -842,6 +842,25 @@ class PropertyController extends Controller implements HasMiddleware
             }
         }
 
+        if (($parsed['blocked_headers'] ?? []) !== [] && ! $isMaquetteSheet) {
+            $blockedErrors = [];
+            foreach ($parsed['blocked_headers'] as $heading => $attribute) {
+                if (! $attribute instanceof PropertyAttribute) {
+                    continue;
+                }
+                match ($attribute->status) {
+                    'pending_review' => $blockedErrors[] = "L’attribut « {$heading} » fait l’objet d’une révision en attente. Approuvez sa définition avant de réimporter.",
+                    'approved' => $blockedErrors[] = "L’attribut « {$heading} » est approuvé mais inactif. Activez sa définition avant de réimporter.",
+                    'disabled' => $blockedErrors[] = "L’attribut « {$heading} » est désactivé. Restaurez sa définition avant de réimporter.",
+                    'rejected' => $blockedErrors[] = "L’attribut « {$heading} » a été rejeté. Rouvrez sa définition avant de réimporter.",
+                    default => $blockedErrors[] = "L’attribut « {$heading} » n’est pas disponible à l’importation.",
+                };
+            }
+            return redirect()->route('properties.index')
+                ->with('import_errors', $blockedErrors)
+                ->with('show_import_modal', true);
+        }
+
         if (($parsed['unknown_headers'] ?? []) !== [] && ! $isMaquetteSheet) {
             $authorizationFailures = collect($previewService->build(
                 $parsed,

@@ -90,13 +90,17 @@ class PropertyImportService
             $headerRow = null;
             $headerColumns = [];
             $unknownColumns = [];
+            $blockedColumns = [];
             $sourceHeaders = [];
             $bestScore = 0;
             $attributeValueService = app(PropertyAttributeValueService::class);
+            $blockedResolutions = [];
             foreach ($candidateRows as $rowNumber) {
                 $mapped = [];
                 $unknown = [];
+                $blocked = [];
                 $sources = [];
+                $rowBlockedResolutions = [];
                 foreach ($rows[$rowNumber] as $columnIndex => $cell) {
                     $label = $this->cellText($cell, true);
                     if ($label === '') {
@@ -115,8 +119,15 @@ class PropertyImportService
                         $mapped[$canonical][] = $columnIndex;
                         $sources[$canonical] = $label;
                     } else {
-                        $unknown['_unknown_'.$columnIndex] = $columnIndex;
-                        $sources['_unknown_'.$columnIndex] = $label;
+                        $resolvedAttribute = $attributeValueService->resolve($label, false);
+                        if ($resolvedAttribute !== null) {
+                            $blocked['_blocked_'.$columnIndex] = $columnIndex;
+                            $sources['_blocked_'.$columnIndex] = $label;
+                            $rowBlockedResolutions[$columnIndex] = $resolvedAttribute;
+                        } else {
+                            $unknown['_unknown_'.$columnIndex] = $columnIndex;
+                            $sources['_unknown_'.$columnIndex] = $label;
+                        }
                     }
                 }
 
@@ -126,7 +137,9 @@ class PropertyImportService
                     $headerRow = $rowNumber;
                     $headerColumns = $mapped;
                     $unknownColumns = $unknown;
+                    $blockedColumns = $blocked;
                     $sourceHeaders = $sources;
+                    $blockedResolutions = $rowBlockedResolutions;
                 }
             }
 
@@ -216,6 +229,11 @@ class PropertyImportService
             }
 
             $unknownHeaders = array_intersect_key($sourceHeaders, $unknownColumns);
+            $blockedHeaders = [];
+            foreach (array_intersect_key($sourceHeaders, $blockedColumns) as $blockedKey => $heading) {
+                $columnIndex = $blockedColumns[$blockedKey];
+                $blockedHeaders[$heading] = $blockedResolutions[$columnIndex] ?? null;
+            }
 
             return [
                 'records' => $records,
@@ -224,6 +242,7 @@ class PropertyImportService
                 'header_row' => $headerRow,
                 'source_headers' => $sourceHeaders,
                 'unknown_headers' => $unknownHeaders,
+                'blocked_headers' => $blockedHeaders,
             ];
         } catch (Throwable $exception) {
             Log::warning('Unable to read property import workbook.', [

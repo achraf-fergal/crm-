@@ -18,7 +18,7 @@ class PropertyAttributeReviewContextStore
         $samples = collect($sampleValues)
             ->filter(fn ($value): bool => is_scalar($value))
             ->take(3)
-            ->map(fn ($value): string => mb_substr((string) $value, 0, 120))
+            ->map(fn ($value): string => self::formatSampleValue($value))
             ->values()
             ->all();
 
