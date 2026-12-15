@@ -8,6 +8,7 @@ use App\Services\Chatbot\PublicProjectSearchService;
 use App\Services\Chatbot\PublicPropertySearchService;
 use App\Services\Chatbot\Rag\RagCandidateRevalidationService;
 use App\Services\Chatbot\RagEvaluation\GoldenDatasetMetrics;
+use App\Services\Chatbot\RagEvaluation\GoldenEvaluationSourceManifest;
 use App\Services\Chatbot\RagEvaluation\SemanticRetrievalEvaluator;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\File;
@@ -328,21 +329,7 @@ class ChatbotRagEvaluate extends Command
                         default => null,
                     };
                     if ($entity !== null) {
-                        $references[$entity] = array_map(
-                            static function (array $row) use ($id): string {
-                                $reference = $row['reference'] ?? null;
-
-                                if (! is_string($reference) || trim($reference) === '') {
-                                    throw new InvalidArgumentException(
-                                        "SQL result for question {$id} has a missing or invalid reference."
-                                    );
-                                }
-
-                                return $reference;
-                            },
-                            $results
-                        );
-
+                        $references[$entity] = $this->extractSqlReferences($results, $id);
                         sort($references[$entity], SORT_STRING);
                     }
                 }
@@ -366,10 +353,16 @@ class ChatbotRagEvaluate extends Command
             $commit->run();
             $gitStatus = new Process(['git', 'status', '--porcelain'], base_path());
             $gitStatus->run();
-            $evaluationSourceSha256 = hash('sha256', json_encode([
-                hash_file('sha256', __FILE__),
-                hash_file('sha256', app_path('Services/Chatbot/RagEvaluation/GoldenDatasetMetrics.php')),
-            ], JSON_THROW_ON_ERROR));
+            $databaseConnection = (string) config('database.default');
+            $evaluationSourceConfiguration = [
+                'app.timezone' => (string) config('app.timezone'),
+                'chatbot.project_search.max_results' => (int) config('chatbot.project_search.max_results', 5),
+                'chatbot.property_search.batch_size' => (int) config('chatbot.property_search.batch_size', 200),
+                'chatbot.property_search.max_results' => (int) config('chatbot.property_search.max_results', 5),
+                'database.default' => $databaseConnection,
+                'database.driver' => (string) config('database.connections.'.$databaseConnection.'.driver'),
+            ];
+            $evaluationSourceManifest = (new GoldenEvaluationSourceManifest)->build(base_path(), $evaluationSourceConfiguration);
             $report = [
                 'report_schema_version' => 'crm-mk-immo-rag-evaluation-v2',
                 'dataset' => 'golden-v2',
@@ -380,7 +373,10 @@ class ChatbotRagEvaluate extends Command
                 'rag_fixture_revision' => $fixture['rag_fixture_revision'],
                 'app_commit' => $commit->isSuccessful() ? trim($commit->getOutput()) : null,
                 'app_worktree_clean' => $gitStatus->isSuccessful() && trim($gitStatus->getOutput()) === '',
-                'evaluation_source_sha256' => $evaluationSourceSha256,
+                'evaluation_source_sha256' => $evaluationSourceManifest['sha256'],
+                'evaluation_source_manifest_revision' => $evaluationSourceManifest['revision'],
+                'evaluation_source_dependencies' => $evaluationSourceManifest['dependencies'],
+                'evaluation_source_configuration' => $evaluationSourceManifest['configuration'],
                 'k' => $k,
                 'top_k' => $k,
                 'case_ids' => $questionIds,
@@ -542,8 +538,36 @@ class ChatbotRagEvaluate extends Command
             || ! is_string($baseline['review'] ?? null) || trim($baseline['review']) === '') {
             return ['status' => 'NO_GO', 'acceptance' => 'NO_GO', 'regressed_case_ids' => [], 'regressed_metrics' => []];
         }
-        if (! is_string($baseline['evaluation_source_sha256'] ?? null)
-            || ! hash_equals((string) $report['evaluation_source_sha256'], $baseline['evaluation_source_sha256'])) {
+        $baselineSourceManifest = [
+            'revision' => $baseline['evaluation_source_manifest_revision'] ?? null,
+            'dependencies' => $baseline['evaluation_source_dependencies'] ?? null,
+            'configuration' => $baseline['evaluation_source_configuration'] ?? null,
+            'sha256' => $baseline['evaluation_source_sha256'] ?? null,
+        ];
+        $currentSourceManifest = [
+            'revision' => $report['evaluation_source_manifest_revision'] ?? null,
+            'dependencies' => $report['evaluation_source_dependencies'] ?? null,
+            'configuration' => $report['evaluation_source_configuration'] ?? null,
+            'sha256' => $report['evaluation_source_sha256'] ?? null,
+        ];
+        if (! GoldenEvaluationSourceManifest::isWellFormed($baselineSourceManifest)
+            || ! GoldenEvaluationSourceManifest::isWellFormed($currentSourceManifest)) {
+            return ['status' => 'INVALID_COMPARISON', 'acceptance' => 'INVALID_COMPARISON', 'reviewed_baseline_revision' => $baseline['revision'], 'regressed_case_ids' => [], 'regressed_metrics' => []];
+        }
+        if ($baselineSourceManifest['revision'] !== $currentSourceManifest['revision']) {
+            return ['status' => 'STALE_BASELINE', 'acceptance' => 'STALE_BASELINE', 'reviewed_baseline_revision' => $baseline['revision'], 'regressed_case_ids' => [], 'regressed_metrics' => []];
+        }
+        $baselineDependencies = $baselineSourceManifest['dependencies'];
+        $currentDependencies = $currentSourceManifest['dependencies'];
+        ksort($baselineDependencies, SORT_STRING);
+        ksort($currentDependencies, SORT_STRING);
+        $baselineConfiguration = $baselineSourceManifest['configuration'];
+        $currentConfiguration = $currentSourceManifest['configuration'];
+        ksort($baselineConfiguration, SORT_STRING);
+        ksort($currentConfiguration, SORT_STRING);
+        if ($baselineDependencies !== $currentDependencies
+            || $baselineConfiguration !== $currentConfiguration
+            || ! hash_equals($currentSourceManifest['sha256'], $baselineSourceManifest['sha256'])) {
             return ['status' => 'STALE_BASELINE', 'acceptance' => 'STALE_BASELINE', 'reviewed_baseline_revision' => $baseline['revision'], 'regressed_case_ids' => [], 'regressed_metrics' => []];
         }
         if (($baseline['schema_revision'] ?? null) !== $report['schema_revision']

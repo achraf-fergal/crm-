@@ -8,6 +8,7 @@ use App\Services\Chatbot\PublicPhaseSearchService;
 use App\Services\Chatbot\PublicProjectSearchService;
 use App\Services\Chatbot\PublicPropertySearchService;
 use App\Services\Chatbot\RagEvaluation\GoldenDatasetMetrics;
+use App\Services\Chatbot\RagEvaluation\GoldenEvaluationSourceManifest;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Storage;
@@ -65,8 +66,8 @@ class GoldenDatasetCommandTest extends TestCase
         $this->assertSame('crm-mk-immo-rag-evaluation-v2', $report['report_schema_version']);
         $this->assertSame('golden-v2', $report['dataset']);
         $this->assertSame(5, $report['k']);
-        $this->assertSame('STALE_BASELINE', $report['baseline']['status']);
-        $this->assertSame('STALE_BASELINE', $report['baseline']['acceptance']);
+        $this->assertSame('INVALID_COMPARISON', $report['baseline']['status']);
+        $this->assertSame('INVALID_COMPARISON', $report['baseline']['acceptance']);
         $this->assertArrayNotHasKey('passed', $report['baseline']);
         $this->assertSame([], $report['baseline']['regressed_case_ids']);
         $this->assertSame([], $report['baseline']['regressed_metrics']);
@@ -80,6 +81,16 @@ class GoldenDatasetCommandTest extends TestCase
         $this->assertArrayNotHasKey('false_abstention_rate', $report['metrics']);
         $this->assertNotEmpty($report['dataset_revision']);
         $this->assertSame($report['dataset_revision'], $report['dataset_sha256']);
+        $this->assertSame(GoldenEvaluationSourceManifest::REVISION, $report['evaluation_source_manifest_revision']);
+        $this->assertNotEmpty($report['evaluation_source_dependencies']);
+        $this->assertSame(
+            GoldenEvaluationSourceManifest::fingerprint(
+                $report['evaluation_source_manifest_revision'],
+                $report['evaluation_source_dependencies'],
+                $report['evaluation_source_configuration'],
+            ),
+            $report['evaluation_source_sha256'],
+        );
         $this->assertSame('crm-mk-immo-golden-v2', $report['schema_revision']);
         $this->assertSame($report['case_ids'], array_keys($report['cases']));
         $this->assertNotEmpty($report['sqlite_fixture_revision']);
@@ -201,6 +212,27 @@ class GoldenDatasetCommandTest extends TestCase
         }
     }
 
+    public function test_only_an_exact_compatible_reviewed_baseline_returns_go(): void
+    {
+        Storage::fake('local');
+        GoldenDatasetFixtureSeeder::seed();
+        $temporaryBaseline = sys_get_temp_dir().DIRECTORY_SEPARATOR.'golden-compatible-'.bin2hex(random_bytes(6)).'.json';
+        config()->set('chatbot-rag.evaluation.baseline_path', $temporaryBaseline);
+
+        try {
+            $this->assertSame(1, $this->runGoldenCommand('golden-compatible-seed.json'));
+            $seedReport = $this->storedReport('golden-compatible-seed.json');
+            file_put_contents($temporaryBaseline, json_encode($this->reviewedBaselineForTest($seedReport), JSON_THROW_ON_ERROR));
+
+            $this->assertSame(0, $this->runGoldenCommand('golden-compatible-go.json'));
+            $report = $this->storedReport('golden-compatible-go.json');
+            $this->assertSame('COMPARED', $report['baseline']['status']);
+            $this->assertSame('GO', $report['baseline']['acceptance']);
+        } finally {
+            @unlink($temporaryBaseline);
+        }
+    }
+
     public function test_baseline_source_hash_and_metric_schema_fail_closed(): void
     {
         Storage::fake('local');
@@ -218,7 +250,46 @@ class GoldenDatasetCommandTest extends TestCase
             file_put_contents($temporaryBaseline, json_encode($baseline, JSON_THROW_ON_ERROR));
             $this->assertSame(1, $this->runGoldenCommand('golden-source-mismatch.json'));
             $report = $this->storedReport('golden-source-mismatch.json');
-            $this->assertSame('STALE_BASELINE', $report['baseline']['status']);
+            $this->assertSame('INVALID_COMPARISON', $report['baseline']['status']);
+
+            $baseline = $this->reviewedBaselineForTest($seedReport);
+            $baseline['evaluation_source_dependencies']['app/Services/Chatbot/RagEvaluation/SemanticRetrievalEvaluator.php'] = str_repeat('0', 64);
+            $baseline['evaluation_source_sha256'] = GoldenEvaluationSourceManifest::fingerprint(
+                $baseline['evaluation_source_manifest_revision'],
+                $baseline['evaluation_source_dependencies'],
+                $baseline['evaluation_source_configuration'],
+            );
+            file_put_contents($temporaryBaseline, json_encode($baseline, JSON_THROW_ON_ERROR));
+            $this->assertSame(1, $this->runGoldenCommand('golden-dependency-mismatch.json'));
+            $this->assertSame('STALE_BASELINE', $this->storedReport('golden-dependency-mismatch.json')['baseline']['status']);
+
+            $baseline = $this->reviewedBaselineForTest($seedReport);
+            $baseline['evaluation_source_manifest_revision'] = 'older-manifest-revision';
+            $baseline['evaluation_source_sha256'] = GoldenEvaluationSourceManifest::fingerprint(
+                $baseline['evaluation_source_manifest_revision'],
+                $baseline['evaluation_source_dependencies'],
+                $baseline['evaluation_source_configuration'],
+            );
+            file_put_contents($temporaryBaseline, json_encode($baseline, JSON_THROW_ON_ERROR));
+            $this->assertSame(1, $this->runGoldenCommand('golden-manifest-revision-mismatch.json'));
+            $this->assertSame('STALE_BASELINE', $this->storedReport('golden-manifest-revision-mismatch.json')['baseline']['status']);
+
+            $baseline = $this->reviewedBaselineForTest($seedReport);
+            file_put_contents($temporaryBaseline, json_encode($baseline, JSON_THROW_ON_ERROR));
+            $originalLimit = (int) config('chatbot.property_search.max_results', 5);
+            config()->set('chatbot.property_search.max_results', $originalLimit + 1);
+            try {
+                $this->assertSame(1, $this->runGoldenCommand('golden-runtime-config-mismatch.json'));
+                $this->assertSame('STALE_BASELINE', $this->storedReport('golden-runtime-config-mismatch.json')['baseline']['status']);
+            } finally {
+                config()->set('chatbot.property_search.max_results', $originalLimit);
+            }
+
+            $baseline = $this->reviewedBaselineForTest($seedReport);
+            unset($baseline['evaluation_source_dependencies']);
+            file_put_contents($temporaryBaseline, json_encode($baseline, JSON_THROW_ON_ERROR));
+            $this->assertSame(1, $this->runGoldenCommand('golden-missing-dependency-manifest.json'));
+            $this->assertSame('INVALID_COMPARISON', $this->storedReport('golden-missing-dependency-manifest.json')['baseline']['status']);
 
             $baseline = $this->reviewedBaselineForTest($seedReport);
             unset($baseline['metrics']['mrr']);
@@ -373,6 +444,9 @@ class GoldenDatasetCommandTest extends TestCase
             'rag_fixture_revision' => $report['rag_fixture_revision'],
             'sqlite_public_document_snapshot_sha256' => $report['sqlite_public_document_snapshot_sha256'],
             'evaluation_source_sha256' => $report['evaluation_source_sha256'],
+            'evaluation_source_manifest_revision' => $report['evaluation_source_manifest_revision'],
+            'evaluation_source_dependencies' => $report['evaluation_source_dependencies'],
+            'evaluation_source_configuration' => $report['evaluation_source_configuration'],
             'top_k' => $report['top_k'],
             'case_ids' => $report['case_ids'],
             'metrics' => $report['metrics'],
