@@ -98,7 +98,7 @@ class SemanticRetrievalEvaluator
      * @param  array{model: string, dimension: int, input_format: string, usage_metadata?: array<string, mixed>|null, vectors_sha256?: string|null, minimum_similarity?: float|null}  $embedding
      * @return array<string, mixed>
      */
-    public function evaluate(array $dataset, array $rankings, array $embedding): array
+    public function evaluate(array $dataset, array $rankings, array $embedding, bool $allowUnknownRetrievedDocuments = false): array
     {
         $documents = $dataset['documents'] ?? null;
         if (! is_array($documents) || ! array_is_list($documents) || $documents === []) {
@@ -205,7 +205,7 @@ class SemanticRetrievalEvaluator
         foreach ($retrievalQuestionIds as $id => $_) {
             $question = $questionById[$id];
             $relevant = array_fill_keys($question['relevant_document_ids'], true);
-            $ranked = $this->normalizeRanking($rankings[$id], $id, $corpusDocumentIds);
+            $ranked = $this->normalizeRanking($rankings[$id], $id, $corpusDocumentIds, $allowUnknownRetrievedDocuments);
             $rankedIds = array_column($ranked, 'document_id');
             if ($rankedIds === []) {
                 $emptySearchResultQuestionIds[] = $id;
@@ -231,7 +231,9 @@ class SemanticRetrievalEvaluator
                 }
             }
 
-            $precision5 += count(array_intersect(array_keys($relevant), array_slice($rankedIds, 0, 5))) / 5;
+            if ($question['retrieval_mode'] === 'semantic') {
+                $precision5 += count(array_intersect(array_keys($relevant), array_slice($rankedIds, 0, 5))) / 5;
+            }
             $resultRecords[$id] = $ranked;
         }
 
@@ -267,8 +269,8 @@ class SemanticRetrievalEvaluator
                 'top1_accuracy' => $positiveCount === 0 ? 0.0 : $top1Hits / $positiveCount,
                 'recall_at_3' => $positiveCount === 0 ? 0.0 : $recall3 / $positiveCount,
                 'recall_at_5' => $positiveCount === 0 ? 0.0 : $recall5 / $positiveCount,
-                // Precision uses five slots per semantic/abstention query; absent ranks count as non-relevant.
-                'precision_at_5' => $retrievalQuestionCount === 0 ? 0.0 : $precision5 / $retrievalQuestionCount,
+                // Precision uses five slots per positive semantic query; absent ranks count as non-relevant.
+                'precision_at_5' => $positiveCount === 0 ? 0.0 : $precision5 / $positiveCount,
                 'mrr_at_5' => $positiveCount === 0 ? 0.0 : $reciprocalRank5 / $positiveCount,
                 'ndcg_at_5' => $positiveCount === 0 ? 0.0 : $ndcg5 / $positiveCount,
                 'negative_empty_result_accuracy' => $negativeCount === 0 ? 0.0 : $negativeEmptyHits / $negativeCount,
@@ -297,7 +299,7 @@ class SemanticRetrievalEvaluator
      * @param  array<string, true>  $corpusDocumentIds
      * @return array<int, array{document_id: string, cosine_similarity: float}>
      */
-    private function normalizeRanking(array $ranking, string $questionId, array $corpusDocumentIds): array
+    private function normalizeRanking(array $ranking, string $questionId, array $corpusDocumentIds, bool $allowUnknownDocumentIds = false): array
     {
         $normalized = [];
         $seen = [];
@@ -305,7 +307,9 @@ class SemanticRetrievalEvaluator
         $previousId = null;
         foreach ($ranking as $item) {
             $documentId = is_array($item) ? ($item['document_id'] ?? null) : null;
-            if (! is_string($documentId) || $documentId === '' || ! isset($corpusDocumentIds[$documentId]) || isset($seen[$documentId])) {
+            if (! is_string($documentId) || $documentId === ''
+                || (! $allowUnknownDocumentIds && ! isset($corpusDocumentIds[$documentId]))
+                || isset($seen[$documentId])) {
                 throw new InvalidArgumentException("Ranking for {$questionId} has an invalid or duplicate document ID.");
             }
             $seen[$documentId] = true;

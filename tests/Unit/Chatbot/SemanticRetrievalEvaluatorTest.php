@@ -93,11 +93,89 @@ class SemanticRetrievalEvaluatorTest extends TestCase
         $this->assertEqualsWithDelta(0.5, $report['metrics']['hit_rate_at_3'], 0.000001);
         $this->assertEqualsWithDelta(0.5, $report['metrics']['recall_at_3'], 0.000001);
         $this->assertEqualsWithDelta(0.5, $report['metrics']['recall_at_5'], 0.000001);
-        $this->assertEqualsWithDelta(2 / 15, $report['metrics']['precision_at_5'], 0.000001);
+        $this->assertEqualsWithDelta(0.2, $report['metrics']['precision_at_5'], 0.000001);
         $this->assertEqualsWithDelta(0.5, $report['metrics']['mrr_at_5'], 0.000001);
         $this->assertGreaterThan(0.0, $report['metrics']['ndcg_at_5']);
         $this->assertEqualsWithDelta(1.0, $report['metrics']['negative_empty_result_accuracy'], 0.000001);
         $this->assertSame(['status' => 'unknown', 'amount' => null, 'currency' => null], $report['actual_cost']);
+    }
+
+    public function test_abstention_queries_do_not_change_positive_query_precision_at_5(): void
+    {
+        $evaluator = new SemanticRetrievalEvaluator;
+        $dataset = [
+            'documents' => [['document_id' => 'relevant'], ['document_id' => 'other']],
+            'questions' => [[
+                'id' => 'semantic',
+                'retrieval_mode' => 'semantic',
+                'relevant_document_ids' => ['relevant'],
+                'is_negative' => false,
+            ]],
+        ];
+        $embedding = ['model' => 'test', 'dimension' => 2, 'input_format' => 'test'];
+        $ranking = ['semantic' => [['document_id' => 'other', 'cosine_similarity' => 0.9]]];
+        $positiveOnly = $evaluator->evaluate($dataset, $ranking, $embedding);
+        $dataset['questions'][] = [
+            'id' => 'abstention',
+            'retrieval_mode' => 'abstain',
+            'relevant_document_ids' => [],
+            'is_negative' => true,
+        ];
+        $ranking['abstention'] = [];
+        $withAbstention = $evaluator->evaluate($dataset, $ranking, $embedding);
+
+        $this->assertSame($positiveOnly['metrics']['precision_at_5'], $withAbstention['metrics']['precision_at_5']);
+        $this->assertEqualsWithDelta(1.0, $withAbstention['metrics']['negative_empty_result_accuracy'], 0.000001);
+    }
+
+    public function test_unknown_raw_candidate_is_false_positive_without_changing_current_corpus_hash(): void
+    {
+        $evaluator = new SemanticRetrievalEvaluator;
+        $dataset = [
+            'documents' => [['document_id' => 'current-property']],
+            'questions' => [[
+                'id' => 'q',
+                'retrieval_mode' => 'semantic',
+                'relevant_document_ids' => ['current-property'],
+                'is_negative' => false,
+            ]],
+        ];
+        $embedding = ['model' => 'test', 'dimension' => 2, 'input_format' => 'test'];
+        $raw = $evaluator->evaluate($dataset, ['q' => [
+            ['document_id' => 'stale-property', 'cosine_similarity' => 0.95],
+            ['document_id' => 'current-property', 'cosine_similarity' => 0.9],
+        ]], $embedding, allowUnknownRetrievedDocuments: true);
+        $empty = $evaluator->evaluate($dataset, ['q' => []], $embedding);
+
+        $this->assertEqualsWithDelta(0.0, $raw['metrics']['hit_rate_at_1'], 0.000001);
+        $this->assertSame(1.0, $raw['metrics']['recall_at_5']);
+        $this->assertEqualsWithDelta(0.2, $raw['metrics']['precision_at_5'], 0.000001);
+        $this->assertSame($empty['corpus_sha256'], $raw['corpus_sha256']);
+    }
+
+    public function test_missing_current_relevance_label_and_unknown_eligible_ranking_remain_invalid(): void
+    {
+        $evaluator = new SemanticRetrievalEvaluator;
+        $embedding = ['model' => 'test', 'dimension' => 2, 'input_format' => 'test'];
+        $dataset = [
+            'documents' => [['document_id' => 'current-property']],
+            'questions' => [[
+                'id' => 'q',
+                'retrieval_mode' => 'semantic',
+                'relevant_document_ids' => ['missing-property'],
+                'is_negative' => false,
+            ]],
+        ];
+        try {
+            $evaluator->evaluate($dataset, ['q' => []], $embedding, allowUnknownRetrievedDocuments: true);
+            $this->fail('A relevant label outside the current corpus must be rejected.');
+        } catch (InvalidArgumentException $exception) {
+            $this->assertStringContainsString('invalid relevant document ID', $exception->getMessage());
+        }
+
+        $dataset['questions'][0]['relevant_document_ids'] = ['current-property'];
+        $this->expectException(InvalidArgumentException::class);
+        $evaluator->evaluate($dataset, ['q' => [['document_id' => 'stale-property', 'cosine_similarity' => 0.9]]], $embedding);
     }
 
     public function test_ndcg_and_hit_metrics_cover_perfect_reversed_empty_and_partial_rankings(): void

@@ -8,6 +8,8 @@ use App\Services\Chatbot\Rag\RagSemanticVectorSearchService;
 use App\Services\Chatbot\RagEvaluation\RagRetrievalEvaluationAdapter;
 use App\Services\Chatbot\RagEvaluation\SemanticRetrievalEvaluator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use InvalidArgumentException;
+use LogicException;
 use Mockery;
 use RuntimeException;
 use Tests\TestCase;
@@ -55,9 +57,9 @@ class RagRetrievalEvaluationAdapterTest extends TestCase
             'rejection_reason_code' => 'eligible',
         ]]);
         $documents = Mockery::mock(PublicKnowledgeDocumentBuilder::class);
-        $documents->shouldReceive('iterateEligibleDocuments')->once()->andReturn((static function (): \Generator {
+        $documents->shouldReceive('iterateEligibleDocuments')->twice()->andReturnUsing(static function (): \Generator {
             yield ['document_key' => 'property:13', 'document_type' => 'property', 'content' => 'PRIVATE CONTENT MUST NOT BE REPORTED'];
-        })());
+        });
 
         $adapter = new RagRetrievalEvaluationAdapter($search, $revalidation, $documents, new SemanticRetrievalEvaluator);
         $report = $adapter->evaluateLive($this->dataset(), true);
@@ -69,6 +71,13 @@ class RagRetrievalEvaluationAdapterTest extends TestCase
         $this->assertSame(['sql-only'], $report['raw_vector_retrieval']['sql_routed_question_ids']);
         $this->assertSame(1, $report['candidate_decisions']['positive'][1]['eligible_rank']);
         $this->assertSame(2, $report['candidate_decisions']['positive'][1]['raw_rank']);
+        $expectedCorpusHash = hash('sha256', json_encode([[
+            'document_id' => 'property:13',
+            'document_type' => 'property',
+            'content' => 'PRIVATE CONTENT MUST NOT BE REPORTED',
+        ]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR));
+        $this->assertSame($expectedCorpusHash, $report['raw_vector_retrieval']['corpus_sha256']);
+        $this->assertSame($report['raw_vector_retrieval']['corpus_sha256'], $report['post_sql_revalidation']['corpus_sha256']);
         $this->assertStringNotContainsString('PRIVATE CONTENT MUST NOT BE REPORTED', json_encode($report, JSON_THROW_ON_ERROR));
     }
 
@@ -77,7 +86,7 @@ class RagRetrievalEvaluationAdapterTest extends TestCase
         $search = Mockery::mock(RagSemanticVectorSearchService::class);
         $search->shouldReceive('search')->never();
         $revalidation = Mockery::mock(RagCandidateRevalidationService::class);
-        $documents = Mockery::mock(PublicKnowledgeDocumentBuilder::class);
+        $documents = $this->snapshotBuilder();
         $adapter = new RagRetrievalEvaluationAdapter($search, $revalidation, $documents, new SemanticRetrievalEvaluator);
 
         try {
@@ -90,9 +99,120 @@ class RagRetrievalEvaluationAdapterTest extends TestCase
         try {
             $adapter->evaluateLive($this->dataset(false), true);
             $this->fail('Expected unreviewed relevance labels to be rejected.');
-        } catch (\InvalidArgumentException $exception) {
+        } catch (InvalidArgumentException $exception) {
             $this->assertStringContainsString('not human-reviewed', $exception->getMessage());
         }
+    }
+
+    public function test_invalid_datasets_and_top_k_fail_preflight_before_retrieval(): void
+    {
+        $mutations = [
+            static function (array $dataset): array {
+                $dataset['questions'][] = $dataset['questions'][0];
+
+                return $dataset;
+            },
+            static function (array $dataset): array {
+                $dataset['questions'][0]['relevant_document_ids'] = ['property:404'];
+
+                return $dataset;
+            },
+            static function (array $dataset): array {
+                $dataset['questions'][0]['retrieval_mode'] = 'unknown';
+
+                return $dataset;
+            },
+            static function (array $dataset): array {
+                $dataset['questions'][0]['relevance_reviewed'] = false;
+
+                return $dataset;
+            },
+            static function (array $dataset): array {
+                unset($dataset['dataset_revision']);
+
+                return $dataset;
+            },
+        ];
+
+        foreach ($mutations as $mutate) {
+            $search = Mockery::mock(RagSemanticVectorSearchService::class);
+            $search->shouldReceive('search')->never();
+            $adapter = new RagRetrievalEvaluationAdapter(
+                $search,
+                Mockery::mock(RagCandidateRevalidationService::class),
+                $this->snapshotBuilder(),
+                new SemanticRetrievalEvaluator,
+            );
+            try {
+                $adapter->evaluateLive($mutate($this->dataset()), true);
+                $this->fail('Malformed evaluation cases must fail preflight.');
+            } catch (InvalidArgumentException) {
+                $this->assertTrue(true);
+            }
+        }
+
+        config(['chatbot-rag.semantic_search.maximum_top_k' => 5]);
+        $search = Mockery::mock(RagSemanticVectorSearchService::class);
+        $search->shouldReceive('search')->never();
+        $adapter = new RagRetrievalEvaluationAdapter(
+            $search,
+            Mockery::mock(RagCandidateRevalidationService::class),
+            $this->snapshotBuilder(),
+            new SemanticRetrievalEvaluator,
+        );
+        try {
+            $adapter->evaluateLive($this->dataset(), true, 6);
+            $this->fail('Out-of-bounds topK must fail preflight.');
+        } catch (InvalidArgumentException $exception) {
+            $this->assertStringContainsString('topK', $exception->getMessage());
+        }
+    }
+
+    public function test_snapshot_change_returns_invalid_status_after_retrieval(): void
+    {
+        $search = Mockery::mock(RagSemanticVectorSearchService::class);
+        $search->shouldReceive('search')->once()->andReturn([[
+            'document_key' => 'property:13', 'document_type' => 'property', 'source_type' => 'property',
+            'source_id' => 13, 'similarity' => 0.9, 'content_hash' => str_repeat('b', 64),
+        ]]);
+        $revalidation = Mockery::mock(RagCandidateRevalidationService::class);
+        $revalidation->shouldReceive('evaluateCandidates')->once()->andReturn([[
+            'document_key' => 'property:13', 'raw_rank' => 1, 'eligible_rank' => 1,
+            'indexed_content_hash' => str_repeat('b', 64), 'current_source_hash' => str_repeat('b', 64),
+            'similarity' => 0.9, 'eligible' => true, 'rejection_reason_code' => 'eligible',
+        ]]);
+        $documents = Mockery::mock(PublicKnowledgeDocumentBuilder::class);
+        $documents->shouldReceive('iterateEligibleDocuments')->twice()->andReturn(
+            $this->snapshotGenerator('before'),
+            $this->snapshotGenerator('after'),
+        );
+
+        $report = (new RagRetrievalEvaluationAdapter($search, $revalidation, $documents, new SemanticRetrievalEvaluator))
+            ->evaluateLive($this->dataset(), true);
+
+        $this->assertSame('snapshot_changed_during_evaluation', $report['status']);
+        $this->assertFalse($report['valid']);
+        $this->assertNotSame($report['sqlite_public_document_snapshot_sha256_before'], $report['sqlite_public_document_snapshot_sha256_after']);
+        $this->assertArrayNotHasKey('raw_vector_retrieval', $report);
+    }
+
+    public function test_eligible_candidate_outside_current_corpus_is_rejected(): void
+    {
+        $search = Mockery::mock(RagSemanticVectorSearchService::class);
+        $search->shouldReceive('search')->once()->andReturn([[
+            'document_key' => 'property:404', 'document_type' => 'property', 'source_type' => 'property',
+            'source_id' => 404, 'similarity' => 0.9, 'content_hash' => str_repeat('c', 64),
+        ]]);
+        $revalidation = Mockery::mock(RagCandidateRevalidationService::class);
+        $revalidation->shouldReceive('evaluateCandidates')->once()->andReturn([[
+            'document_key' => 'property:404', 'raw_rank' => 1, 'eligible_rank' => 1,
+            'indexed_content_hash' => str_repeat('c', 64), 'current_source_hash' => str_repeat('c', 64),
+            'similarity' => 0.9, 'eligible' => true, 'rejection_reason_code' => 'eligible',
+        ]]);
+
+        $this->expectException(LogicException::class);
+        (new RagRetrievalEvaluationAdapter($search, $revalidation, $this->snapshotBuilder(), new SemanticRetrievalEvaluator))
+            ->evaluateLive($this->dataset(), true);
     }
 
     private function dataset(bool $reviewed = true): array
@@ -117,5 +237,18 @@ class RagRetrievalEvaluationAdapterTest extends TestCase
                 ],
             ],
         ];
+    }
+
+    private function snapshotBuilder(): PublicKnowledgeDocumentBuilder
+    {
+        $documents = Mockery::mock(PublicKnowledgeDocumentBuilder::class);
+        $documents->shouldReceive('iterateEligibleDocuments')->zeroOrMoreTimes()->andReturnUsing(fn () => $this->snapshotGenerator());
+
+        return $documents;
+    }
+
+    private function snapshotGenerator(string $content = 'CURRENT PUBLIC CONTENT'): \Generator
+    {
+        yield ['document_key' => 'property:13', 'document_type' => 'property', 'content' => $content];
     }
 }

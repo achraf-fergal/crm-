@@ -6,6 +6,7 @@ use App\Services\Chatbot\PublicKnowledgeDocumentBuilder;
 use App\Services\Chatbot\Rag\RagCandidateRevalidationService;
 use App\Services\Chatbot\Rag\RagSemanticVectorSearchService;
 use InvalidArgumentException;
+use LogicException;
 use RuntimeException;
 
 /** Opt-in evaluation wrapper around the production retrieval and SQLite validation path. */
@@ -30,63 +31,58 @@ final class RagRetrievalEvaluationAdapter
         if (! $liveOptIn) {
             throw new RuntimeException('Live retrieval evaluation requires explicit opt-in.');
         }
-        $questions = $dataset['questions'] ?? null;
-        if (! is_array($questions) || ! array_is_list($questions) || $questions === []) {
-            throw new InvalidArgumentException('Evaluation cases must contain a nonempty questions list.');
-        }
-        foreach ($questions as $question) {
-            if (! is_array($question) || ! is_string($question['id'] ?? null) || ! is_string($question['retrieval_mode'] ?? null)) {
-                throw new InvalidArgumentException('Evaluation question metadata is invalid.');
-            }
-            if ($question['retrieval_mode'] !== 'sql' && ($question['relevance_reviewed'] ?? false) !== true) {
-                throw new InvalidArgumentException("Question {$question['id']} relevance labels are not human-reviewed.");
-            }
-        }
 
-        $currentDocuments = iterator_to_array($this->documents->iterateEligibleDocuments(), false);
+        $datasetRevision = $dataset['dataset_revision'] ?? null;
+        if (! is_string($datasetRevision) || trim($datasetRevision) === '') {
+            throw new InvalidArgumentException('Evaluation dataset_revision must be a nonempty string.');
+        }
+        $this->validateTopK($topK);
+
+        $currentDocuments = $this->currentPublicSnapshot();
         $corpusDocuments = [];
         foreach ($currentDocuments as $document) {
-            $corpusDocuments[$document['document_key']] = [
+            $corpusDocuments[] = [
                 'document_id' => $document['document_key'],
                 'document_type' => $document['document_type'],
                 'content' => $document['content'],
             ];
         }
 
-        $rawRankings = [];
-        $eligibleRankings = [];
-        $candidateDiagnostics = [];
+        $questions = $dataset['questions'] ?? null;
+        if (! is_array($questions) || ! array_is_list($questions) || $questions === []) {
+            throw new InvalidArgumentException('Evaluation cases must contain a nonempty questions list.');
+        }
+        $retrievalQuestionCount = 0;
+        $offlineRankings = [];
+        $maximumQuestionCharacters = (int) config('chatbot-rag.semantic_search.maximum_query_characters', 4000);
         foreach ($questions as $question) {
-            if ($question['retrieval_mode'] === 'sql') {
-                continue;
+            if (! is_array($question) || ! is_string($question['id'] ?? null) || trim($question['id']) === '') {
+                throw new InvalidArgumentException('Evaluation question metadata is invalid.');
             }
-            if (! is_string($question['question'] ?? null) || trim($question['question']) === '') {
-                throw new InvalidArgumentException("Question {$question['id']} has no query text.");
+            $mode = $question['retrieval_mode'] ?? null;
+            if (! in_array($mode, ['semantic', 'abstain', 'sql'], true)) {
+                throw new InvalidArgumentException("Question {$question['id']} has an invalid retrieval mode.");
             }
-
-            $raw = $this->retrieval->search($question['question'], $topK);
-            $rankedRaw = [];
-            foreach (array_values($raw) as $index => $candidate) {
-                $candidate['raw_rank'] = $index + 1;
-                $rankedRaw[] = $candidate;
-                $key = $candidate['document_key'] ?? null;
-                if (is_string($key) && $key !== '' && ! isset($corpusDocuments[$key])) {
-                    $corpusDocuments[$key] = ['document_id' => $key, 'document_type' => $candidate['document_type'] ?? 'unknown'];
+            if ($mode !== 'sql') {
+                $retrievalQuestionCount++;
+                if (! is_string($question['question'] ?? null) || trim($question['question']) === ''
+                    || mb_strlen($question['question']) > $maximumQuestionCharacters) {
+                    throw new InvalidArgumentException("Question {$question['id']} has invalid query text.");
                 }
+                if (($question['relevance_reviewed'] ?? false) !== true) {
+                    throw new InvalidArgumentException("Question {$question['id']} relevance labels are not human-reviewed.");
+                }
+                $offlineRankings[$question['id']] = [];
             }
-            $decisions = $this->revalidation->evaluateCandidates($rankedRaw);
-            $rawRankings[$question['id']] = $this->metricRanking($rankedRaw);
-            $eligibleRankings[$question['id']] = $this->metricRanking(array_values(array_filter(
-                $decisions,
-                static fn (array $decision): bool => $decision['eligible'],
-            )));
-            $candidateDiagnostics[$question['id']] = $decisions;
+        }
+        if ($retrievalQuestionCount === 0) {
+            throw new InvalidArgumentException('Evaluation requires at least one semantic or abstention query.');
         }
 
         $evaluationDataset = [
-            'dataset_version' => $dataset['dataset_revision'] ?? 'unreviewed-revision',
+            'dataset_version' => $datasetRevision,
             'corpus_version' => 'live-sqlite-public-snapshot',
-            'documents' => array_values($corpusDocuments),
+            'documents' => $corpusDocuments,
             'questions' => $questions,
         ];
         $embeddingMetadata = [
@@ -95,20 +91,106 @@ final class RagRetrievalEvaluationAdapter
             'input_format' => (string) config('chatbot-rag.gemini_embedding_2.query_format_version', 'gemini-embedding-2-query-v1'),
         ];
 
+        // Offline validation validates unique IDs, modes, negative labels, and relevant keys before provider calls.
+        $this->evaluator->evaluate($evaluationDataset, $offlineRankings, $embeddingMetadata);
+        $corpusIds = array_fill_keys(array_column($corpusDocuments, 'document_id'), true);
+        $initialSnapshotHash = $this->snapshotHash($currentDocuments);
+
+        $rawRankings = [];
+        $eligibleRankings = [];
+        $candidateDiagnostics = [];
+        foreach ($questions as $question) {
+            if ($question['retrieval_mode'] === 'sql') {
+                continue;
+            }
+
+            $raw = $this->retrieval->search($question['question'], $topK);
+            $rankedRaw = [];
+            foreach (array_values($raw) as $index => $candidate) {
+                $candidate['raw_rank'] = $index + 1;
+                $rankedRaw[] = $candidate;
+            }
+            $decisions = $this->revalidation->evaluateCandidates($rankedRaw);
+            foreach ($decisions as $decision) {
+                if (($decision['eligible'] ?? false) === true
+                    && (! is_string($decision['document_key'] ?? null) || ! isset($corpusIds[$decision['document_key']]))) {
+                    throw new LogicException('SQLite revalidation returned an eligible key outside the current public corpus.');
+                }
+            }
+
+            $rawRankings[$question['id']] = $this->metricRanking($rankedRaw);
+            $eligibleRankings[$question['id']] = $this->metricRanking(array_values(array_filter(
+                $decisions,
+                static fn (array $decision): bool => $decision['eligible'],
+            )));
+            $candidateDiagnostics[$question['id']] = $decisions;
+        }
+
+        $rawMetrics = $this->evaluator->evaluate($evaluationDataset, $rawRankings, $embeddingMetadata, true);
+        $eligibleMetrics = $this->evaluator->evaluate($evaluationDataset, $eligibleRankings, $embeddingMetadata);
+        $finalSnapshotHash = $this->snapshotHash($this->currentPublicSnapshot());
+        if (! hash_equals($initialSnapshotHash, $finalSnapshotHash)) {
+            return [
+                'status' => 'snapshot_changed_during_evaluation',
+                'valid' => false,
+                'dataset_revision' => $datasetRevision,
+                'sqlite_public_document_snapshot_sha256_before' => $initialSnapshotHash,
+                'sqlite_public_document_snapshot_sha256_after' => $finalSnapshotHash,
+            ];
+        }
+
         return [
-            'dataset_revision' => $dataset['dataset_revision'] ?? null,
-            'sqlite_public_document_snapshot_sha256' => hash('sha256', json_encode($currentDocuments, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)),
+            'status' => 'completed',
+            'valid' => true,
+            'dataset_revision' => $datasetRevision,
+            'sqlite_public_document_snapshot_sha256' => $initialSnapshotHash,
             'retrieval_configuration' => [
                 'embedding_model' => $embeddingMetadata['model'],
                 'embedding_dimension' => $embeddingMetadata['dimension'],
                 'profile_key' => config('chatbot-rag.semantic_search.profile_key'),
                 'top_k' => $topK,
             ],
-            'raw_vector_retrieval' => $this->evaluator->evaluate($evaluationDataset, $rawRankings, $embeddingMetadata),
-            'post_sql_revalidation' => $this->evaluator->evaluate($evaluationDataset, $eligibleRankings, $embeddingMetadata),
+            'raw_vector_retrieval' => $rawMetrics,
+            'post_sql_revalidation' => $eligibleMetrics,
             'candidate_decisions' => $candidateDiagnostics,
             'relevance_labels_reviewed' => true,
         ];
+    }
+
+    /** @return list<array{document_key: string, document_type: string, content: string}> */
+    private function currentPublicSnapshot(): array
+    {
+        $documents = iterator_to_array($this->documents->iterateEligibleDocuments(), false);
+        $byKey = [];
+        foreach ($documents as $document) {
+            $key = $document['document_key'] ?? null;
+            if (! is_string($key) || $key === '' || isset($byKey[$key])) {
+                throw new InvalidArgumentException('Current SQLite public document snapshot contains invalid or duplicate keys.');
+            }
+            $byKey[$key] = [
+                'document_key' => $key,
+                'document_type' => $document['document_type'],
+                'content' => $document['content'],
+            ];
+        }
+        ksort($byKey, SORT_STRING);
+
+        return array_values($byKey);
+    }
+
+    /** @param list<array{document_key: string, document_type: string, content: string}> $documents */
+    private function snapshotHash(array $documents): string
+    {
+        return hash('sha256', json_encode($documents, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+    }
+
+    private function validateTopK(int $topK): void
+    {
+        $configuredTopK = (int) config('chatbot-rag.semantic_search.top_k', 5);
+        $maximumTopK = (int) config('chatbot-rag.semantic_search.maximum_top_k', 20);
+        if ($maximumTopK < 1 || $configuredTopK < 1 || $configuredTopK > $maximumTopK || $topK < 1 || $topK > $maximumTopK) {
+            throw new InvalidArgumentException('Evaluation topK is outside the configured retrieval bounds.');
+        }
     }
 
     /** @param list<array<string, mixed>> $candidates
