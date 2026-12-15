@@ -124,7 +124,7 @@ class RagSemanticVectorSearchService
               AND document.is_eligible IS TRUE
               AND document.index_status = 'indexed'
               AND document.current_profile_key = profile.profile_key
-            ORDER BY {$distance} ASC
+            ORDER BY {$distance} ASC, document.document_key ASC
             LIMIT CAST(? AS integer)
             SQL, [$vectorLiteral, $profileKey, $vectorLiteral, $topK]);
         } catch (Throwable $exception) {

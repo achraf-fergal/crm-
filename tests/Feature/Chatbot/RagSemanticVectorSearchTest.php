@@ -45,12 +45,14 @@ class RagSemanticVectorSearchTest extends TestCase
                 && $bindings === ['gemini-embedding-2-text-v1-1536', 'active'];
         })->andReturn($this->activeProfile());
         $rows = [
+            (object) ['document_key' => 'phase:7', 'document_type' => 'phase', 'source_type' => 'phase', 'source_id' => 7, 'similarity' => 0.91, 'content_hash' => str_repeat('b', 64)],
             (object) ['document_key' => 'project:4', 'document_type' => 'project', 'source_type' => 'project', 'source_id' => 4, 'similarity' => 0.91, 'content_hash' => str_repeat('a', 64)],
-            (object) ['document_key' => 'phase:7', 'document_type' => 'phase', 'source_type' => 'phase', 'source_id' => 7, 'similarity' => 0.83, 'content_hash' => str_repeat('b', 64)],
         ];
         $connection->shouldReceive('select')->once()->withArgs(function (string $query, array $bindings): bool {
+            $cosineOrder = 'ORDER BY embedding.embedding OPERATOR(extensions.<=>) CAST(? AS extensions.vector) ASC';
+
             return str_contains($query, 'OPERATOR(extensions.<=>)')
-                && str_contains($query, 'ORDER BY embedding.embedding OPERATOR(extensions.<=>)')
+                && str_contains($query, $cosineOrder.', document.document_key ASC')
                 && str_contains($query, 'LIMIT CAST(? AS integer)')
                 && str_contains($query, 'document.is_eligible IS TRUE')
                 && str_contains($query, 'embedding.embedding_input_hash = document.embedding_input_hash')
@@ -71,9 +73,9 @@ class RagSemanticVectorSearchTest extends TestCase
 
         $results = app(RagSemanticVectorSearchService::class)->search('public project in Rabat', 2);
 
-        $this->assertSame(['project:4', 'phase:7'], array_column($results, 'document_key'));
-        $this->assertSame([0.91, 0.83], array_column($results, 'similarity'));
-        $this->assertSame([str_repeat('a', 64), str_repeat('b', 64)], array_column($results, 'content_hash'));
+        $this->assertSame(['phase:7', 'project:4'], array_column($results, 'document_key'));
+        $this->assertSame([0.91, 0.91], array_column($results, 'similarity'));
+        $this->assertSame([str_repeat('b', 64), str_repeat('a', 64)], array_column($results, 'content_hash'));
     }
 
     public function test_wrong_query_vector_dimensions_are_rejected_before_vector_search(): void
