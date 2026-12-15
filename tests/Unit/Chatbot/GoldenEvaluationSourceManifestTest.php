@@ -28,7 +28,8 @@ class GoldenEvaluationSourceManifestTest extends TestCase
             foreach ($result['dependencies'] as $path => $hash) {
                 $this->assertSame(hash_file('sha256', $basePath.DIRECTORY_SEPARATOR.str_replace('/', DIRECTORY_SEPARATOR, $path)), $hash);
             }
-            $this->assertSame($manifest::fingerprint($result['revision'], $result['dependencies']), $result['sha256']);
+            $this->assertSame($manifest::fingerprint($result['revision'], $result['dependencies']), $result['source_sha256']);
+            $this->assertSame($manifest::configurationFingerprint($result['configuration']), $result['configuration_sha256']);
         } finally {
             (new Filesystem)->deleteDirectory($basePath);
         }
@@ -45,13 +46,13 @@ class GoldenEvaluationSourceManifestTest extends TestCase
                 $originalContents[$path] = 'dependency-'.$index;
                 $this->writeDependency($basePath, $path, $originalContents[$path]);
             }
-            $originalHash = $manifest->build($basePath)['sha256'];
+            $originalHash = $manifest->build($basePath)['source_sha256'];
 
             foreach ($manifest::DEPENDENCY_PATHS as $path) {
                 $this->writeDependency($basePath, $path, $originalContents[$path].'-changed');
-                $this->assertNotSame($originalHash, $manifest->build($basePath)['sha256'], $path);
+                $this->assertNotSame($originalHash, $manifest->build($basePath)['source_sha256'], $path);
                 $this->writeDependency($basePath, $path, $originalContents[$path]);
-                $this->assertSame($originalHash, $manifest->build($basePath)['sha256'], $path);
+                $this->assertSame($originalHash, $manifest->build($basePath)['source_sha256'], $path);
             }
         } finally {
             (new Filesystem)->deleteDirectory($basePath);
@@ -71,7 +72,8 @@ class GoldenEvaluationSourceManifestTest extends TestCase
             $fiveResultLimit = $manifest->build($basePath, ['chatbot.property_search.max_results' => 5]);
             $tenResultLimit = $manifest->build($basePath, ['chatbot.property_search.max_results' => 10]);
 
-            $this->assertNotSame($fiveResultLimit['sha256'], $tenResultLimit['sha256']);
+            $this->assertSame($fiveResultLimit['source_sha256'], $tenResultLimit['source_sha256']);
+            $this->assertNotSame($fiveResultLimit['configuration_sha256'], $tenResultLimit['configuration_sha256']);
         } finally {
             (new Filesystem)->deleteDirectory($basePath);
         }

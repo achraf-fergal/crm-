@@ -8,7 +8,7 @@ use RuntimeException;
 /** Fingerprint the reviewed local code/configuration that determines Golden v2 outcomes. */
 final class GoldenEvaluationSourceManifest
 {
-    public const REVISION = 'crm-mk-immo-golden-v2-evaluation-source-v1';
+    public const REVISION = 'crm-mk-immo-golden-v2-evaluation-source-v2';
 
     /** @var list<string> */
     public const DEPENDENCY_PATHS = [
@@ -22,9 +22,11 @@ final class GoldenEvaluationSourceManifest
         'app/Models/PropertyStatus.php',
         'app/Models/PropertyType.php',
         'app/Services/Chatbot/PublicKnowledgeDocumentBuilder.php',
+        'app/Services/Chatbot/PublicCityResolver.php',
         'app/Services/Chatbot/PublicPhaseSearchService.php',
         'app/Services/Chatbot/PublicProjectSearchService.php',
         'app/Services/Chatbot/PublicPropertySearchService.php',
+        'app/Services/Chatbot/PublicPropertyTypeResolver.php',
         'app/Services/Chatbot/Rag/RagCandidateRevalidationService.php',
         'app/Services/Chatbot/RagEvaluation/GoldenDatasetMetrics.php',
         'app/Services/Chatbot/RagEvaluation/GoldenEvaluationSourceManifest.php',
@@ -36,6 +38,12 @@ final class GoldenEvaluationSourceManifest
         'app/Support/PropertyCoreAttributeMap.php',
         'config/app.php',
         'config/chatbot.php',
+        'config/database.php',
+        'database/factories/PhaseFactory.php',
+        'database/factories/ProjectFactory.php',
+        'database/factories/PropertyFactory.php',
+        'database/factories/PropertyStatusFactory.php',
+        'database/factories/PropertyTypeFactory.php',
         'tests/Fixtures/Chatbot/GoldenDatasetFixtureSeeder.php',
     ];
 
@@ -44,7 +52,7 @@ final class GoldenEvaluationSourceManifest
 
     /**
      * @param  array<string, scalar|null>  $configuration
-     * @return array{revision: string, dependencies: array<string, string>, configuration: array<string, scalar|null>, sha256: string}
+     * @return array{revision: string, dependencies: array<string, string>, configuration: array<string, scalar|null>, source_sha256: string, configuration_sha256: string}
      */
     public function build(string $basePath, array $configuration = []): array
     {
@@ -83,24 +91,30 @@ final class GoldenEvaluationSourceManifest
             'revision' => self::REVISION,
             'dependencies' => $dependencies,
             'configuration' => $configuration,
-            'sha256' => self::fingerprint(self::REVISION, $dependencies, $configuration),
+            'source_sha256' => self::fingerprint(self::REVISION, $dependencies),
+            'configuration_sha256' => self::configurationFingerprint($configuration),
         ];
     }
 
     /** @param array<string, string> $dependencies
-     * @param  array<string, scalar|null>  $configuration
      */
-    public static function fingerprint(string $revision, array $dependencies, array $configuration = []): string
+    public static function fingerprint(string $revision, array $dependencies): string
     {
         ksort($dependencies, SORT_STRING);
-        ksort($configuration, SORT_STRING);
         $canonicalManifest = json_encode([
             'revision' => $revision,
             'dependencies' => $dependencies,
-            'configuration' => $configuration,
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
 
         return hash('sha256', $canonicalManifest);
+    }
+
+    /** @param array<string, scalar|null> $configuration */
+    public static function configurationFingerprint(array $configuration): string
+    {
+        ksort($configuration, SORT_STRING);
+
+        return hash('sha256', json_encode($configuration, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
     }
 
     /**
@@ -111,13 +125,11 @@ final class GoldenEvaluationSourceManifest
         if (! is_array($manifest)
             || ! is_string($manifest['revision'] ?? null)
             || trim($manifest['revision']) === ''
-            || ! is_string($manifest['sha256'] ?? null)
-            || ! preg_match('/\A[a-f0-9]{64}\z/', $manifest['sha256'])
+            || ! is_string($manifest['source_sha256'] ?? null)
+            || ! preg_match('/\A[a-f0-9]{64}\z/', $manifest['source_sha256'])
             || ! is_array($manifest['dependencies'] ?? null)
             || array_is_list($manifest['dependencies'])
-            || $manifest['dependencies'] === []
-            || ! is_array($manifest['configuration'] ?? null)
-            || ($manifest['configuration'] !== [] && array_is_list($manifest['configuration']))) {
+            || $manifest['dependencies'] === []) {
             return false;
         }
 
@@ -127,16 +139,34 @@ final class GoldenEvaluationSourceManifest
                 return false;
             }
         }
-        foreach ($manifest['configuration'] as $key => $value) {
+
+        if ($manifest['revision'] === self::REVISION) {
+            $expectedPaths = self::DEPENDENCY_PATHS;
+            $actualPaths = array_keys($manifest['dependencies']);
+            sort($expectedPaths, SORT_STRING);
+            sort($actualPaths, SORT_STRING);
+            if ($actualPaths !== $expectedPaths) {
+                return false;
+            }
+        }
+
+        return hash_equals(self::fingerprint($manifest['revision'], $manifest['dependencies']), $manifest['source_sha256']);
+    }
+
+    /** @param array<string, mixed> $configuration */
+    public static function isWellFormedConfiguration(mixed $configuration, mixed $sha256): bool
+    {
+        if (! is_array($configuration) || ($configuration !== [] && array_is_list($configuration))
+            || ! is_string($sha256) || ! preg_match('/\A[a-f0-9]{64}\z/', $sha256)) {
+            return false;
+        }
+        foreach ($configuration as $key => $value) {
             if (! is_string($key) || trim($key) === '' || (! is_scalar($value) && $value !== null)) {
                 return false;
             }
         }
 
-        return hash_equals(
-            self::fingerprint($manifest['revision'], $manifest['dependencies'], $manifest['configuration']),
-            $manifest['sha256'],
-        );
+        return hash_equals(self::configurationFingerprint($configuration), $sha256);
     }
 
     private static function isRepositoryRelativePath(string $path): bool

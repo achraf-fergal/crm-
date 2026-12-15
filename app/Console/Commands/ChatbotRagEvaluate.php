@@ -373,10 +373,11 @@ class ChatbotRagEvaluate extends Command
                 'rag_fixture_revision' => $fixture['rag_fixture_revision'],
                 'app_commit' => $commit->isSuccessful() ? trim($commit->getOutput()) : null,
                 'app_worktree_clean' => $gitStatus->isSuccessful() && trim($gitStatus->getOutput()) === '',
-                'evaluation_source_sha256' => $evaluationSourceManifest['sha256'],
+                'evaluation_source_sha256' => $evaluationSourceManifest['source_sha256'],
                 'evaluation_source_manifest_revision' => $evaluationSourceManifest['revision'],
                 'evaluation_source_dependencies' => $evaluationSourceManifest['dependencies'],
-                'evaluation_source_configuration' => $evaluationSourceManifest['configuration'],
+                'evaluation_configuration_sha256' => $evaluationSourceManifest['configuration_sha256'],
+                'evaluation_configuration' => $evaluationSourceManifest['configuration'],
                 'k' => $k,
                 'top_k' => $k,
                 'case_ids' => $questionIds,
@@ -541,17 +542,17 @@ class ChatbotRagEvaluate extends Command
         $baselineSourceManifest = [
             'revision' => $baseline['evaluation_source_manifest_revision'] ?? null,
             'dependencies' => $baseline['evaluation_source_dependencies'] ?? null,
-            'configuration' => $baseline['evaluation_source_configuration'] ?? null,
-            'sha256' => $baseline['evaluation_source_sha256'] ?? null,
+            'source_sha256' => $baseline['evaluation_source_sha256'] ?? null,
         ];
         $currentSourceManifest = [
             'revision' => $report['evaluation_source_manifest_revision'] ?? null,
             'dependencies' => $report['evaluation_source_dependencies'] ?? null,
-            'configuration' => $report['evaluation_source_configuration'] ?? null,
-            'sha256' => $report['evaluation_source_sha256'] ?? null,
+            'source_sha256' => $report['evaluation_source_sha256'] ?? null,
         ];
         if (! GoldenEvaluationSourceManifest::isWellFormed($baselineSourceManifest)
-            || ! GoldenEvaluationSourceManifest::isWellFormed($currentSourceManifest)) {
+            || ! GoldenEvaluationSourceManifest::isWellFormed($currentSourceManifest)
+            || ! GoldenEvaluationSourceManifest::isWellFormedConfiguration($baseline['evaluation_configuration'] ?? null, $baseline['evaluation_configuration_sha256'] ?? null)
+            || ! GoldenEvaluationSourceManifest::isWellFormedConfiguration($report['evaluation_configuration'] ?? null, $report['evaluation_configuration_sha256'] ?? null)) {
             return ['status' => 'INVALID_COMPARISON', 'acceptance' => 'INVALID_COMPARISON', 'reviewed_baseline_revision' => $baseline['revision'], 'regressed_case_ids' => [], 'regressed_metrics' => []];
         }
         if ($baselineSourceManifest['revision'] !== $currentSourceManifest['revision']) {
@@ -561,13 +562,16 @@ class ChatbotRagEvaluate extends Command
         $currentDependencies = $currentSourceManifest['dependencies'];
         ksort($baselineDependencies, SORT_STRING);
         ksort($currentDependencies, SORT_STRING);
-        $baselineConfiguration = $baselineSourceManifest['configuration'];
-        $currentConfiguration = $currentSourceManifest['configuration'];
+        if ($baselineDependencies !== $currentDependencies
+            || ! hash_equals($currentSourceManifest['source_sha256'], $baselineSourceManifest['source_sha256'])) {
+            return ['status' => 'STALE_BASELINE', 'acceptance' => 'STALE_BASELINE', 'reviewed_baseline_revision' => $baseline['revision'], 'regressed_case_ids' => [], 'regressed_metrics' => []];
+        }
+        $baselineConfiguration = $baseline['evaluation_configuration'];
+        $currentConfiguration = $report['evaluation_configuration'];
         ksort($baselineConfiguration, SORT_STRING);
         ksort($currentConfiguration, SORT_STRING);
-        if ($baselineDependencies !== $currentDependencies
-            || $baselineConfiguration !== $currentConfiguration
-            || ! hash_equals($currentSourceManifest['sha256'], $baselineSourceManifest['sha256'])) {
+        if ($baselineConfiguration !== $currentConfiguration
+            || ! hash_equals($report['evaluation_configuration_sha256'], $baseline['evaluation_configuration_sha256'])) {
             return ['status' => 'STALE_BASELINE', 'acceptance' => 'STALE_BASELINE', 'reviewed_baseline_revision' => $baseline['revision'], 'regressed_case_ids' => [], 'regressed_metrics' => []];
         }
         if (($baseline['schema_revision'] ?? null) !== $report['schema_revision']

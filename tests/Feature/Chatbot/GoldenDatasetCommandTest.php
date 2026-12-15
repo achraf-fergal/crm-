@@ -87,9 +87,12 @@ class GoldenDatasetCommandTest extends TestCase
             GoldenEvaluationSourceManifest::fingerprint(
                 $report['evaluation_source_manifest_revision'],
                 $report['evaluation_source_dependencies'],
-                $report['evaluation_source_configuration'],
             ),
             $report['evaluation_source_sha256'],
+        );
+        $this->assertSame(
+            GoldenEvaluationSourceManifest::configurationFingerprint($report['evaluation_configuration']),
+            $report['evaluation_configuration_sha256'],
         );
         $this->assertSame('crm-mk-immo-golden-v2', $report['schema_revision']);
         $this->assertSame($report['case_ids'], array_keys($report['cases']));
@@ -257,7 +260,6 @@ class GoldenDatasetCommandTest extends TestCase
             $baseline['evaluation_source_sha256'] = GoldenEvaluationSourceManifest::fingerprint(
                 $baseline['evaluation_source_manifest_revision'],
                 $baseline['evaluation_source_dependencies'],
-                $baseline['evaluation_source_configuration'],
             );
             file_put_contents($temporaryBaseline, json_encode($baseline, JSON_THROW_ON_ERROR));
             $this->assertSame(1, $this->runGoldenCommand('golden-dependency-mismatch.json'));
@@ -268,7 +270,6 @@ class GoldenDatasetCommandTest extends TestCase
             $baseline['evaluation_source_sha256'] = GoldenEvaluationSourceManifest::fingerprint(
                 $baseline['evaluation_source_manifest_revision'],
                 $baseline['evaluation_source_dependencies'],
-                $baseline['evaluation_source_configuration'],
             );
             file_put_contents($temporaryBaseline, json_encode($baseline, JSON_THROW_ON_ERROR));
             $this->assertSame(1, $this->runGoldenCommand('golden-manifest-revision-mismatch.json'));
@@ -276,20 +277,27 @@ class GoldenDatasetCommandTest extends TestCase
 
             $baseline = $this->reviewedBaselineForTest($seedReport);
             file_put_contents($temporaryBaseline, json_encode($baseline, JSON_THROW_ON_ERROR));
-            $originalLimit = (int) config('chatbot.property_search.max_results', 5);
-            config()->set('chatbot.property_search.max_results', $originalLimit + 1);
-            try {
-                $this->assertSame(1, $this->runGoldenCommand('golden-runtime-config-mismatch.json'));
-                $this->assertSame('STALE_BASELINE', $this->storedReport('golden-runtime-config-mismatch.json')['baseline']['status']);
-            } finally {
-                config()->set('chatbot.property_search.max_results', $originalLimit);
-            }
+            $baseline['evaluation_configuration']['chatbot.property_search.max_results']++;
+            $baseline['evaluation_configuration_sha256'] = GoldenEvaluationSourceManifest::configurationFingerprint($baseline['evaluation_configuration']);
+            file_put_contents($temporaryBaseline, json_encode($baseline, JSON_THROW_ON_ERROR));
+            $this->assertSame(1, $this->runGoldenCommand('golden-runtime-config-mismatch.json'));
+            $this->assertSame('STALE_BASELINE', $this->storedReport('golden-runtime-config-mismatch.json')['baseline']['status']);
 
             $baseline = $this->reviewedBaselineForTest($seedReport);
             unset($baseline['evaluation_source_dependencies']);
             file_put_contents($temporaryBaseline, json_encode($baseline, JSON_THROW_ON_ERROR));
             $this->assertSame(1, $this->runGoldenCommand('golden-missing-dependency-manifest.json'));
             $this->assertSame('INVALID_COMPARISON', $this->storedReport('golden-missing-dependency-manifest.json')['baseline']['status']);
+
+            $baseline = $this->reviewedBaselineForTest($seedReport);
+            unset($baseline['evaluation_source_dependencies']['app/Services/Chatbot/RagEvaluation/SemanticRetrievalEvaluator.php']);
+            $baseline['evaluation_source_sha256'] = GoldenEvaluationSourceManifest::fingerprint(
+                $baseline['evaluation_source_manifest_revision'],
+                $baseline['evaluation_source_dependencies'],
+            );
+            file_put_contents($temporaryBaseline, json_encode($baseline, JSON_THROW_ON_ERROR));
+            $this->assertSame(1, $this->runGoldenCommand('golden-missing-dependency-entry.json'));
+            $this->assertSame('INVALID_COMPARISON', $this->storedReport('golden-missing-dependency-entry.json')['baseline']['status']);
 
             $baseline = $this->reviewedBaselineForTest($seedReport);
             unset($baseline['metrics']['mrr']);
@@ -446,7 +454,8 @@ class GoldenDatasetCommandTest extends TestCase
             'evaluation_source_sha256' => $report['evaluation_source_sha256'],
             'evaluation_source_manifest_revision' => $report['evaluation_source_manifest_revision'],
             'evaluation_source_dependencies' => $report['evaluation_source_dependencies'],
-            'evaluation_source_configuration' => $report['evaluation_source_configuration'],
+            'evaluation_configuration_sha256' => $report['evaluation_configuration_sha256'],
+            'evaluation_configuration' => $report['evaluation_configuration'],
             'top_k' => $report['top_k'],
             'case_ids' => $report['case_ids'],
             'metrics' => $report['metrics'],
