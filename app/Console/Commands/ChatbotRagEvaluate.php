@@ -328,7 +328,21 @@ class ChatbotRagEvaluate extends Command
                         default => null,
                     };
                     if ($entity !== null) {
-                        $references[$entity] = $this->extractSqlReferences($results, $id);
+                        $references[$entity] = array_map(
+                            static function (array $row) use ($id): string {
+                                $reference = $row['reference'] ?? null;
+
+                                if (! is_string($reference) || trim($reference) === '') {
+                                    throw new InvalidArgumentException(
+                                        "SQL result for question {$id} has a missing or invalid reference."
+                                    );
+                                }
+
+                                return $reference;
+                            },
+                            $results
+                        );
+
                         sort($references[$entity], SORT_STRING);
                     }
                 }
