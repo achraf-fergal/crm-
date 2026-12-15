@@ -8,7 +8,7 @@ use RuntimeException;
 /** Fingerprint the reviewed local code/configuration that determines Golden v2 outcomes. */
 final class GoldenEvaluationSourceManifest
 {
-    public const REVISION = 'crm-mk-immo-golden-v2-evaluation-source-v3';
+    public const REVISION = 'crm-mk-immo-golden-v2-evaluation-source-v4';
 
     /** @var list<string> */
     public const DEPENDENCY_PATHS = [
@@ -31,6 +31,7 @@ final class GoldenEvaluationSourceManifest
         'app/Services/Chatbot/RagEvaluation/GoldenDatasetMetrics.php',
         'app/Services/Chatbot/RagEvaluation/GoldenEvaluationSourceManifest.php',
         'app/Services/Chatbot/RagEvaluation/SemanticRetrievalEvaluator.php',
+        'app/Services/Chatbot/RagEvaluation/SqliteEvaluationSchemaFingerprint.php',
         'app/Services/PropertyAttributeValueService.php',
         'app/Support/AttributeHeadingNormalizer.php',
         'app/Support/BooleanValueParser.php',
@@ -39,6 +40,7 @@ final class GoldenEvaluationSourceManifest
         'config/app.php',
         'config/chatbot.php',
         'config/database.php',
+        'composer.json',
         'composer.lock',
         'database/migrations/2026_07_14_112223_create_property_types_table.php',
         'database/migrations/2026_07_14_121549_create_projects_table.php',

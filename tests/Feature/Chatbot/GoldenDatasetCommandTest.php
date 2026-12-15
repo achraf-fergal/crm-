@@ -62,6 +62,7 @@ class GoldenDatasetCommandTest extends TestCase
         $path = 'chatbot-rag-evaluations/golden-command-test.json';
         Storage::disk('local')->assertExists($path);
         $report = json_decode(Storage::disk('local')->get($path), true, flags: JSON_THROW_ON_ERROR);
+        $serializedReport = json_encode($report, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
 
         $this->assertSame('crm-mk-immo-rag-evaluation-v2', $report['report_schema_version']);
         $this->assertSame('golden-v2', $report['dataset']);
@@ -83,6 +84,8 @@ class GoldenDatasetCommandTest extends TestCase
         $this->assertSame($report['dataset_revision'], $report['dataset_sha256']);
         $this->assertSame(GoldenEvaluationSourceManifest::REVISION, $report['evaluation_source_manifest_revision']);
         $this->assertNotEmpty($report['evaluation_source_dependencies']);
+        $this->assertMatchesRegularExpression('/\A[a-f0-9]{64}\z/', $report['sqlite_schema_sha256']);
+        $this->assertStringNotContainsString('SANITIZED-PRIVATE', $serializedReport);
         $this->assertSame(
             GoldenEvaluationSourceManifest::fingerprint(
                 $report['evaluation_source_manifest_revision'],
@@ -309,6 +312,18 @@ class GoldenDatasetCommandTest extends TestCase
             }
 
             $baseline = $this->reviewedBaselineForTest($seedReport);
+            $baseline['sqlite_schema_sha256'] = str_repeat('0', 64);
+            file_put_contents($temporaryBaseline, json_encode($baseline, JSON_THROW_ON_ERROR));
+            $this->assertSame(1, $this->runGoldenCommand('golden-schema-mismatch.json'));
+            $this->assertSame('STALE_BASELINE', $this->storedReport('golden-schema-mismatch.json')['baseline']['status']);
+
+            $baseline = $this->reviewedBaselineForTest($seedReport);
+            unset($baseline['sqlite_schema_sha256']);
+            file_put_contents($temporaryBaseline, json_encode($baseline, JSON_THROW_ON_ERROR));
+            $this->assertSame(1, $this->runGoldenCommand('golden-missing-schema-fingerprint.json'));
+            $this->assertSame('INVALID_COMPARISON', $this->storedReport('golden-missing-schema-fingerprint.json')['baseline']['status']);
+
+            $baseline = $this->reviewedBaselineForTest($seedReport);
             unset($baseline['evaluation_source_dependencies']);
             file_put_contents($temporaryBaseline, json_encode($baseline, JSON_THROW_ON_ERROR));
             $this->assertSame(1, $this->runGoldenCommand('golden-missing-dependency-manifest.json'));
@@ -473,6 +488,7 @@ class GoldenDatasetCommandTest extends TestCase
             'schema_revision' => $report['schema_revision'],
             'dataset_sha256' => $report['dataset_sha256'],
             'fixture_sha256' => $report['fixture_sha256'],
+            'sqlite_schema_sha256' => $report['sqlite_schema_sha256'],
             'sqlite_fixture_revision' => $report['sqlite_fixture_revision'],
             'rag_fixture_revision' => $report['rag_fixture_revision'],
             'sqlite_public_document_snapshot_sha256' => $report['sqlite_public_document_snapshot_sha256'],

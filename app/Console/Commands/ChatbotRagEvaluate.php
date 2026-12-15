@@ -10,6 +10,7 @@ use App\Services\Chatbot\Rag\RagCandidateRevalidationService;
 use App\Services\Chatbot\RagEvaluation\GoldenDatasetMetrics;
 use App\Services\Chatbot\RagEvaluation\GoldenEvaluationSourceManifest;
 use App\Services\Chatbot\RagEvaluation\SemanticRetrievalEvaluator;
+use App\Services\Chatbot\RagEvaluation\SqliteEvaluationSchemaFingerprint;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -359,6 +360,9 @@ class ChatbotRagEvaluate extends Command
             $sqliteRuntimeVersion = $databaseDriver === 'sqlite'
                 ? DB::connection($databaseConnection)->selectOne('select sqlite_version() as version')?->version
                 : null;
+            $sqliteSchemaSha256 = app(SqliteEvaluationSchemaFingerprint::class)->fingerprint(
+                DB::connection($databaseConnection)->getPdo(),
+            );
             $evaluationSourceConfiguration = [
                 'app.timezone' => (string) config('app.timezone'),
                 'chatbot.project_search.max_results' => (int) config('chatbot.project_search.max_results', 5),
@@ -403,6 +407,7 @@ class ChatbotRagEvaluate extends Command
                 'sql_convention' => 'SQL outcome presence uses the selected service result count; exact property, project, and phase reference correctness are separate case-sensitive set comparisons.',
                 'candidate_convention' => 'eligible_candidate_available means at least one current public SQLite document survived fixture candidate revalidation; it does not mean the document supports the exact requested fact.',
                 'fixture_sha256' => hash('sha256', $fixtureJson),
+                'sqlite_schema_sha256' => $sqliteSchemaSha256,
                 'sqlite_public_document_snapshot_sha256' => hash('sha256', json_encode($actualDocuments, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)),
                 'evaluated_at' => now()->toIso8601String(),
                 ...$evaluated,
@@ -560,7 +565,9 @@ class ChatbotRagEvaluate extends Command
         if (! GoldenEvaluationSourceManifest::isWellFormed($baselineSourceManifest)
             || ! GoldenEvaluationSourceManifest::isWellFormed($currentSourceManifest)
             || ! GoldenEvaluationSourceManifest::isWellFormedConfiguration($baseline['evaluation_configuration'] ?? null, $baseline['evaluation_configuration_sha256'] ?? null)
-            || ! GoldenEvaluationSourceManifest::isWellFormedConfiguration($report['evaluation_configuration'] ?? null, $report['evaluation_configuration_sha256'] ?? null)) {
+            || ! GoldenEvaluationSourceManifest::isWellFormedConfiguration($report['evaluation_configuration'] ?? null, $report['evaluation_configuration_sha256'] ?? null)
+            || ! $this->isSha256($baseline['sqlite_schema_sha256'] ?? null)
+            || ! $this->isSha256($report['sqlite_schema_sha256'] ?? null)) {
             return ['status' => 'INVALID_COMPARISON', 'acceptance' => 'INVALID_COMPARISON', 'reviewed_baseline_revision' => $baseline['revision'], 'regressed_case_ids' => [], 'regressed_metrics' => []];
         }
         if ($baselineSourceManifest['revision'] !== $currentSourceManifest['revision']) {
@@ -580,6 +587,9 @@ class ChatbotRagEvaluate extends Command
         ksort($currentConfiguration, SORT_STRING);
         if ($baselineConfiguration !== $currentConfiguration
             || ! hash_equals($report['evaluation_configuration_sha256'], $baseline['evaluation_configuration_sha256'])) {
+            return ['status' => 'STALE_BASELINE', 'acceptance' => 'STALE_BASELINE', 'reviewed_baseline_revision' => $baseline['revision'], 'regressed_case_ids' => [], 'regressed_metrics' => []];
+        }
+        if (! hash_equals($report['sqlite_schema_sha256'], $baseline['sqlite_schema_sha256'])) {
             return ['status' => 'STALE_BASELINE', 'acceptance' => 'STALE_BASELINE', 'reviewed_baseline_revision' => $baseline['revision'], 'regressed_case_ids' => [], 'regressed_metrics' => []];
         }
         if (($baseline['schema_revision'] ?? null) !== $report['schema_revision']
@@ -689,6 +699,11 @@ class ChatbotRagEvaluate extends Command
         }
 
         return true;
+    }
+
+    private function isSha256(mixed $value): bool
+    {
+        return is_string($value) && preg_match('/\A[a-f0-9]{64}\z/', $value) === 1;
     }
 
     private function hasValidGoldenCase(mixed $case): bool

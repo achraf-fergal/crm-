@@ -3,7 +3,9 @@
 namespace Tests\Unit\Chatbot;
 
 use App\Services\Chatbot\RagEvaluation\GoldenEvaluationSourceManifest;
+use App\Services\Chatbot\RagEvaluation\SqliteEvaluationSchemaFingerprint;
 use Illuminate\Filesystem\Filesystem;
+use PDO;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
@@ -77,6 +79,52 @@ class GoldenEvaluationSourceManifestTest extends TestCase
         } finally {
             (new Filesystem)->deleteDirectory($basePath);
         }
+    }
+
+    public function test_composer_json_content_changes_the_source_hash(): void
+    {
+        $basePath = $this->temporaryDirectory();
+        $manifest = new GoldenEvaluationSourceManifest;
+
+        try {
+            foreach ($manifest::DEPENDENCY_PATHS as $index => $path) {
+                $this->writeDependency($basePath, $path, 'dependency-'.$index);
+            }
+            $composerJson = $basePath.DIRECTORY_SEPARATOR.'composer.json';
+            file_put_contents($composerJson, '{"require":{"laravel/framework":"^12.0"}}');
+            $before = $manifest->build($basePath)['source_sha256'];
+            file_put_contents($composerJson, '{"require":{"laravel/framework":"^12.1"}}');
+
+            $this->assertNotSame($before, $manifest->build($basePath)['source_sha256']);
+        } finally {
+            (new Filesystem)->deleteDirectory($basePath);
+        }
+    }
+
+    public function test_sqlite_schema_fingerprint_is_stable_and_changes_with_schema_not_private_values(): void
+    {
+        $database = new PDO('sqlite::memory:');
+        $fingerprinter = new SqliteEvaluationSchemaFingerprint;
+        $database->exec('CREATE TABLE properties (id INTEGER PRIMARY KEY, private_value TEXT)');
+
+        $initial = $fingerprinter->fingerprint($database);
+        $this->assertSame($initial, $fingerprinter->fingerprint($database));
+        $database->exec("INSERT INTO properties (private_value) VALUES ('PRIVATE-CRM-DATA')");
+        $this->assertSame($initial, $fingerprinter->fingerprint($database));
+
+        $database->exec('CREATE INDEX properties_private_value_idx ON properties(private_value)');
+        $this->assertNotSame($initial, $fingerprinter->fingerprint($database));
+    }
+
+    public function test_sqlite_schema_fingerprint_changes_when_applied_migration_state_changes(): void
+    {
+        $database = new PDO('sqlite::memory:');
+        $fingerprinter = new SqliteEvaluationSchemaFingerprint;
+        $database->exec('CREATE TABLE migrations (id INTEGER PRIMARY KEY, migration TEXT NOT NULL, batch INTEGER NOT NULL)');
+        $before = $fingerprinter->fingerprint($database);
+        $database->exec("INSERT INTO migrations (migration, batch) VALUES ('2026_12_12_schema_change', 4)");
+
+        $this->assertNotSame($before, $fingerprinter->fingerprint($database));
     }
 
     public function test_missing_dependency_fails_with_its_repository_relative_path(): void
