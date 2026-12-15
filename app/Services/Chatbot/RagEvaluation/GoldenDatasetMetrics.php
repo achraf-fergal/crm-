@@ -109,7 +109,13 @@ class GoldenDatasetMetrics
                 default => null,
             };
             $sqlExact = null;
+            if ($isSql && $entity === null) {
+                throw new InvalidArgumentException("SQL question {$id} must declare a property, project, or phase intent.");
+            }
             if ($isSql && $entity !== null) {
+                if ($sqlHasResults !== ($actualReferences[$entity] !== [])) {
+                    throw new InvalidArgumentException("SQL result presence and {$entity} references are inconsistent for {$id}.");
+                }
                 $sqlCount++;
                 $sqlCounts[$entity]++;
                 $sqlExact = $this->normalizedSet($expectedReferences[$entity]) === $this->normalizedSet($actualReferences[$entity]);
@@ -117,7 +123,7 @@ class GoldenDatasetMetrics
             }
 
             $retrievalEmpty = $rankedAll === [];
-            $evidenceAvailable = ! $retrievalEmpty;
+            $eligibleCandidateAvailable = ! $retrievalEmpty;
             $cases[$id] = [
                 'retrieved_document_keys' => $ranked,
                 'expected_relevant_document_keys' => $expectedKeys,
@@ -128,7 +134,7 @@ class GoldenDatasetMetrics
                 'expected_property_references' => $expectedReferences['property'],
                 'expected_project_references' => $expectedReferences['project'],
                 'expected_phase_references' => $expectedReferences['phase'],
-                'evidence_available' => $evidenceAvailable,
+                'eligible_candidate_available' => $eligibleCandidateAvailable,
                 'retrieval_empty' => $retrievalEmpty,
                 'recall_at_k' => $hasRelevant ? $hits / count($expectedKeys) : null,
                 'precision_at_k' => $hasRelevant ? $hits / $k : null,

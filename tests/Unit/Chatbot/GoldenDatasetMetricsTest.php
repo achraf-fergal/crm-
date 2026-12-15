@@ -36,7 +36,7 @@ class GoldenDatasetMetricsTest extends TestCase
         self::assertFalse($result['cases']['semantic-1']['retrieval_empty']);
     }
 
-    public function test_retrieval_empty_and_evidence_availability_are_independent_of_answer_metadata(): void
+    public function test_candidate_eligibility_is_not_proof_of_requested_fact_or_answer_faithfulness(): void
     {
         $records = [
             $this->record('sql-hit', [], ['reference' => 'GD-1'], ['GD-1'], 'property_lookup'),
@@ -50,14 +50,33 @@ class GoldenDatasetMetricsTest extends TestCase
         ], 5);
 
         self::assertTrue($result['cases']['sql-hit']['sql_has_results']);
-        self::assertFalse($result['cases']['sql-hit']['evidence_available']);
+        self::assertFalse($result['cases']['sql-hit']['eligible_candidate_available']);
         self::assertTrue($result['cases']['sql-hit']['retrieval_empty']);
-        self::assertTrue($result['cases']['semantic-hit']['evidence_available']);
-        self::assertFalse($result['cases']['empty']['evidence_available']);
+        self::assertTrue($result['cases']['semantic-hit']['eligible_candidate_available']);
+        self::assertFalse($result['cases']['empty']['eligible_candidate_available']);
         self::assertTrue($result['cases']['empty']['retrieval_empty']);
         self::assertArrayNotHasKey('correct_abstention_rate', $result['metrics']);
         self::assertArrayNotHasKey('false_abstention_rate', $result['metrics']);
         self::assertArrayNotHasKey('abstained', $result['cases']['empty']);
+    }
+
+    public function test_sql_result_presence_must_match_selected_entity_references(): void
+    {
+        $metrics = new GoldenDatasetMetrics;
+        $cases = [
+            [$this->record('property-empty-refs', [], ['reference' => 'P-1'], [], 'property_lookup'), $this->outcome([], sqlHasResults: true)],
+            [$this->record('project-has-refs', [], ['exact_reference' => 'PR-1'], [], 'project_lookup'), $this->outcome([], projectReferences: ['PR-1'], sqlHasResults: false)],
+            [$this->record('phase-empty-refs', [], ['exact_reference' => 'PH-1'], [], 'phase_lookup'), $this->outcome([], sqlHasResults: true)],
+        ];
+
+        foreach ($cases as [$record, $outcome]) {
+            try {
+                $metrics->evaluate([$record], [$record['question_id'] => $outcome], 5);
+                self::fail('SQL result presence must agree with selected entity references.');
+            } catch (InvalidArgumentException $exception) {
+                self::assertStringContainsString($record['question_id'], $exception->getMessage());
+            }
+        }
     }
 
     public function test_rejects_duplicate_or_malformed_ids_and_non_list_arrays(): void

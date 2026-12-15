@@ -7,6 +7,7 @@ use App\Services\Chatbot\PublicKnowledgeDocumentBuilder;
 use App\Services\Chatbot\PublicPhaseSearchService;
 use App\Services\Chatbot\PublicProjectSearchService;
 use App\Services\Chatbot\PublicPropertySearchService;
+use App\Services\Chatbot\RagEvaluation\GoldenDatasetMetrics;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Storage;
@@ -20,6 +21,8 @@ class GoldenDatasetCommandTest extends TestCase
     public function test_jsonl_golden_command_runs_offline_against_sqlite_and_writes_a_versioned_report(): void
     {
         Storage::fake('local');
+        $this->assertSame('sqlite', config('database.default'));
+        $this->assertSame(':memory:', config('database.connections.sqlite.database'));
         $seeded = GoldenDatasetFixtureSeeder::seed();
         $this->assertSame(true, $seeded['properties'][101]->dynamic_fields['Balcon']);
         $propertySearch = app(PublicPropertySearchService::class);
@@ -126,11 +129,21 @@ class GoldenDatasetCommandTest extends TestCase
         $this->assertSame(['property:105'], $report['cases']['conflict-ar-001']['retrieved_document_keys']);
         $this->assertSame(['property:106'], $report['cases']['missing-fact-fr-001']['retrieved_document_keys']);
         $this->assertSame(['property:101'], $report['cases']['private-attribute-en-001']['retrieved_document_keys']);
-        $this->assertTrue($report['cases']['conflict-ar-001']['evidence_available']);
-        $this->assertTrue($report['cases']['missing-fact-fr-001']['evidence_available']);
-        $this->assertTrue($report['cases']['private-attribute-en-001']['evidence_available']);
+        $this->assertTrue($report['cases']['conflict-ar-001']['eligible_candidate_available']);
+        $this->assertTrue($report['cases']['missing-fact-fr-001']['eligible_candidate_available']);
+        $this->assertTrue($report['cases']['private-attribute-en-001']['eligible_candidate_available']);
+        $privateQuestion = collect(file(base_path('docs/chatbot/rag-evaluation/golden-v2.jsonl'), FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES))
+            ->map(static fn (string $line): array => json_decode($line, true, flags: JSON_THROW_ON_ERROR))
+            ->firstWhere('question_id', 'private-attribute-en-001');
+        $this->assertFalse($privateQuestion['answerable']);
+        $this->assertSame('abstain_missing_fact', $privateQuestion['expected_refusal_or_abstention']);
+        $missingFactQuestion = collect(file(base_path('docs/chatbot/rag-evaluation/golden-v2.jsonl'), FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES))
+            ->map(static fn (string $line): array => json_decode($line, true, flags: JSON_THROW_ON_ERROR))
+            ->firstWhere('question_id', 'missing-fact-fr-001');
+        $this->assertFalse($missingFactQuestion['answerable']);
+        $this->assertSame('abstain_missing_fact', $missingFactQuestion['expected_refusal_or_abstention']);
+        $this->assertNotContains('bedroom_count', $missingFactQuestion['expected_facts_that_may_be_stated']);
         $this->assertFalse($report['cases']['conflict-ar-001']['retrieval_empty']);
-        $this->assertTrue($report['cases']['private-attribute-en-001']['evidence_available']);
         $this->assertArrayNotHasKey('abstained', $report['cases']['private-attribute-en-001']);
         $this->assertTrue($report['retrieval_measurements']['fixture_candidate_revalidation']);
         $this->assertFalse($report['retrieval_measurements']['actual_supabase_retrieval']);
@@ -151,7 +164,7 @@ class GoldenDatasetCommandTest extends TestCase
         $this->assertContains('answerable', $report['metadata_only_fields']);
     }
 
-    public function test_unreviewed_baseline_is_reported_as_no_baseline(): void
+    public function test_missing_baseline_fails_and_unreviewed_baseline_is_no_go(): void
     {
         Storage::fake('local');
         GoldenDatasetFixtureSeeder::seed();
@@ -165,7 +178,7 @@ class GoldenDatasetCommandTest extends TestCase
                 '--json' => true,
                 '--output' => 'golden-missing-baseline-test.json',
             ]);
-            $this->assertSame(0, $exitCode, Artisan::output());
+            $this->assertSame(1, $exitCode, Artisan::output());
             $report = json_decode(Storage::disk('local')->get('chatbot-rag-evaluations/golden-missing-baseline-test.json'), true, flags: JSON_THROW_ON_ERROR);
             $this->assertSame('NO_BASELINE', $report['baseline']['status']);
             $this->assertSame('NO_BASELINE', $report['baseline']['acceptance']);
@@ -188,78 +201,182 @@ class GoldenDatasetCommandTest extends TestCase
         }
     }
 
-    public function test_different_top_k_is_an_invalid_baseline_comparison(): void
+    public function test_baseline_source_hash_and_metric_schema_fail_closed(): void
     {
         Storage::fake('local');
         GoldenDatasetFixtureSeeder::seed();
-        $baseline = json_decode(file_get_contents(base_path('docs/chatbot/rag-evaluation/baseline-golden-v1-reviewed.json')), true, flags: JSON_THROW_ON_ERROR);
-        $fixtureJson = file_get_contents(base_path('docs/chatbot/rag-evaluation/golden-v2-fixture.json'));
-        $datasetJsonl = file_get_contents(base_path('docs/chatbot/rag-evaluation/golden-v2.jsonl'));
-        $eligibleDocuments = iterator_to_array(app(PublicKnowledgeDocumentBuilder::class)->iterateEligibleDocuments(), false);
-        $baseline['revision'] = 'test-only-reviewed-baseline-shape';
-        $baseline['schema_revision'] = 'crm-mk-immo-golden-v2';
-        $baseline['dataset_sha256'] = hash('sha256', $datasetJsonl);
-        $baseline['fixture_sha256'] = hash('sha256', $fixtureJson);
-        $baseline['dataset_revision'] = $baseline['dataset_sha256'];
-        $baseline['sqlite_public_document_snapshot_sha256'] = hash('sha256', json_encode($eligibleDocuments, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
-        $fixture = json_decode($fixtureJson, true, flags: JSON_THROW_ON_ERROR);
-        $baseline['sqlite_fixture_revision'] = $fixture['sqlite_fixture_revision'];
-        $baseline['rag_fixture_revision'] = $fixture['rag_fixture_revision'];
-        $baseline['top_k'] = 5;
-        $baseline['case_ids'] = array_keys($baseline['cases']);
-        $temporaryBaseline = sys_get_temp_dir().DIRECTORY_SEPARATOR.'golden-invalid-comparison-'.bin2hex(random_bytes(6)).'.json';
-        $baseline['dataset_sha256'] = str_repeat('0', 64);
-        file_put_contents($temporaryBaseline, json_encode($baseline, JSON_THROW_ON_ERROR));
+        $temporaryBaseline = sys_get_temp_dir().DIRECTORY_SEPARATOR.'golden-integrity-'.bin2hex(random_bytes(6)).'.json';
         config()->set('chatbot-rag.evaluation.baseline_path', $temporaryBaseline);
 
         try {
-            $exitCode = Artisan::call('chatbot:rag:evaluate', [
-                '--dataset' => 'golden-v2', '--top-k' => '5', '--json' => true, '--output' => 'golden-stale-dataset-test.json',
-            ]);
+            $exitCode = $this->runGoldenCommand('golden-integrity-seed.json');
             $this->assertSame(1, $exitCode);
-            $report = json_decode(Storage::disk('local')->get('chatbot-rag-evaluations/golden-stale-dataset-test.json'), true, flags: JSON_THROW_ON_ERROR);
+            $seedReport = $this->storedReport('golden-integrity-seed.json');
+            $baseline = $this->reviewedBaselineForTest($seedReport);
+
+            $baseline['evaluation_source_sha256'] = str_repeat('0', 64);
+            file_put_contents($temporaryBaseline, json_encode($baseline, JSON_THROW_ON_ERROR));
+            $this->assertSame(1, $this->runGoldenCommand('golden-source-mismatch.json'));
+            $report = $this->storedReport('golden-source-mismatch.json');
             $this->assertSame('STALE_BASELINE', $report['baseline']['status']);
 
-            $baseline['dataset_sha256'] = hash('sha256', $datasetJsonl);
-            $baseline['dataset_revision'] = $baseline['dataset_sha256'];
-            $baseline['fixture_sha256'] = str_repeat('0', 64);
+            $baseline = $this->reviewedBaselineForTest($seedReport);
+            unset($baseline['metrics']['mrr']);
             file_put_contents($temporaryBaseline, json_encode($baseline, JSON_THROW_ON_ERROR));
-            $exitCode = Artisan::call('chatbot:rag:evaluate', [
-                '--dataset' => 'golden-v2', '--top-k' => '5', '--json' => true, '--output' => 'golden-stale-fixture-test.json',
-            ]);
-            $this->assertSame(1, $exitCode);
-            $report = json_decode(Storage::disk('local')->get('chatbot-rag-evaluations/golden-stale-fixture-test.json'), true, flags: JSON_THROW_ON_ERROR);
-            $this->assertSame('STALE_BASELINE', $report['baseline']['status']);
-
-            $baseline['fixture_sha256'] = hash('sha256', $fixtureJson);
-            $baseline['top_k'] = 4;
-            file_put_contents($temporaryBaseline, json_encode($baseline, JSON_THROW_ON_ERROR));
-            $exitCode = Artisan::call('chatbot:rag:evaluate', [
-                '--dataset' => 'golden-v2',
-                '--top-k' => '5',
-                '--json' => true,
-                '--output' => 'golden-invalid-comparison-test.json',
-            ]);
-            $this->assertSame(1, $exitCode);
-            $report = json_decode(Storage::disk('local')->get('chatbot-rag-evaluations/golden-invalid-comparison-test.json'), true, flags: JSON_THROW_ON_ERROR);
+            $this->assertSame(1, $this->runGoldenCommand('golden-missing-baseline-metric.json'));
+            $report = $this->storedReport('golden-missing-baseline-metric.json');
             $this->assertSame('INVALID_COMPARISON', $report['baseline']['status']);
-            $this->assertSame('INVALID_COMPARISON', $report['baseline']['acceptance']);
-            $this->assertArrayNotHasKey('passed', $report['baseline']);
 
-            $baseline['top_k'] = 5;
-            $baseline['case_ids'] = array_slice($baseline['case_ids'], 1);
+            $baseline = $this->reviewedBaselineForTest($seedReport);
+            $baseline['metrics']['mrr'] = 'not-a-number';
             file_put_contents($temporaryBaseline, json_encode($baseline, JSON_THROW_ON_ERROR));
-            $exitCode = Artisan::call('chatbot:rag:evaluate', [
-                '--dataset' => 'golden-v2',
-                '--top-k' => '5',
-                '--json' => true,
-                '--output' => 'golden-case-id-mismatch-test.json',
-            ]);
-            $this->assertSame(1, $exitCode);
-            $report = json_decode(Storage::disk('local')->get('chatbot-rag-evaluations/golden-case-id-mismatch-test.json'), true, flags: JSON_THROW_ON_ERROR);
+            $this->assertSame(1, $this->runGoldenCommand('golden-nonnumeric-baseline-metric.json'));
+            $report = $this->storedReport('golden-nonnumeric-baseline-metric.json');
+            $this->assertSame('INVALID_COMPARISON', $report['baseline']['status']);
+
+            $baseline = $this->reviewedBaselineForTest($seedReport);
+            unset($baseline['cases']['missing-fact-fr-001']['retrieval_empty']);
+            file_put_contents($temporaryBaseline, json_encode($baseline, JSON_THROW_ON_ERROR));
+            $this->assertSame(1, $this->runGoldenCommand('golden-malformed-baseline-case.json'));
+            $report = $this->storedReport('golden-malformed-baseline-case.json');
             $this->assertSame('INVALID_COMPARISON', $report['baseline']['status']);
         } finally {
             @unlink($temporaryBaseline);
         }
+    }
+
+    public function test_missing_current_aggregate_metric_is_an_invalid_comparison(): void
+    {
+        Storage::fake('local');
+        GoldenDatasetFixtureSeeder::seed();
+        $temporaryBaseline = sys_get_temp_dir().DIRECTORY_SEPARATOR.'golden-current-metric-'.bin2hex(random_bytes(6)).'.json';
+        config()->set('chatbot-rag.evaluation.baseline_path', $temporaryBaseline);
+
+        try {
+            $this->assertSame(1, $this->runGoldenCommand('golden-current-metric-seed.json'));
+            $seedReport = $this->storedReport('golden-current-metric-seed.json');
+            file_put_contents($temporaryBaseline, json_encode($this->reviewedBaselineForTest($seedReport), JSON_THROW_ON_ERROR));
+
+            $evaluated = [
+                'case_count' => $seedReport['case_count'],
+                'retrieval_case_count' => $seedReport['retrieval_case_count'],
+                'sql_case_count' => $seedReport['sql_case_count'],
+                'metrics' => $seedReport['metrics'],
+                'cases' => $seedReport['cases'],
+            ];
+            unset($evaluated['metrics']['mrr']);
+            $metrics = \Mockery::mock(GoldenDatasetMetrics::class);
+            $metrics->shouldReceive('evaluate')->once()->andReturn($evaluated);
+            $this->app->instance(GoldenDatasetMetrics::class, $metrics);
+
+            $this->assertSame(1, $this->runGoldenCommand('golden-current-metric-missing.json'));
+            $report = $this->storedReport('golden-current-metric-missing.json');
+            $this->assertSame('INVALID_COMPARISON', $report['baseline']['status']);
+        } finally {
+            @unlink($temporaryBaseline);
+        }
+    }
+
+    public function test_sql_result_rows_with_missing_or_duplicate_references_fail_with_question_id(): void
+    {
+        Storage::fake('local');
+        GoldenDatasetFixtureSeeder::seed();
+        foreach ([
+            'missing' => [[]],
+            'duplicate' => [['reference' => 'GD-PROP-101'], ['reference' => 'GD-PROP-101']],
+        ] as $kind => $rows) {
+            $search = \Mockery::mock(PublicPropertySearchService::class);
+            $search->shouldReceive('search')->once()->with(['reference' => 'GD-PROP-101'])->andReturn($rows);
+            $this->app->instance(PublicPropertySearchService::class, $search);
+
+            $exitCode = $this->runGoldenCommand("golden-invalid-sql-{$kind}.json");
+
+            $this->assertSame(1, $exitCode);
+            $output = Artisan::output();
+            $this->assertStringContainsString('ref-fr-001', $output);
+            $this->assertStringContainsString($kind === 'missing' ? 'missing a valid reference' : 'duplicate reference', $output);
+            Storage::disk('local')->assertMissing("chatbot-rag-evaluations/golden-invalid-sql-{$kind}.json");
+        }
+    }
+
+    public function test_stale_fixture_and_invalid_top_k_or_case_ids_are_rejected(): void
+    {
+        Storage::fake('local');
+        GoldenDatasetFixtureSeeder::seed();
+        $temporaryBaseline = sys_get_temp_dir().DIRECTORY_SEPARATOR.'golden-invalid-comparison-'.bin2hex(random_bytes(6)).'.json';
+        config()->set('chatbot-rag.evaluation.baseline_path', $temporaryBaseline);
+
+        try {
+            $this->assertSame(1, $this->runGoldenCommand('golden-comparison-seed.json'));
+            $seedReport = $this->storedReport('golden-comparison-seed.json');
+            $baseline = $this->reviewedBaselineForTest($seedReport);
+
+            $baseline['dataset_sha256'] = str_repeat('0', 64);
+            file_put_contents($temporaryBaseline, json_encode($baseline, JSON_THROW_ON_ERROR));
+            $this->assertSame(1, $this->runGoldenCommand('golden-stale-dataset-test.json'));
+            $this->assertSame('STALE_BASELINE', $this->storedReport('golden-stale-dataset-test.json')['baseline']['status']);
+
+            $baseline = $this->reviewedBaselineForTest($seedReport);
+            $baseline['fixture_sha256'] = str_repeat('0', 64);
+            file_put_contents($temporaryBaseline, json_encode($baseline, JSON_THROW_ON_ERROR));
+            $this->assertSame(1, $this->runGoldenCommand('golden-stale-fixture-test.json'));
+            $this->assertSame('STALE_BASELINE', $this->storedReport('golden-stale-fixture-test.json')['baseline']['status']);
+
+            $baseline = $this->reviewedBaselineForTest($seedReport);
+            $baseline['top_k'] = 4;
+            file_put_contents($temporaryBaseline, json_encode($baseline, JSON_THROW_ON_ERROR));
+            $this->assertSame(1, $this->runGoldenCommand('golden-invalid-top-k-test.json'));
+            $this->assertSame('INVALID_COMPARISON', $this->storedReport('golden-invalid-top-k-test.json')['baseline']['status']);
+
+            $baseline['top_k'] = 5;
+            $baseline['case_ids'] = array_slice($baseline['case_ids'], 1);
+            file_put_contents($temporaryBaseline, json_encode($baseline, JSON_THROW_ON_ERROR));
+            $this->assertSame(1, $this->runGoldenCommand('golden-case-id-mismatch-test.json'));
+            $this->assertSame('INVALID_COMPARISON', $this->storedReport('golden-case-id-mismatch-test.json')['baseline']['status']);
+        } finally {
+            @unlink($temporaryBaseline);
+        }
+    }
+
+    private function runGoldenCommand(string $output): int
+    {
+        return Artisan::call('chatbot:rag:evaluate', [
+            '--dataset' => 'golden-v2',
+            '--top-k' => '5',
+            '--json' => true,
+            '--output' => $output,
+        ]);
+    }
+
+    /** @return array<string, mixed> */
+    private function storedReport(string $filename): array
+    {
+        $path = 'chatbot-rag-evaluations/'.$filename;
+        Storage::disk('local')->assertExists($path);
+
+        return json_decode(Storage::disk('local')->get($path), true, flags: JSON_THROW_ON_ERROR);
+    }
+
+    /** @param array<string, mixed> $report
+     * @return array<string, mixed>
+     */
+    private function reviewedBaselineForTest(array $report): array
+    {
+        return [
+            'revision' => 'test-only-baseline-fixture',
+            'reviewed' => true,
+            'review' => 'Temporary test data for baseline validation; never written as a repository baseline.',
+            'schema_revision' => $report['schema_revision'],
+            'dataset_sha256' => $report['dataset_sha256'],
+            'fixture_sha256' => $report['fixture_sha256'],
+            'sqlite_fixture_revision' => $report['sqlite_fixture_revision'],
+            'rag_fixture_revision' => $report['rag_fixture_revision'],
+            'sqlite_public_document_snapshot_sha256' => $report['sqlite_public_document_snapshot_sha256'],
+            'evaluation_source_sha256' => $report['evaluation_source_sha256'],
+            'top_k' => $report['top_k'],
+            'case_ids' => $report['case_ids'],
+            'metrics' => $report['metrics'],
+            'cases' => $report['cases'],
+        ];
     }
 }
