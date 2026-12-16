@@ -8,6 +8,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Log;
 
 /** Walks an attribute's property references in bounded batches, queueing only one page at a time. */
 class RefreshPropertyAttributeRagDocuments implements ShouldQueue
@@ -34,5 +35,14 @@ class RefreshPropertyAttributeRagDocuments implements ShouldQueue
         if ($ids->count() === self::CHUNK_SIZE) {
             self::dispatch($this->attributeKey, (int) $ids->last())->onConnection('database');
         }
+    }
+
+    public function failed(\Throwable $exception): void
+    {
+        Log::error('Property attribute RAG batch refresh exhausted its retries.', [
+            'attribute_key' => $this->attributeKey,
+            'after_property_id' => $this->afterPropertyId,
+            'exception_class' => $exception::class,
+        ]);
     }
 }
