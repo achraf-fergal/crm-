@@ -554,6 +554,7 @@ Route::middleware(['auth', 'account.active', 'mfa', 'maintenance'])->group(funct
             Route::put('/{propertyAttribute}', [PropertyAttributeController::class, 'update'])->name('update');
             Route::patch('/{propertyAttribute}/approve', [PropertyAttributeController::class, 'approve'])->name('approve');
             Route::patch('/{propertyAttribute}/reject', [PropertyAttributeController::class, 'reject'])->name('reject');
+            Route::patch('/{propertyAttribute}/reopen', [PropertyAttributeController::class, 'reopen'])->name('reopen');
             Route::patch('/{propertyAttribute}/restore', [PropertyAttributeController::class, 'restore'])->name('restore');
             Route::patch('/{propertyAttribute}/active', [PropertyAttributeController::class, 'setActive'])->name('active');
             Route::patch('/{propertyAttribute}/disable', [PropertyAttributeController::class, 'disable'])->name('disable');

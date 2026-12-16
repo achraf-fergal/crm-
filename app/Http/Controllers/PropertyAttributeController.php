@@ -7,8 +7,8 @@ use App\Models\PropertyAttribute;
 use App\Models\PropertyAttributeOption;
 use App\Models\PropertyType;
 use App\Services\PropertyAttributeLegacyBackfillService;
-use App\Services\PropertyAttributeReviewContextStore;
 use App\Services\PropertyAttributeRagRefreshDispatcher;
+use App\Services\PropertyAttributeReviewContextStore;
 use App\Support\AttributeHeadingNormalizer;
 use App\Support\PropertyCoreAttributeMap;
 use Illuminate\Http\RedirectResponse;
@@ -345,6 +345,21 @@ class PropertyAttributeController extends Controller
         return redirect()->route('property-attributes.index')->with('success', 'Definition rejected and retained for audit. No property values were imported.');
     }
 
+    public function reopen(Request $request, PropertyAttribute $propertyAttribute): RedirectResponse
+    {
+        $this->ensureAdministrator($request);
+        abort_unless($propertyAttribute->status === 'rejected', 422);
+
+        $before = $this->definitionSnapshot($propertyAttribute);
+        $propertyAttribute->update(['status' => 'pending_review']);
+        $this->audit($request, $propertyAttribute, 'reopened', ['status'], [
+            'before' => ['definition' => $before],
+            'after' => ['definition' => $this->definitionSnapshot($propertyAttribute)],
+        ]);
+
+        return redirect()->route('property-attributes.show', $propertyAttribute)->with('success', 'Definition reopened. The attribute remains inactive and pending review.');
+    }
+
     public function restore(Request $request, PropertyAttribute $propertyAttribute): RedirectResponse
     {
         $this->ensureAdministrator($request);
@@ -592,8 +607,7 @@ class PropertyAttributeController extends Controller
         string $action,
         array $changedFields,
         array $snapshots = [],
-    ): void
-    {
+    ): void {
         $risk = AuditLog::riskLevel(AuditLog::PROPERTY_ATTRIBUTE_CHANGED);
         AuditLog::create([
             'user_id' => $request->user()?->getKey(),

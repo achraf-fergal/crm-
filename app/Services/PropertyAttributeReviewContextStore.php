@@ -12,6 +12,37 @@ class PropertyAttributeReviewContextStore
 
     private const TTL_MINUTES = 30;
 
+    /** Format a sample value for cache storage.
+     * - true => "true"
+     * - false => "false"
+     * - zero => "0"
+     * - numeric values preserve their useful string representation
+     * - text is truncated to 120 characters
+     * - null is excluded by the scalar filter in put()
+     */
+    private static function formatSampleValue($value): string
+    {
+        if ($value === true) {
+            return 'true';
+        }
+        if ($value === false) {
+            return 'false';
+        }
+        if ($value === 0 || $value === '0') {
+            return '0';
+        }
+        if (is_numeric($value)) {
+            return (string) $value;
+        }
+        if (is_string($value)) {
+            return strlen($value) > 120 ? substr($value, 0, 120) : $value;
+        }
+
+        return (string) $value;
+    }
+
+    /** @param list<mixed> $sampleValues */
+
     /** @param list<mixed> $sampleValues */
     public function put(PropertyAttribute $attribute, int $rowCount, array $sampleValues): void
     {

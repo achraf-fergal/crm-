@@ -113,7 +113,15 @@ class PropertyImportService
                                 ->where('column_key', $matches[1])
                                 ->value('column_key');
                         }
-                        $canonical ??= $attributeValueService->resolve($label)?->column_key;
+                        $resolved = $attributeValueService->resolve($label);
+        if ($resolved['status'] === $attributeValueService::RESOLVED) {
+            $canonical = $resolved['attribute']->column_key;
+        } elseif ($resolved['status'] === $attributeValueService::BLOCKED) {
+            // Blocked column - already handled further down in the import logic
+            $canonical = null;
+        } else {
+            $canonical = null;
+        }
                     }
                     if ($canonical !== null) {
                         $mapped[$canonical][] = $columnIndex;
@@ -172,6 +180,12 @@ class PropertyImportService
             $requiredHeaders = $isMaquetteSheet
                 ? ['reference', 'type']
                 : self::REQUIRED_HEADERS;
+
+            // Blocked columns cannot be silently dropped in Maquette imports
+            if ($isMaquetteSheet && $blockedHeaders !== []) {
+                $blockedHeadingList = implode(', ', array_keys($blockedHeaders));
+                return $this->failure(\"En-têtes bloqués non autorisés dans le fichier Maquette : {$blockedHeadingList}. Ces colonnes doivent être rejetées ou approuvées avant l'import.\");
+            }
             $missing = array_values(array_diff($requiredHeaders, array_keys($headerColumns)));
             if ($missing !== []) {
                 $errors[] = 'Colonnes obligatoires manquantes : '.implode(', ', $missing).'.';

@@ -13,12 +13,29 @@ use Illuminate\Validation\ValidationException;
 
 class PropertyAttributeValueService
 {
+    /** Status of a resolution result. */
+    public const RESOLVED = 'resolved';
+
+    public const NOT_FOUND = 'not_found';
+
+    public const BLOCKED = 'blocked';
+
+    public const AMBIGUOUS = 'ambiguous';
+
     /** Resolve a stable key, label, or approved alias to an attribute. */
-    public function resolve(string $heading, bool $approvedOnly = true): ?PropertyAttribute
+    public function resolve(string $heading, bool $approvedOnly = true): array
     {
+        $result = [
+            'status' => self::NOT_FOUND,
+            'attribute' => null,
+        ];
+
         if (PropertyCoreAttributeMap::field($heading) !== null) {
-            return null;
+            $result['status'] = self::NOT_FOUND;
+
+            return $result;
         }
+
         $normalized = $this->normalizeHeading($heading);
         $query = PropertyAttribute::query();
         if ($approvedOnly) {
@@ -26,21 +43,79 @@ class PropertyAttributeValueService
         }
 
         $resolved = null;
+        $matchCount = 0;
+        $blockedAttribute = null;
         foreach ($query->get() as $attribute) {
             if (PropertyCoreAttributeMap::isCoreDefinition($attribute->column_name, $attribute->aliases)) {
                 continue;
             }
-            if ($attribute->column_key === $heading
-                || $this->normalizeHeading($attribute->column_name) === $normalized
-                || collect($attribute->aliases ?? [])->contains(fn ($alias) => is_string($alias) && $this->normalizeHeading($alias) === $normalized)) {
+            $matched = false;
+            if ($attribute->column_key === $heading) {
+                $matched = true;
+            }
+            if ($this->normalizeHeading($attribute->column_name) === $normalized) {
+                $matched = true;
+            }
+            if (collect($attribute->aliases ?? [])->contains(fn ($alias) => is_string($alias) && $this->normalizeHeading($alias) === $normalized)) {
+                $matched = true;
+            }
+            if ($matched) {
+                $matchCount++;
                 if ($resolved !== null) {
-                    return null;
+                    // Multiple matches - ambiguous
+                    $result['status'] = self::AMBIGUOUS;
+                    $result['attribute'] = null;
+
+                    return $result;
                 }
                 $resolved = $attribute;
             }
         }
 
-        return $resolved;
+        if ($matchCount > 1) {
+            // This case is already handled above, but just in case
+            $result['status'] = self::AMBIGUOUS;
+            $result['attribute'] = null;
+
+            return $result;
+        }
+
+        if ($resolved !== null) {
+            // Check if attribute is blocked (not approved or inactive)
+            if ($approvedOnly && ($resolved->status !== 'approved' || ! $resolved->is_active)) {
+                $result['status'] = self::BLOCKED;
+                $result['attribute'] = $resolved;
+
+                return $result;
+            }
+            $result['status'] = self::RESOLVED;
+            $result['attribute'] = $resolved;
+
+            return $result;
+        }
+
+        // Check if there's a blocked attribute (exists but not approved/active)
+        $blockedQuery = PropertyAttribute::query();
+        if ($approvedOnly) {
+            $blockedQuery->where(function ($q) {
+                $q->where('status', '!=', 'approved')->orWhere('is_active', false);
+            });
+        }
+        foreach ($blockedQuery->get() as $attribute) {
+            if ($attribute->column_key === $heading
+                || $this->normalizeHeading($attribute->column_name) === $normalized
+                || collect($attribute->aliases ?? [])->contains(fn ($alias) => is_string($alias) && $this->normalizeHeading($alias) === $normalized)) {
+                $result['status'] = self::BLOCKED;
+                $result['attribute'] = $attribute;
+
+                return $result;
+            }
+        }
+
+        $result['status'] = self::NOT_FOUND;
+        $result['attribute'] = null;
+
+        return $result;
     }
 
     /** @param array<string, mixed> $values keyed by canonical attribute key or approved alias */
