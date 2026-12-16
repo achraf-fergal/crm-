@@ -91,6 +91,8 @@ class PropertyImportService
             $headerColumns = [];
             $unknownColumns = [];
             $blockedColumns = [];
+            $ambiguousColumns = [];
+            $unresolvedFeatureColumns = [];
             $sourceHeaders = [];
             $bestScore = 0;
             $attributeValueService = app(PropertyAttributeValueService::class);
@@ -99,6 +101,8 @@ class PropertyImportService
                 $mapped = [];
                 $unknown = [];
                 $blocked = [];
+                $ambiguous = [];
+                $unresolvedFeature = [];
                 $sources = [];
                 $rowBlockedResolutions = [];
                 foreach ($rows[$rowNumber] as $columnIndex => $cell) {
@@ -107,35 +111,65 @@ class PropertyImportService
                         continue;
                     }
                     $canonical = $this->canonicalHeader($label);
+
                     if ($canonical === null) {
-                        if (preg_match('/^feature\.([a-z0-9_]+)$/i', $label, $matches) === 1) {
-                            $canonical = PropertyAttribute::approved()
-                                ->where('column_key', $matches[1])
-                                ->value('column_key');
+                        $featureKey = null;
+
+                        // Resolve exported stable references using their actual key.
+                        if (preg_match('/^feature\.([a-z0-9_]+)$/i', trim($label), $matches) === 1) {
+                            $featureKey = strtolower($matches[1]);
                         }
-                        $resolved = $attributeValueService->resolve($label);
-        if ($resolved['status'] === $attributeValueService::RESOLVED) {
-            $canonical = $resolved['attribute']->column_key;
-        } elseif ($resolved['status'] === $attributeValueService::BLOCKED) {
-            // Blocked column - already handled further down in the import logic
-            $canonical = null;
-        } else {
-            $canonical = null;
-        }
+
+                        $lookupHeading = $featureKey ?? $label;
+                        $resolution = $attributeValueService->resolveStatusAware($lookupHeading);
+                        $attribute = $resolution['attribute'];
+
+                        switch ($resolution['status']) {
+                            case PropertyAttributeValueService::RESOLVED:
+                                if (! $attribute instanceof PropertyAttribute) {
+                                    throw new \LogicException('Resolved EAV attribute is missing.');
+                                }
+                                $canonical = $attribute->column_key;
+                                break;
+
+                            case PropertyAttributeValueService::BLOCKED:
+                                if (! $attribute instanceof PropertyAttribute) {
+                                    throw new \LogicException('Blocked EAV attribute is missing.');
+                                }
+                                $blockedKey = '_blocked_'.$columnIndex;
+                                $blocked[$blockedKey] = $columnIndex;
+                                $sources[$blockedKey] = $label;
+                                // Controller expects the actual Eloquent model.
+                                $rowBlockedResolutions[$columnIndex] = $attribute;
+                                break;
+
+                            case PropertyAttributeValueService::AMBIGUOUS:
+                                $ambiguousKey = '_ambiguous_'.$columnIndex;
+                                $ambiguous[$ambiguousKey] = $columnIndex;
+                                $sources[$ambiguousKey] = $label;
+                                break;
+
+                            case PropertyAttributeValueService::NOT_FOUND:
+                                if ($featureKey !== null) {
+                                    // An unknown stable reference is an error, not a free heading eligible for registration.
+                                    $featureKeyName = '_unresolved_feature_'.$columnIndex;
+                                    $unresolvedFeature[$featureKeyName] = $columnIndex;
+                                    $sources[$featureKeyName] = $label;
+                                } else {
+                                    $unknownKey = '_unknown_'.$columnIndex;
+                                    $unknown[$unknownKey] = $columnIndex;
+                                    $sources[$unknownKey] = $label;
+                                }
+                                break;
+
+                            default:
+                                throw new \LogicException('Unexpected attribute resolution status.');
+                        }
                     }
+
                     if ($canonical !== null) {
                         $mapped[$canonical][] = $columnIndex;
                         $sources[$canonical] = $label;
-                    } else {
-                        $resolvedAttribute = $attributeValueService->resolve($label, false);
-                        if ($resolvedAttribute !== null) {
-                            $blocked['_blocked_'.$columnIndex] = $columnIndex;
-                            $sources['_blocked_'.$columnIndex] = $label;
-                            $rowBlockedResolutions[$columnIndex] = $resolvedAttribute;
-                        } else {
-                            $unknown['_unknown_'.$columnIndex] = $columnIndex;
-                            $sources['_unknown_'.$columnIndex] = $label;
-                        }
                     }
                 }
 
@@ -148,6 +182,8 @@ class PropertyImportService
                     $blockedColumns = $blocked;
                     $sourceHeaders = $sources;
                     $blockedResolutions = $rowBlockedResolutions;
+                    $ambiguousColumns = $ambiguous;
+                    $unresolvedFeatureColumns = $unresolvedFeature;
                 }
             }
 
@@ -189,7 +225,21 @@ class PropertyImportService
             }
             if ($isMaquetteSheet && $blockedHeaders !== []) {
                 $blockedHeadingList = implode(', ', array_keys($blockedHeaders));
-                return $this->failure('En-têtes bloqués non autorisés dans le fichier Maquette : ' . $blockedHeadingList . '. Ces colonnes doivent être rejetées ou approuvées avant l\'import.');
+
+                return $this->failure('En-têtes bloqués non autorisés dans le fichier Maquette : '.$blockedHeadingList.'. Ces colonnes doivent être rejetées ou approuvées avant l\'import.');
+            }
+            if ($isMaquetteSheet && $unknownColumns !== []) {
+                $unknownHeadingList = implode(', ', array_intersect_key($sourceHeaders, $unknownColumns));
+
+                return $this->failure('En-têtes inconnus non autorisés dans le fichier Maquette : '.$unknownHeadingList.'.');
+            }
+            foreach ($ambiguousColumns as $ambiguousKey => $columnIndex) {
+                $heading = $sourceHeaders[$ambiguousKey] ?? $ambiguousKey;
+                $errors[] = "En-tête ambigu : « {$heading} » correspond à plusieurs définitions d'attributs.";
+            }
+            foreach ($unresolvedFeatureColumns as $featureKeyName => $columnIndex) {
+                $heading = $sourceHeaders[$featureKeyName] ?? $featureKeyName;
+                $errors[] = "Clé d'attribut stable introuvable : « {$heading} ».";
             }
             $missing = array_values(array_diff($requiredHeaders, array_keys($headerColumns)));
             if ($missing !== []) {
@@ -220,8 +270,8 @@ class PropertyImportService
                     $cell = $cells[$columnIndex] ?? null;
                     try {
                         $record[$header] = str_starts_with($header, '_unknown_')
-                            ? $this->normalizeText($this->cellText($cell, false))
-                            : $this->cellValue($cell, $header);
+                        ? $this->dynamicCellValue($cell)
+                        : $this->cellValue($cell, $header);
                     } catch (\UnexpectedValueException $exception) {
                         $sourceLabel = $sourceHeaders[$header] ?? $header;
                         $cellErrors[] = "Ligne Excel {$rowNumber}, colonne « {$sourceLabel} » : {$exception->getMessage()}";
@@ -270,6 +320,29 @@ class PropertyImportService
 
             return $this->failure('Le fichier est invalide ou illisible. Vérifiez son format et réessayez.');
         }
+    }
+
+    private function dynamicCellValue(?array $cell): ?string
+    {
+        if ($cell === null) {
+            return null;
+        }
+
+        $value = $cell['calculated'];
+
+        if ($value instanceof RichText) {
+            $value = $value->getPlainText();
+        }
+
+        if (is_bool($value)) {
+            return $value ? 'true' : 'false';
+        }
+
+        if (! is_scalar($value)) {
+            return null;
+        }
+
+        return $this->normalizeText($value);
     }
 
     public function normalizeText(mixed $value): ?string

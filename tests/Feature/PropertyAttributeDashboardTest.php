@@ -2,20 +2,20 @@
 
 namespace Tests\Feature;
 
-use App\Models\Property;
+use App\Jobs\RefreshPropertyAttributeRagDocuments;
 use App\Models\AuditLog;
+use App\Models\Property;
 use App\Models\PropertyAttribute;
 use App\Models\PropertyAttributeValue;
 use App\Models\PropertyType;
 use App\Models\User;
 use App\Services\PropertyAttributeValueService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Schema;
-use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Artisan;
-use App\Jobs\RefreshPropertyAttributeRagDocuments;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Schema;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
@@ -297,6 +297,42 @@ class PropertyAttributeDashboardTest extends TestCase
         $this->assertDatabaseMissing($cacheTable, ['key' => $expiredContextKey]);
         $this->assertDatabaseHas($cacheTable, ['key' => $activeContextKey]);
         $this->assertDatabaseHas($cacheTable, ['key' => $unrelatedKey]);
+    }
+
+    public function test_admin_can_reopen_rejected_definition_and_commercial_is_forbidden(): void
+    {
+        $admin = $this->userWithRole('Administrateur');
+        $commercial = $this->userWithRole('Commercial');
+        $attribute = $this->attribute('rejected_view', 'Rejected view', 'text', 'rejected', false);
+
+        $this->actingAs($commercial)
+            ->patch(route('property-attributes.reopen', $attribute))
+            ->assertForbidden();
+        $this->assertSame('rejected', $attribute->fresh()->status);
+
+        $this->actingAs($admin)
+            ->get(route('property-attributes.show', $attribute))
+            ->assertOk()
+            ->assertSee(route('property-attributes.reopen', $attribute), false)
+            ->assertSee('Rouvrir pour revue', false);
+
+        $this->actingAs($admin)
+            ->patch(route('property-attributes.reopen', $attribute))
+            ->assertRedirect(route('property-attributes.show', $attribute));
+
+        $attribute->refresh();
+        $this->assertSame('pending_review', $attribute->status);
+        $this->assertFalse($attribute->is_active);
+
+        $audit = AuditLog::query()
+            ->where('action', AuditLog::PROPERTY_ATTRIBUTE_CHANGED)
+            ->latest('id')
+            ->first();
+        $this->assertNotNull($audit);
+        $this->assertSame($attribute->id, $audit->details['attribute_id'] ?? null);
+        $this->assertSame('reopened', $audit->details['change'] ?? null);
+        $this->assertSame('rejected', $audit->details['before']['definition']['status'] ?? null);
+        $this->assertSame('pending_review', $audit->details['after']['definition']['status'] ?? null);
     }
 
     private function userWithRole(string $roleName): User

@@ -18,8 +18,8 @@ use App\Models\PropertyType;
 use App\Models\User;
 use App\Models\VisitReport;
 use App\Services\ExportService;
-use App\Services\PropertyAttributeValueService;
 use App\Services\PropertyAttributeReviewContextStore;
+use App\Services\PropertyAttributeValueService;
 use App\Services\PropertyImportPreviewService;
 use App\Services\PropertyImportService;
 use App\Services\PropertyStatusSyncManager;
@@ -856,6 +856,7 @@ class PropertyController extends Controller implements HasMiddleware
                     default => $blockedErrors[] = "L’attribut « {$heading} » n’est pas disponible à l’importation.",
                 };
             }
+
             return redirect()->route('properties.index')
                 ->with('import_errors', $blockedErrors)
                 ->with('show_import_modal', true);
@@ -882,13 +883,31 @@ class PropertyController extends Controller implements HasMiddleware
 
         foreach ($parsed['unknown_headers'] ?? [] as $unknownKey => $heading) {
             $columnKey = AttributeColumnKey::fromHeading($heading);
+
             $attribute = PropertyAttribute::firstOrCreate(
                 ['column_key' => $columnKey],
-                ['column_name' => $heading, 'aliases' => [$heading], 'data_type' => 'text', 'is_active' => false,
-                    'is_filterable' => false, 'is_semantic' => false, 'is_chatbot_visible' => false, 'status' => 'pending_review'],
+                [
+                    'column_name' => $heading,
+                    'aliases' => [$heading],
+                    'description' => null,
+                    'data_type' => 'text',
+                    'unit' => null,
+                    'is_active' => false,
+                    'is_public' => false,
+                    'is_filterable' => false,
+                    'is_semantic' => false,
+                    'is_chatbot_visible' => false,
+                    'status' => 'pending_review',
+                ],
             );
-            if ($attribute->status === 'disabled') {
-                $attribute->update(['status' => 'pending_review', 'is_active' => false]);
+
+            if ($attribute->status !== 'pending_review') {
+                return redirect()
+                    ->route('properties.index')
+                    ->with('import_errors', [
+                        "L’attribut « {$heading} » existe déjà avec un état incompatible. Une révision administrative est nécessaire.",
+                    ])
+                    ->with('show_import_modal', true);
             }
             $sampleValues = collect($parsed['records'])->pluck($unknownKey)->filter(fn ($value) => $value !== null && $value !== '')->take(3)->values()->all();
             $rowCount = collect($parsed['records'])->filter(fn ($record) => isset($record[$unknownKey]) && $record[$unknownKey] !== '')->count();

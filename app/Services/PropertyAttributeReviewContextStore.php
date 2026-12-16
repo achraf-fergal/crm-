@@ -35,7 +35,7 @@ class PropertyAttributeReviewContextStore
             return (string) $value;
         }
         if (is_string($value)) {
-            return strlen($value) > 120 ? substr($value, 0, 120) : $value;
+            return mb_substr($value, 0, 120, 'UTF-8');
         }
 
         return (string) $value;

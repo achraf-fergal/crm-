@@ -81,7 +81,19 @@
                 </div></div>
             @endif
             @if($attribute->status === 'rejected')
-                <div class="card border-0 shadow-sm"><div class="card-body"><strong>Définition rejetée</strong><p class="text-muted mb-0">Elle est conservée pour l’audit et ne sera pas résolue par l’import.</p></div></div>
+                <div class="card border-0 shadow-sm">
+                    <div class="card-header bg-white"><strong>Définition rejetée</strong></div>
+                    <div class="card-body">
+                        <p class="text-muted">Elle est conservée pour l’audit et ne sera pas résolue par l’import.</p>
+                        @if(auth()->user()?->hasAnyRole(['Super Administrateur', 'Administrateur']))
+                            <form method="POST" action="{{ route('property-attributes.reopen', $attribute) }}">
+                                @csrf
+                                @method('PATCH')
+                                <button class="btn btn-outline-primary w-100">Rouvrir pour revue (en attente, inactif)</button>
+                            </form>
+                        @endif
+                    </div>
+                </div>
             @endif
             @if($attribute->status === 'disabled')
                 <div class="card border-0 shadow-sm"><div class="card-header bg-white"><strong>Restauration de l’approbation</strong></div><div class="card-body"><p>La restauration ne réactive pas l’attribut.</p><form method="POST" action="{{ route('property-attributes.restore', $attribute) }}">@csrf @method('PATCH')<button class="btn btn-outline-primary w-100">Restaurer comme approuvé, inactif</button></form></div></div>

@@ -351,8 +351,8 @@ class PropertyAttributeController extends Controller
         abort_unless($propertyAttribute->status === 'rejected', 422);
 
         $before = $this->definitionSnapshot($propertyAttribute);
-        $propertyAttribute->update(['status' => 'pending_review']);
-        $this->audit($request, $propertyAttribute, 'reopened', ['status'], [
+        $propertyAttribute->update(['status' => 'pending_review', 'is_active' => false]);
+        $this->audit($request, $propertyAttribute, 'reopened', ['status', 'is_active'], [
             'before' => ['definition' => $before],
             'after' => ['definition' => $this->definitionSnapshot($propertyAttribute)],
         ]);

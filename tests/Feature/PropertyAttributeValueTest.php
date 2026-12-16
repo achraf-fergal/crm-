@@ -472,8 +472,11 @@ class PropertyAttributeValueTest extends TestCase
         ]);
         $service = app(PropertyAttributeValueService::class);
 
-        $resolution = $service->resolve('Unknown');
-        $this->assertSame($service::NOT_FOUND, $resolution['status']);
+        $this->assertNull($service->resolve('Unknown'));
+        $this->assertSame($attribute->column_key, $service->resolve('Unknown', false)?->column_key);
+        $resolution = $service->resolveStatusAware('Unknown');
+        $this->assertSame($service::BLOCKED, $resolution['status']);
+        $this->assertSame($attribute->column_key, $resolution['attribute']?->column_key);
         try {
             $service->save($property, [$attribute->column_key => 'value']);
             $this->fail('A pending definition must not accept property values.');
@@ -487,49 +490,74 @@ class PropertyAttributeValueTest extends TestCase
         $service = app(PropertyAttributeValueService::class);
 
         // Test not_found for unknown heading
-        $resolution = $service->resolve('totally_unknown_heading');
+        $resolution = $service->resolveStatusAware('totally_unknown_heading');
         $this->assertSame($service::NOT_FOUND, $resolution['status']);
         $this->assertNull($resolution['attribute']);
 
-        // Test resolved for approved attribute
+        // Test resolved for approved active attribute (even when column_name and aliases both match)
         $attribute = PropertyAttribute::create([
-            'column_key' => 'test_key', 'column_name' => 'Test Key', 'aliases' => [],
+            'column_key' => 'test_key', 'column_name' => 'Test Key', 'aliases' => ['Test Key'],
             'data_type' => 'text', 'is_active' => true, 'is_public' => true,
             'is_filterable' => true, 'is_semantic' => true, 'is_chatbot_visible' => true,
             'status' => 'approved',
         ]);
-        $resolution = $service->resolve('Test Key');
+        $resolution = $service->resolveStatusAware('Test Key');
         $this->assertSame($service::RESOLVED, $resolution['status']);
-        $this->assertSame($attribute->column_key, $resolution['attribute']->column_key);
+        $this->assertSame($attribute->column_key, $resolution['attribute']?->column_key);
+        $this->assertSame($attribute->column_key, $service->resolve('Test Key')?->column_key);
 
-        // Test blocked for inactive approved attribute
-        $inactive = PropertyAttribute::create([
-            'column_key' => 'inactive_key', 'column_name' => 'Inactive Key', 'aliases' => [],
-            'data_type' => 'text', 'is_active' => false, 'is_public' => true,
-            'is_filterable' => true, 'is_semantic' => true, 'is_chatbot_visible' => true,
-            'status' => 'approved',
-        ]);
-        $resolution = $service->resolve('Inactive Key');
-        $this->assertSame($service::BLOCKED, $resolution['status']);
-        $this->assertSame($inactive->column_key, $resolution['attribute']->column_key);
+        // Test blocked for inactive approved, pending_review, disabled, and rejected attributes
+        foreach ([
+            ['inactive_key', 'Inactive Key', 'approved', false],
+            ['pending_key', 'Pending Key', 'pending_review', false],
+            ['disabled_key', 'Disabled Key', 'disabled', false],
+            ['rejected_key', 'Rejected Key', 'rejected', false],
+        ] as [$key, $name, $status, $active]) {
+            $blockedAttr = PropertyAttribute::create([
+                'column_key' => $key, 'column_name' => $name, 'aliases' => [],
+                'data_type' => 'text', 'is_active' => $active, 'is_public' => true,
+                'is_filterable' => true, 'is_semantic' => true, 'is_chatbot_visible' => true,
+                'status' => $status,
+            ]);
+            $resolution = $service->resolveStatusAware($name);
+            $this->assertSame($service::BLOCKED, $resolution['status']);
+            $this->assertSame($blockedAttr->column_key, $resolution['attribute']?->column_key);
+            $this->assertNull($service->resolve($name));
+        }
 
-        // Test ambiguous for multiple matches
-        $attribute2 = PropertyAttribute::create([
-            'column_key' => 'alt_key', 'column_name' => 'Alt Key', 'aliases' => [],
+        // Test ambiguous for two distinct attributes matching the same heading
+        PropertyAttribute::create([
+            'column_key' => 'dup_key_one', 'column_name' => 'Dup Key One', 'aliases' => ['Shared Dup Heading'],
             'data_type' => 'text', 'is_active' => true, 'is_public' => true,
             'is_filterable' => true, 'is_semantic' => true, 'is_chatbot_visible' => true,
             'status' => 'approved',
         ]);
-        // Create second attribute with same column_key via alias
-        $attribute3 = PropertyAttribute::create([
-            'column_key' => 'dup_key', 'column_name' => 'Dup Key', 'aliases' => ['Dup Key'],
+        PropertyAttribute::create([
+            'column_key' => 'dup_key_two', 'column_name' => 'Dup Key Two', 'aliases' => ['Shared Dup Heading'],
             'data_type' => 'text', 'is_active' => true, 'is_public' => true,
             'is_filterable' => true, 'is_semantic' => true, 'is_chatbot_visible' => true,
             'status' => 'approved',
         ]);
-        $resolution = $service->resolve('Dup Key');
+        $resolution = $service->resolveStatusAware('Shared Dup Heading');
         $this->assertSame($service::AMBIGUOUS, $resolution['status']);
         $this->assertNull($resolution['attribute']);
+
+        // Test mixed-status ambiguity (one active approved + one disabled sharing an alias)
+        PropertyAttribute::create([
+            'column_key' => 'mixed_active', 'column_name' => 'Mixed Active', 'aliases' => ['Mixed Alias'],
+            'data_type' => 'text', 'is_active' => true, 'is_public' => true,
+            'is_filterable' => true, 'is_semantic' => true, 'is_chatbot_visible' => true,
+            'status' => 'approved',
+        ]);
+        PropertyAttribute::create([
+            'column_key' => 'mixed_disabled', 'column_name' => 'Mixed Disabled', 'aliases' => ['Mixed Alias'],
+            'data_type' => 'text', 'is_active' => false, 'is_public' => true,
+            'is_filterable' => true, 'is_semantic' => true, 'is_chatbot_visible' => true,
+            'status' => 'disabled',
+        ]);
+        $mixedResolution = $service->resolveStatusAware('Mixed Alias');
+        $this->assertSame($service::AMBIGUOUS, $mixedResolution['status']);
+        $this->assertNull($mixedResolution['attribute']);
     }
 
     public function test_aliases_resolve_to_one_stable_key_and_duplicate_alias_values_are_rejected(): void
@@ -693,7 +721,7 @@ class PropertyAttributeValueTest extends TestCase
             ->assertRedirect(route('property-attributes.show', $attribute));
         $this->assertTrue($attribute->fresh()->is_active);
 
-        $this->actingAs($administrator)->patch(route('property-attributes.disable', $attribute))
+        $this->actingAs($administrator)->patch(route('property-attributes.active', $attribute), ['is_active' => '0'])
             ->assertRedirect(route('property-attributes.show', $attribute));
         $this->assertSame('approved', $attribute->fresh()->status);
         $this->assertFalse($attribute->fresh()->is_active);

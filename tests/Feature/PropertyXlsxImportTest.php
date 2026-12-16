@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AuditLog;
 use App\Models\Phase;
 use App\Models\Project;
 use App\Models\Property;
@@ -10,6 +11,7 @@ use App\Models\PropertyAttributeValue;
 use App\Models\PropertyStatus;
 use App\Models\PropertyType;
 use App\Models\User;
+use App\Services\PropertyImportService;
 use App\Support\AttributeColumnKey;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -191,7 +193,7 @@ class PropertyXlsxImportTest extends TestCase
         $this->actingAs($otherCommercial)->get(route('properties.index'))
             ->assertOk()->assertDontSee($sensitiveExample);
 
-        $serializedAudit = json_encode(\App\Models\AuditLog::all()->pluck('details')->all(), JSON_THROW_ON_ERROR);
+        $serializedAudit = json_encode(AuditLog::all()->pluck('details')->all(), JSON_THROW_ON_ERROR);
         $this->assertStringNotContainsString($sensitiveExample, $serializedAudit);
     }
 
@@ -763,8 +765,8 @@ class PropertyXlsxImportTest extends TestCase
 
     public function test_pending_attribute_review_preserves_import_mode_and_phase(): void
     {
-        $file = $this->workbookUpload(['ID', 'IMMEUBLE', 'APP', 'TYPE', 'SUR_APP', 'New approved later'], [[
-            'MODE-KEEP-01', 'Bâtiment A', 'A-1', 'Appartement', 60, 'sample',
+        $file = $this->workbookUpload(['reference', 'title', 'project', 'phase', 'type', 'surface', 'price', 'New approved later'], [[
+            'MODE-KEEP-01', 'Appartement Mode Keep', $this->project->label, $this->phase->name, 'Appartement', 60, 450000, 'sample',
         ]]);
 
         $this->importThroughPreview($this->admin, [
@@ -793,13 +795,122 @@ class PropertyXlsxImportTest extends TestCase
         $preview = $this->actingAs($commercial)->post(route('properties.import.preview'), [
             'file' => $file, 'mode' => 'create', 'phase_id' => $foreignPhase->id,
         ]);
-        $preview->assertOk()->assertSee('Choisissez une tranche accessible.');
-        $this->actingAs($commercial)->post(route('properties.import'), ['preview_token' => $preview->viewData('token')])
-            ->assertRedirect(route('properties.index'))
+        $preview->assertRedirect(route('properties.index'))
             ->assertSessionHas('import_errors');
 
         $this->assertDatabaseMissing('property_attributes', ['column_name' => 'Internal note']);
         $this->assertDatabaseMissing('properties', ['reference' => 'PRIVATE-REF-01']);
+    }
+
+    public function test_feature_prefix_handles_all_five_attribute_states_and_rejects_unknown_feature_key(): void
+    {
+        $active = PropertyAttribute::create([
+            'column_key' => 'garden_view', 'column_name' => 'Garden view', 'aliases' => [],
+            'data_type' => 'boolean', 'status' => 'approved', 'is_active' => true,
+        ]);
+        PropertyAttribute::create([
+            'column_key' => 'inactive_feat', 'column_name' => 'Inactive feat', 'aliases' => [],
+            'data_type' => 'text', 'status' => 'approved', 'is_active' => false,
+        ]);
+        PropertyAttribute::create([
+            'column_key' => 'pending_feat', 'column_name' => 'Pending feat', 'aliases' => [],
+            'data_type' => 'text', 'status' => 'pending_review', 'is_active' => false,
+        ]);
+        PropertyAttribute::create([
+            'column_key' => 'disabled_feat', 'column_name' => 'Disabled feat', 'aliases' => [],
+            'data_type' => 'text', 'status' => 'disabled', 'is_active' => false,
+        ]);
+        PropertyAttribute::create([
+            'column_key' => 'rejected_feat', 'column_name' => 'Rejected feat', 'aliases' => [],
+            'data_type' => 'text', 'status' => 'rejected', 'is_active' => false,
+        ]);
+
+        // 1. Approved + active resolves and imports cleanly
+        $okFile = $this->workbookUpload(['reference', 'title', 'project', 'phase', 'type', 'surface', 'price', 'feature.garden_view'], [[
+            'FEAT-OK-01', 'Appartement Garden', $this->project->label, $this->phase->name, 'Appartement', 75, 500000, 'Oui',
+        ]]);
+        $this->importThroughPreview($this->admin, ['file' => $okFile])
+            ->assertRedirect(route('properties.index'))
+            ->assertSessionHas('import_summary', ['imported' => 1, 'failed' => 0]);
+        $this->assertDatabaseHas('properties', ['reference' => 'FEAT-OK-01']);
+        $this->assertSame(1, PropertyAttribute::where('column_key', $active->column_key)->count());
+
+        // 2. Approved-inactive, pending, disabled, and rejected all return blocked PropertyAttribute models and write no rows
+        $importService = app(PropertyImportService::class);
+        foreach (['feature.inactive_feat', 'feature.pending_feat', 'feature.disabled_feat', 'feature.rejected_feat'] as $heading) {
+            $blockedFile = $this->workbookUpload(['reference', 'title', 'project', 'phase', 'type', 'surface', 'price', $heading], [[
+                'FEAT-BLK-01', 'Blocked Row', $this->project->label, $this->phase->name, 'Appartement', 75, 500000, 'val',
+            ]]);
+            $parsed = $importService->read($blockedFile);
+            $this->assertSame([], $parsed['errors']);
+            $this->assertArrayHasKey($heading, $parsed['blocked_headers']);
+            $this->assertInstanceOf(PropertyAttribute::class, $parsed['blocked_headers'][$heading]);
+            $this->importThroughPreview($this->admin, ['file' => $blockedFile])
+                ->assertRedirect(route('properties.index'))
+                ->assertSessionHas('import_errors');
+            $this->assertDatabaseMissing('properties', ['reference' => 'FEAT-BLK-01']);
+        }
+
+        // 3. Unknown feature.missing_key fails explicitly without creating a Pending definition or importing rows
+        $unknownFeatFile = $this->workbookUpload(['reference', 'title', 'project', 'phase', 'type', 'surface', 'price', 'feature.missing_key'], [[
+            'FEAT-UNK-01', 'Unknown Feat Row', $this->project->label, $this->phase->name, 'Appartement', 75, 500000, 'val',
+        ]]);
+        $this->actingAs($this->admin)->post(route('properties.import.preview'), ['file' => $unknownFeatFile])
+            ->assertRedirect(route('properties.index'))
+            ->assertSessionHas('import_errors');
+        $this->assertDatabaseMissing('property_attributes', ['column_key' => 'missing_key']);
+        $this->assertDatabaseMissing('property_attributes', ['column_key' => 'feature_missing_key']);
+        $this->assertDatabaseMissing('properties', ['reference' => 'FEAT-UNK-01']);
+    }
+
+    public function test_ambiguous_and_mixed_status_headings_fail_closed_without_creating_definitions_or_rows(): void
+    {
+        PropertyAttribute::create([
+            'column_key' => 'amb_active', 'column_name' => 'Ambiguous Active', 'aliases' => ['Shared Heading'],
+            'data_type' => 'text', 'status' => 'approved', 'is_active' => true,
+        ]);
+        PropertyAttribute::create([
+            'column_key' => 'amb_disabled', 'column_name' => 'Ambiguous Disabled', 'aliases' => ['Shared Heading'],
+            'data_type' => 'text', 'status' => 'disabled', 'is_active' => false,
+        ]);
+
+        $file = $this->workbookUpload(['reference', 'title', 'project', 'phase', 'type', 'surface', 'price', 'Shared Heading'], [[
+            'AMB-01', 'Ambiguous Property', $this->project->label, $this->phase->name, 'Appartement', 80, 600000, 'val',
+        ]]);
+
+        $this->actingAs($this->admin)->post(route('properties.import.preview'), ['file' => $file])
+            ->assertRedirect(route('properties.index'))
+            ->assertSessionHas('import_errors');
+
+        $this->assertSame(2, PropertyAttribute::count());
+        $this->assertDatabaseMissing('properties', ['reference' => 'AMB-01']);
+    }
+
+    public function test_maquette_rejects_both_blocked_and_unknown_headers_without_modifying_properties(): void
+    {
+        PropertyAttribute::create([
+            'column_key' => 'pending_maquette_col', 'column_name' => 'Pending Maquette Col', 'aliases' => [],
+            'data_type' => 'text', 'status' => 'pending_review', 'is_active' => false,
+        ]);
+
+        $blockedMaquette = $this->workbookUpload(['ID', 'IMMEUBLE', 'APP', 'TYPE', 'SUR_APP', 'Pending Maquette Col'], [[
+            'MAQ-FAIL-01', 'Bâtiment A', 'A-1', 'Appartement', 60, 'val',
+        ]]);
+        $this->actingAs($this->admin)->post(route('properties.import.preview'), [
+            'file' => $blockedMaquette, 'mode' => 'create', 'phase_id' => $this->phase->id,
+        ])->assertRedirect(route('properties.index'))
+            ->assertSessionHas('import_errors');
+        $this->assertDatabaseMissing('properties', ['reference' => 'MAQ-FAIL-01']);
+
+        $unknownMaquette = $this->workbookUpload(['ID', 'IMMEUBLE', 'APP', 'TYPE', 'SUR_APP', 'Unsupported Maquette Col'], [[
+            'MAQ-FAIL-02', 'Bâtiment A', 'A-2', 'Appartement', 60, 'val',
+        ]]);
+        $this->actingAs($this->admin)->post(route('properties.import.preview'), [
+            'file' => $unknownMaquette, 'mode' => 'create', 'phase_id' => $this->phase->id,
+        ])->assertRedirect(route('properties.index'))
+            ->assertSessionHas('import_errors');
+        $this->assertDatabaseMissing('properties', ['reference' => 'MAQ-FAIL-02']);
+        $this->assertDatabaseMissing('property_attributes', ['column_name' => 'Unsupported Maquette Col']);
     }
 
     /** @param array<string, mixed> $data */
