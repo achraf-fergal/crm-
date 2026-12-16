@@ -884,6 +884,16 @@ class PropertyXlsxImportTest extends TestCase
 
         $this->assertSame(2, PropertyAttribute::count());
         $this->assertDatabaseMissing('properties', ['reference' => 'AMB-01']);
+        $featureProperty = Property::where(
+            'reference',
+            'FEAT-OK-01'
+        )->firstOrFail();
+
+        $this->assertDatabaseHas('property_attribute_values', [
+            'property_id' => $featureProperty->id,
+            'attribute_key' => 'garden_view',
+            'value_boolean' => 1,
+        ]);
     }
 
     public function test_maquette_rejects_both_blocked_and_unknown_headers_without_modifying_properties(): void

@@ -330,4 +330,118 @@ class PublicPropertyControllerTest extends TestCase
             'property_id' => $property->id, 'attribute_key' => $attribute->column_key, 'value_text' => 'stone',
         ]);
     }
+
+    public function test_public_property_displays_only_eligible_eav_attributes(): void
+    {
+        $otherType = PropertyType::factory()->create(['name' => 'Villa', 'status' => true]);
+
+        $property = $this->createProperty([
+            'reference' => 'PUBLIC-EAV-GATE-01',
+            'title' => 'Appartement Vue Parc',
+            'price' => 950000,
+            'surface' => 112,
+            'floor' => 3,
+            't360' => 'SECRET-T360-URL',
+            'id_gesimo' => 'SECRET-GESIMO-999',
+            'dynamic_fields' => [
+                'Arbitrary JSON' => 'SHOULD-NOT-APPEAR',
+            ],
+        ]);
+
+        // Eligible EAV-only attributes (even when is_chatbot_visible=false and is_semantic=false)
+        $boolAttr = PropertyAttribute::create([
+            'column_key' => 'has_pool_eav', 'column_name' => 'Piscine commune', 'aliases' => [],
+            'data_type' => 'boolean', 'status' => 'approved', 'is_active' => true,
+            'is_public' => true, 'is_semantic' => false, 'is_chatbot_visible' => false,
+        ]);
+        $decimalAttr = PropertyAttribute::create([
+            'column_key' => 'garden_area_eav', 'column_name' => 'Surface jardin', 'aliases' => [],
+            'data_type' => 'decimal', 'unit' => 'm²', 'status' => 'approved', 'is_active' => true,
+            'is_public' => true, 'is_semantic' => false, 'is_chatbot_visible' => false,
+        ]);
+        $selectAttr = PropertyAttribute::create([
+            'column_key' => 'exposure_eav', 'column_name' => 'Exposition', 'aliases' => [],
+            'data_type' => 'select', 'status' => 'approved', 'is_active' => true,
+            'is_public' => true, 'is_semantic' => false, 'is_chatbot_visible' => false,
+        ]);
+        $selectAttr->options()->create([
+            'option_value' => 'south_east_code', 'option_label' => 'Sud-Est ensoleillé', 'is_active' => true,
+        ]);
+        $nullAttr = PropertyAttribute::create([
+            'column_key' => 'empty_note_eav', 'column_name' => 'Champ Vide Null', 'aliases' => [],
+            'data_type' => 'text', 'status' => 'approved', 'is_active' => true, 'is_public' => true,
+        ]);
+
+        // Ineligible attributes
+        $pendingAttr = PropertyAttribute::create([
+            'column_key' => 'pending_eav', 'column_name' => 'Attribut En Attente', 'aliases' => [],
+            'data_type' => 'text', 'status' => 'pending_review', 'is_active' => false, 'is_public' => true,
+        ]);
+        $inactiveAttr = PropertyAttribute::create([
+            'column_key' => 'inactive_eav', 'column_name' => 'Attribut Inactif', 'aliases' => [],
+            'data_type' => 'text', 'status' => 'approved', 'is_active' => false, 'is_public' => true,
+        ]);
+        $privateAttr = PropertyAttribute::create([
+            'column_key' => 'private_eav', 'column_name' => 'Attribut Privé', 'aliases' => [],
+            'data_type' => 'text', 'status' => 'approved', 'is_active' => true, 'is_public' => false,
+        ]);
+        $wrongTypeAttr = PropertyAttribute::create([
+            'column_key' => 'villa_only_eav', 'column_name' => 'Terrain Villa', 'aliases' => [],
+            'data_type' => 'text', 'status' => 'approved', 'is_active' => true, 'is_public' => true,
+        ]);
+        $wrongTypeAttr->propertyTypes()->attach($otherType->id);
+
+        $technicalAttr = PropertyAttribute::create([
+            'column_key' => 'id_gesimo', 'column_name' => 'Identifiant technique', 'aliases' => [],
+            'data_type' => 'text', 'status' => 'approved', 'is_active' => true, 'is_public' => true,
+        ]);
+
+        // Save eligible values via service
+        app(PropertyAttributeValueService::class)->save($property, [
+            $boolAttr->column_key => true,
+            $decimalAttr->column_key => 42.5,
+            $selectAttr->column_key => 'south_east_code',
+            $nullAttr->column_key => null,
+            $privateAttr->column_key => 'PRIVATE-VAL-HIDDEN',
+        ]);
+
+        // Insert pending/inactive/wrong-type/technical values directly to verify display-layer filtering
+        $property->attributeValues()->createMany([
+            ['attribute_key' => $pendingAttr->column_key, 'value_text' => 'PENDING-VAL-HIDDEN', 'source_header' => 'Pending'],
+            ['attribute_key' => $inactiveAttr->column_key, 'value_text' => 'INACTIVE-VAL-HIDDEN', 'source_header' => 'Inactive'],
+            ['attribute_key' => $wrongTypeAttr->column_key, 'value_text' => 'WRONG-TYPE-HIDDEN', 'source_header' => 'Villa'],
+            ['attribute_key' => $technicalAttr->column_key, 'value_text' => 'TECH-EAV-HIDDEN', 'source_header' => 'ID GESIMO'],
+        ]);
+
+        $response = $this->get(route('public.properties.show', $property->reference));
+
+        $response->assertOk()
+            // Core fields remain visible
+            ->assertSee('Appartement Vue Parc')
+            ->assertSee('PUBLIC-EAV-GATE-01')
+            ->assertSee('Casablanca')
+            ->assertSee('Étage')
+            // Eligible EAV-only attributes appear with proper formatting
+            ->assertSee('Piscine commune')
+            ->assertSee('Oui')
+            ->assertSee('Surface jardin')
+            ->assertSee('42.5 m²')
+            ->assertSee('Exposition')
+            ->assertSee('Sud-Est ensoleillé')
+            ->assertDontSee('south_east_code')
+            // Null, pending, inactive, private, wrong-type, legacy JSON, and technical IDs are hidden
+            ->assertDontSee('Champ Vide Null')
+            ->assertDontSee('PENDING-VAL-HIDDEN')
+            ->assertDontSee('Attribut En Attente')
+            ->assertDontSee('INACTIVE-VAL-HIDDEN')
+            ->assertDontSee('Attribut Inactif')
+            ->assertDontSee('PRIVATE-VAL-HIDDEN')
+            ->assertDontSee('Attribut Privé')
+            ->assertDontSee('WRONG-TYPE-HIDDEN')
+            ->assertDontSee('Terrain Villa')
+            ->assertDontSee('SHOULD-NOT-APPEAR')
+            ->assertDontSee('SECRET-T360-URL')
+            ->assertDontSee('SECRET-GESIMO-999')
+            ->assertDontSee('TECH-EAV-HIDDEN');
+    }
 }

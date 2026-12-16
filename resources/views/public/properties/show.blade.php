@@ -225,7 +225,9 @@
                             continue;
                         }
 
-                        if (\App\Support\PropertyCoreAttributeMap::isCoreDefinition($attribute->column_name, $attribute->aliases)) {
+                        if (\App\Support\PropertyCoreAttributeMap::isCoreDefinition($attribute->column_name, $attribute->aliases)
+                            || \App\Support\PropertyCoreAttributeMap::field($attribute->column_key) !== null
+                            || in_array($attribute->column_key, ['id_gesimo', 't360', 'maquette_reference', 'maquette_api_connection_id'], true)) {
                             continue;
                         }
 
@@ -258,10 +260,7 @@
                                             @if(is_bool($field['value']))
                                                 {{ $field['value'] ? 'Oui' : 'Non' }}
                                             @else
-                                                {{ $field['value'] }}
-                                                @if(filled($field['unit']))
-                                                    {{ ' ' . $field['unit'] }}
-                                                @endif
+                                                {{ $field['value'] }}@if(filled($field['unit'])) {{ $field['unit'] }}@endif
                                             @endif
                                         </div>
                                     </div>
