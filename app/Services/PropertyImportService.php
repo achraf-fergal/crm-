@@ -182,9 +182,14 @@ class PropertyImportService
                 : self::REQUIRED_HEADERS;
 
             // Blocked columns cannot be silently dropped in Maquette imports
+            $blockedHeaders = [];
+            foreach (array_intersect_key($sourceHeaders, $blockedColumns) as $blockedKey => $heading) {
+                $columnIndex = $blockedColumns[$blockedKey];
+                $blockedHeaders[$heading] = $blockedResolutions[$columnIndex] ?? null;
+            }
             if ($isMaquetteSheet && $blockedHeaders !== []) {
                 $blockedHeadingList = implode(', ', array_keys($blockedHeaders));
-                return $this->failure(\"En-têtes bloqués non autorisés dans le fichier Maquette : {$blockedHeadingList}. Ces colonnes doivent être rejetées ou approuvées avant l'import.\");
+                return $this->failure('En-têtes bloqués non autorisés dans le fichier Maquette : ' . $blockedHeadingList . '. Ces colonnes doivent être rejetées ou approuvées avant l\'import.');
             }
             $missing = array_values(array_diff($requiredHeaders, array_keys($headerColumns)));
             if ($missing !== []) {
