@@ -12,6 +12,7 @@ use App\Models\Property;
 use App\Notifications\InquiryReceived;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class InquiryController extends Controller
 {
@@ -25,25 +26,49 @@ class InquiryController extends Controller
     {
         $data = $request->validated();
 
+        $property = null;
+        $project = null;
+
+        if (! empty($data['project_reference'])) {
+            $projects = Project::query()
+                ->where('reference', $data['project_reference'])
+                ->limit(2)
+                ->get();
+            if ($projects->count() > 1) {
+                throw ValidationException::withMessages(['project_reference' => 'Le projet indique est ambigu.']);
+            }
+            $project = $projects->first();
+            if (! $project) {
+                throw ValidationException::withMessages(['project_reference' => 'Le projet indique est introuvable ou non publie.']);
+            }
+        }
+
+        if (! empty($data['property_reference'])) {
+            $propertyQuery = Property::published()
+                ->available()
+                ->where('reference', trim($data['property_reference']));
+            if ($project) {
+                $propertyQuery->whereHas('phase', fn ($query) => $query->where('project_id', $project->id));
+            }
+            $properties = $propertyQuery->with('phase.project')->limit(2)->get();
+            if ($properties->count() > 1) {
+                throw ValidationException::withMessages(['property_reference' => 'Cette reference correspond a plusieurs biens. Selectionnez le projet du bien.']);
+            }
+            $property = $properties->first();
+            if (! $property) {
+                throw ValidationException::withMessages(['property_reference' => 'Le bien indique est introuvable, non publie ou indisponible.']);
+            }
+            $propertyProject = $property->phase?->project;
+            if ($project && (int) $project->id !== (int) $propertyProject?->id) {
+                throw ValidationException::withMessages(['property_reference' => "Le bien n'appartient pas au projet indique."]);
+            }
+            $project = $propertyProject;
+        }
+
         $source = ClientSource::firstOrCreate(
             ['slug' => 'portail-public'],
             ['name' => 'Portail public', 'color' => '#2563EB', 'status' => true, 'sort_order' => 9]
         );
-
-        $property = null;
-        $project = null;
-
-        if (! empty($data['property_reference'])) {
-            $property = Property::published()
-                ->where('reference', $data['property_reference'])
-                ->first();
-        }
-
-        if (! empty($data['project_reference'])) {
-            $project = Project::published()
-                ->where('reference', $data['project_reference'])
-                ->first();
-        }
 
         $inquiry = null;
 
@@ -119,7 +144,7 @@ class InquiryController extends Controller
         };
 
         $redirectParameters = match ($data['inquiry_type']) {
-            'visit', 'info_property' => ['reference' => $property?->reference],
+            'visit', 'info_property' => ['reference' => $property?->reference, 'project' => $project?->reference],
             'info_project' => ['reference' => $project?->reference],
             default => [],
         };

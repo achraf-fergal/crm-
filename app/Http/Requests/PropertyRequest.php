@@ -5,6 +5,7 @@ namespace App\Http\Requests;
 use App\Models\Phase;
 use App\Models\ProjectApiConnection;
 use App\Models\Property;
+use App\Services\PropertyReferenceUniqueness;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -21,10 +22,21 @@ class PropertyRequest extends FormRequest
     /**
      * Règles de validation.
      */
+    protected function prepareForValidation(): void
+    {
+        if (is_string($this->input('reference'))) {
+            $this->merge(['reference' => trim($this->input('reference'))]);
+        }
+    }
+
+    /**
+     * Validation rules.
+     */
     public function rules(): array
     {
         $property = $this->route('property');
         $phase = Phase::with('project.agents')->find($this->input('phase_id'));
+        $referenceUniqueness = app(PropertyReferenceUniqueness::class);
 
         return [
 
@@ -54,7 +66,19 @@ class PropertyRequest extends FormRequest
                 'required',
                 'string',
                 'max:50',
-                Rule::unique('properties', 'reference')->ignore($property),
+                function ($attribute, $value, $fail) use ($property, $phase, $referenceUniqueness) {
+                    if (! $phase || ! is_string($value)) {
+                        return;
+                    }
+                    $propertyId = is_object($property) ? $property->getKey() : $property;
+                    if ($referenceUniqueness->matchesInProject(
+                        (int) $phase->project_id,
+                        $value,
+                        $propertyId ? (int) $propertyId : null
+                    )->isNotEmpty()) {
+                        $fail('Cette reference est deja utilisee dans ce projet.');
+                    }
+                },
             ],
 
             'maquette_reference' => [

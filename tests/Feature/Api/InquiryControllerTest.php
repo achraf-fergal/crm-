@@ -4,8 +4,11 @@ namespace Tests\Feature\Api;
 
 use App\Models\Client;
 use App\Models\Inquiry;
+use App\Models\Phase;
 use App\Models\Project;
 use App\Models\Property;
+use App\Models\PropertyStatus;
+use App\Models\PropertyType;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
@@ -139,7 +142,18 @@ class InquiryControllerTest extends TestCase
 
     public function test_can_create_inquiry_with_property_reference(): void
     {
-        $property = Property::factory()->create();
+        $project = Project::factory()->create(['status' => true, 'is_published' => true]);
+        $phase = Phase::factory()->create([
+            'project_id' => $project->id,
+            'status' => true,
+            'is_published' => true,
+        ]);
+        $property = Property::factory()->create([
+            'phase_id' => $phase->id,
+            'property_type_id' => PropertyType::factory()->create(['status' => true])->id,
+            'property_status_id' => PropertyStatus::factory()->available()->create()->id,
+            'is_published' => true,
+        ]);
 
         $response = $this->withHeaders($this->apiUser())
             ->postJson('/api/inquiries', [
@@ -154,6 +168,56 @@ class InquiryControllerTest extends TestCase
         $response->assertCreated()
             ->assertJsonPath('success', true)
             ->assertJsonPath('data.property.id', $property->id);
+    }
+
+    public function test_property_inquiry_requires_project_context_when_reference_is_reused_across_projects(): void
+    {
+        $projectA = Project::factory()->create([
+            'reference' => 'INQUIRY-PRJ-A',
+            'status' => true,
+            'is_published' => true,
+        ]);
+        $projectB = Project::factory()->create([
+            'reference' => 'INQUIRY-PRJ-B',
+            'status' => true,
+            'is_published' => true,
+        ]);
+        $phaseA = Phase::factory()->create(['project_id' => $projectA->id, 'status' => true, 'is_published' => true]);
+        $phaseB = Phase::factory()->create(['project_id' => $projectB->id, 'status' => true, 'is_published' => true]);
+        $type = PropertyType::factory()->create(['status' => true]);
+        $availableStatus = PropertyStatus::factory()->available()->create();
+        Property::factory()->create([
+            'phase_id' => $phaseA->id,
+            'property_type_id' => $type->id,
+            'property_status_id' => $availableStatus->id,
+            'reference' => 'INQUIRY-SHARED-01',
+            'is_published' => true,
+        ]);
+        $propertyB = Property::factory()->create([
+            'phase_id' => $phaseB->id,
+            'property_type_id' => $type->id,
+            'property_status_id' => $availableStatus->id,
+            'reference' => 'INQUIRY-SHARED-01',
+            'is_published' => true,
+        ]);
+
+        $headers = $this->apiUser();
+        $payload = [
+            'first_name' => 'Karim',
+            'last_name' => 'Benali',
+            'phone' => '0611223344',
+            'inquiry_type' => 'info_property',
+            'property_reference' => 'INQUIRY-SHARED-01',
+        ];
+
+        $this->withHeaders($headers)->postJson('/api/inquiries', $payload)->assertUnprocessable();
+        $this->assertSame(0, Inquiry::count());
+
+        $this->withHeaders($headers)->postJson('/api/inquiries', $payload + [
+            'project_reference' => $projectB->reference,
+        ])->assertCreated()
+            ->assertJsonPath('data.property.id', $propertyB->id)
+            ->assertJsonPath('data.project.id', $projectB->id);
     }
 
     public function test_can_create_inquiry_with_project_reference(): void

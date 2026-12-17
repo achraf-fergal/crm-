@@ -124,22 +124,41 @@ class InquiryController extends Controller implements HasMiddleware
                 $property = null;
                 $project = null;
 
-                if (! empty($data['property_reference'])) {
-                    $property = Property::where('reference', $data['property_reference'])->first();
-                }
-
                 if (! empty($data['project_reference'])) {
-                    $project = Project::where('reference', $data['project_reference'])->first();
+                    $projects = Project::query()
+                        ->where('reference', trim($data['project_reference']))
+                        ->limit(2)
+                        ->get();
+                    if ($projects->count() > 1) {
+                        throw new \InvalidArgumentException('La reference du projet est ambigue.');
+                    }
+                    $project = $projects->first();
+                    if (! $project) {
+                        throw new \InvalidArgumentException('Le projet indique est introuvable ou non publie.');
+                    }
                 }
 
-                if ($property && $project) {
-                    $property->loadMissing('phase');
-                    if ((int) $property->phase?->project_id !== (int) $project->id) {
-                        throw new \InvalidArgumentException('Le bien sélectionné n’appartient pas au projet spécifié.');
+                if (! empty($data['property_reference'])) {
+                    $propertyQuery = Property::published()
+                        ->available()
+                        ->where('reference', trim($data['property_reference']));
+                    if ($project) {
+                        $propertyQuery->whereHas('phase', fn ($query) => $query->where('project_id', $project->id));
                     }
-                } elseif ($property && ! $project) {
-                    $property->loadMissing('phase.project');
-                    $project = $property->phase?->project;
+                    $properties = $propertyQuery->with('phase.project')->limit(2)->get();
+                    if ($properties->count() > 1) {
+                        throw new \InvalidArgumentException('La reference du bien est ambigue ; precisez le projet.');
+                    }
+                    $property = $properties->first();
+                    if (! $property) {
+                        throw new \InvalidArgumentException('Le bien est introuvable, non publie ou indisponible.');
+                    }
+
+                    $propertyProject = $property->phase?->project;
+                    if ($project && (int) $project->id !== (int) $propertyProject?->id) {
+                        throw new \InvalidArgumentException("Le bien selectionne n'appartient pas au projet specifie.");
+                    }
+                    $project = $propertyProject;
                 }
 
                 $email = $data['email'] ?? null;

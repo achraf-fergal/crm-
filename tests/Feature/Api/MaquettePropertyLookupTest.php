@@ -2,8 +2,12 @@
 
 namespace Tests\Feature\Api;
 
+use App\Models\Phase;
+use App\Models\Project;
+use App\Models\ProjectApiConnection;
 use App\Models\Property;
 use App\Models\PropertyStatus;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -107,4 +111,87 @@ class MaquettePropertyLookupTest extends TestCase
 
         $this->withHeaders($headers)->getJson($url)->assertForbidden();
     }
+
+    public function test_same_reference_in_different_projects_requires_project_context(): void
+    {
+        $headers = $this->apiHeaders();
+        $projectA = Project::factory()->create(['reference' => 'LOOKUP-PRJ-A']);
+        $projectB = Project::factory()->create(['reference' => 'LOOKUP-PRJ-B']);
+        $phaseA = Phase::factory()->create(['project_id' => $projectA->id]);
+        $phaseB = Phase::factory()->create(['project_id' => $projectB->id]);
+        $statusA = PropertyStatus::factory()->reserved()->create();
+        $statusB = PropertyStatus::factory()->sold()->create();
+        Property::factory()->create([
+            'phase_id' => $phaseA->id,
+            'reference' => 'LOOKUP-SHARED-01',
+            'property_status_id' => $statusA->id,
+        ]);
+        Property::factory()->create([
+            'phase_id' => $phaseB->id,
+            'reference' => 'LOOKUP-SHARED-01',
+            'property_status_id' => $statusB->id,
+        ]);
+
+        $this->withHeaders($headers)
+            ->getJson(route('api.maquette.properties.show-by-codebien', 'LOOKUP-SHARED-01'))
+            ->assertConflict();
+
+        $this->withHeaders($headers)
+            ->getJson(route('api.maquette.properties.show-by-codebien', [
+                'codeBien' => 'LOOKUP-SHARED-01',
+                'project_reference' => $projectB->reference,
+            ]))
+            ->assertOk()
+            ->assertJsonPath('data.status.code', 'sold');
+    }
+
+    public function test_same_maquette_code_is_resolved_by_connection_context(): void
+    {
+        $headers = $this->apiHeaders();
+        $projectA = Project::factory()->create(['reference' => 'CONN-LOOKUP-A']);
+        $projectB = Project::factory()->create(['reference' => 'CONN-LOOKUP-B']);
+        $phaseA = Phase::factory()->create(['project_id' => $projectA->id]);
+        $phaseB = Phase::factory()->create(['project_id' => $projectB->id]);
+        $user = User::query()->where('email', 'super.admin@example.com')->firstOrFail();
+
+        $connectionA = ProjectApiConnection::create([
+            'project_id' => $projectA->id,
+            'name' => 'Lookup connection A',
+            'provider' => 'maquette',
+            'base_url' => 'https://lookup-a.test',
+            'endpoint_mode' => 'v1',
+            'publication_status' => 'published',
+            'created_by' => $user->id,
+        ]);
+        $connectionB = ProjectApiConnection::create([
+            'project_id' => $projectB->id,
+            'name' => 'Lookup connection B',
+            'provider' => 'maquette',
+            'base_url' => 'https://lookup-b.test',
+            'endpoint_mode' => 'v1',
+            'publication_status' => 'published',
+            'created_by' => $user->id,
+        ]);
+        Property::factory()->create([
+            'phase_id' => $phaseA->id,
+            'reference' => 'CRM-CODE-A',
+            'maquette_reference' => 'SHARED-MAQUETTE-CODE',
+            'maquette_api_connection_id' => $connectionA->id,
+        ]);
+        $propertyB = Property::factory()->create([
+            'phase_id' => $phaseB->id,
+            'reference' => 'CRM-CODE-B',
+            'maquette_reference' => 'SHARED-MAQUETTE-CODE',
+            'maquette_api_connection_id' => $connectionB->id,
+        ]);
+
+        $this->withHeaders($headers)
+            ->getJson(route('api.maquette.properties.show-by-codebien', [
+                'codeBien' => 'SHARED-MAQUETTE-CODE',
+                'connection' => $connectionB->public_id,
+            ]))
+            ->assertOk()
+            ->assertJsonPath('data.CodeBien', $propertyB->reference);
+    }
+
 }

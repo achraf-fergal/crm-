@@ -22,6 +22,7 @@ use App\Services\PropertyAttributeReviewContextStore;
 use App\Services\PropertyAttributeValueService;
 use App\Services\PropertyImportPreviewService;
 use App\Services\PropertyImportService;
+use App\Services\PropertyReferenceUniqueness;
 use App\Services\PropertyStatusSyncManager;
 use App\Support\AttributeColumnKey;
 use App\Support\PropertyCoreAttributeMap;
@@ -761,7 +762,7 @@ class PropertyController extends Controller implements HasMiddleware
         return response()->view('properties.import-preview', compact('preview', 'token', 'canConfirm'));
     }
 
-    public function confirmImport(Request $request, PropertyImportService $importService, PropertyImportPreviewService $previewService, PropertyAttributeValueService $attributeValues)
+    public function confirmImport(Request $request, PropertyImportService $importService, PropertyImportPreviewService $previewService, PropertyAttributeValueService $attributeValues, PropertyReferenceUniqueness $referenceUniqueness)
     {
         $this->authorize('create', Property::class);
         $token = (string) $request->input('preview_token', '');
@@ -793,14 +794,14 @@ class PropertyController extends Controller implements HasMiddleware
         $request->attributes->set('property_import_confirmed', true);
 
         try {
-            return $this->import($request, $importService, $previewService, $attributeValues);
+            return $this->import($request, $importService, $previewService, $attributeValues, $referenceUniqueness);
         } finally {
             $disk->delete($metadata['path']);
             $request->session()->forget($sessionKey);
         }
     }
 
-    public function import(Request $request, PropertyImportService $importService, PropertyImportPreviewService $previewService, PropertyAttributeValueService $attributeValues)
+    public function import(Request $request, PropertyImportService $importService, PropertyImportPreviewService $previewService, PropertyAttributeValueService $attributeValues, PropertyReferenceUniqueness $referenceUniqueness)
     {
         abort_unless($request->attributes->get('property_import_confirmed') === true, 403);
 
@@ -824,6 +825,7 @@ class PropertyController extends Controller implements HasMiddleware
         $parsed = $importService->read($request->file('file'));
         $imported = 0;
         $errors = $parsed['errors'];
+        $seenProjectReferences = [];
         $mode = $request->input('mode', 'create');
         $pendingAttributeSummary = [];
         $isMaquetteSheet = ($parsed['schema'] ?? 'standard') === 'maquette';
@@ -953,32 +955,39 @@ class PropertyController extends Controller implements HasMiddleware
                     continue;
                 }
 
-                $referenceMatches = Property::query()->where('reference', $reference)->get(['id', 'phase_id', 'property_status_id']);
+                $referenceKey = $referenceUniqueness->key((int) $maquettePhase->project_id, $reference);
+                if (isset($seenProjectReferences[$referenceKey])) {
+                    $errors[] = "Ligne Excel {$line} : la reference {$reference} apparait plusieurs fois pour ce projet dans le fichier.";
+
+                    continue;
+                }
+                $seenProjectReferences[$referenceKey] = true;
+
+                $referenceMatches = $referenceUniqueness->matchesInProject((int) $maquettePhase->project_id, $reference);
                 if ($referenceMatches->count() > 1) {
-                    $errors[] = "Ligne Excel {$line} : la rÃ©fÃ©rence Â« {$reference} Â» existe plusieurs fois dans la base et doit Ãªtre rÃ©conciliÃ©e manuellement.";
+                    $errors[] = "Ligne Excel {$line} : la reference {$reference} est ambigue dans ce projet et doit etre reconciliee.";
 
                     continue;
                 }
                 $existing = $referenceMatches->first();
                 if ($existing && (int) $existing->phase_id !== (int) $maquettePhase->id) {
-                    $errors[] = "Ligne Excel {$line} : la rÃ©fÃ©rence Â« {$reference} Â» est dÃ©jÃ  utilisÃ©e dans une autre tranche.";
+                    $errors[] = "Ligne Excel {$line} : la reference {$reference} est deja utilisee dans une autre tranche du meme projet.";
 
                     continue;
                 }
                 if ($existing && $mode === 'create') {
-                    $errors[] = "Ligne Excel {$line} : la référence « {$reference} » existe déjà dans cette tranche.";
+                    $errors[] = "Ligne Excel {$line} : la reference {$reference} existe deja dans ce projet.";
 
                     continue;
                 }
                 if (! $existing && $mode === 'update') {
-                    $errors[] = "Ligne Excel {$line} : aucun bien Maquette à mettre à jour avec la référence « {$reference} ».";
+                    $errors[] = "Ligne Excel {$line} : aucun bien correspondant a la reference {$reference} dans ce projet.";
 
                     continue;
                 }
                 if ($existing && $mode === 'update') {
                     $this->authorize('update', $existing);
                 }
-
                 $isCommercial = str_contains($importService->normalizeMatch($rawType), 'mag')
                     || str_contains($importService->normalizeMatch($rawType), 'commercial');
                 $propertyType = PropertyType::query()
@@ -1130,32 +1139,40 @@ class PropertyController extends Controller implements HasMiddleware
             }
             $phase = $phases->first();
 
-            $referenceMatches = Property::query()->where('reference', $row['reference'])->get(['id', 'phase_id', 'property_status_id']);
+            $reference = trim((string) $row['reference']);
+            $referenceKey = $referenceUniqueness->key((int) $phase->project_id, $reference);
+            if (isset($seenProjectReferences[$referenceKey])) {
+                $errors[] = "Ligne Excel {$line} : la reference {$reference} apparait plusieurs fois pour ce projet dans le fichier.";
+
+                continue;
+            }
+            $seenProjectReferences[$referenceKey] = true;
+
+            $referenceMatches = $referenceUniqueness->matchesInProject((int) $phase->project_id, $reference);
             if ($referenceMatches->count() > 1) {
-                $errors[] = "Ligne Excel {$line} : la rÃ©fÃ©rence Â« {$row['reference']} Â» existe plusieurs fois dans la base et doit Ãªtre rÃ©conciliÃ©e manuellement.";
+                $errors[] = "Ligne Excel {$line} : la reference {$reference} est ambigue dans ce projet et doit etre reconciliee.";
 
                 continue;
             }
             $existing = $referenceMatches->first();
             if ($existing && (int) $existing->phase_id !== (int) $phase->id) {
-                $errors[] = "Ligne Excel {$line} : la rÃ©fÃ©rence Â« {$row['reference']} Â» est dÃ©jÃ  utilisÃ©e dans une autre tranche.";
+                $errors[] = "Ligne Excel {$line} : la reference {$reference} est deja utilisee dans une autre tranche du meme projet.";
 
                 continue;
             }
             if ($existing && $mode === 'create') {
-                $errors[] = "Ligne Excel {$line} : la référence « {$row['reference']} » existe déjà dans cette tranche.";
+                $errors[] = "Ligne Excel {$line} : la reference {$reference} existe deja dans ce projet.";
 
                 continue;
             }
             if (! $existing && $mode === 'update') {
-                $errors[] = "Ligne Excel {$line} : aucun bien à mettre à jour avec la référence « {$row['reference']} » dans cette tranche.";
+                $errors[] = "Ligne Excel {$line} : aucun bien correspondant a la reference {$reference} dans ce projet.";
 
                 continue;
             }
             if ($existing && $mode === 'update') {
                 $this->authorize('update', $existing);
             }
-
             $typeKey = $importService->normalizeMatch($row['type']);
             $propertyTypes = PropertyType::query()->get()->filter(fn (PropertyType $candidate) => $importService->normalizeMatch($candidate->name) === $typeKey
             )->values();
@@ -1191,9 +1208,9 @@ class PropertyController extends Controller implements HasMiddleware
             }
 
             try {
-                DB::transaction(function () use ($row, $phase, $propertyType, $propertyStatus, $existing, $mode, $dynamicValues, $attributeValues, $parsed): void {
+                DB::transaction(function () use ($row, $reference, $phase, $propertyType, $propertyStatus, $existing, $mode, $dynamicValues, $attributeValues, $parsed): void {
                     $data = [
-                        'reference' => $row['reference'],
+                        'reference' => $reference,
                         'title' => $row['title'],
                         'description' => $row['description'],
                         'phase_id' => $phase->id,

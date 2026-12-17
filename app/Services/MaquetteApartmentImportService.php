@@ -30,6 +30,19 @@ class MaquetteApartmentImportService
      */
     public function import(ProjectApiConnection $connection, ?int $phaseId = null): array
     {
+        $project = $connection->project;
+        if (! $project) {
+            throw new RuntimeException('Le projet de la connexion Maquette est introuvable.');
+        }
+
+        $phase = null;
+        if ($phaseId !== null) {
+            $phase = Phase::where('project_id', $project->id)->find($phaseId);
+            if (! $phase) {
+                throw new RuntimeException("La tranche indiquee est invalide ou n'appartient pas au projet de cette connexion.");
+            }
+        }
+
         $baseUrl = rtrim((string) $connection->base_url, '/');
         if (blank($baseUrl)) {
             throw new RuntimeException('L\'URL de base de la connexion n\'est pas configurée.');
@@ -66,10 +79,8 @@ class MaquetteApartmentImportService
             throw new RuntimeException('Format de réponse Maquette invalide (tableau attendu).');
         }
 
-        // Determine target phase
-        $project = $connection->project;
-        $phase = $phaseId ? Phase::where('project_id', $project->id)->find($phaseId) : null;
-        if (! $phase) {
+        // Use the explicit phase when provided; only an omitted phase may fall back.
+        if ($phaseId === null) {
             $phase = $project->phases()->first();
         }
         if (! $phase) {
@@ -190,6 +201,12 @@ class MaquetteApartmentImportService
                         $existing->update($updateData);
                         $updated++;
                     } else {
+                        $referenceConflicts = app(PropertyReferenceUniqueness::class)
+                            ->matchesInProject((int) $connection->project_id, $ref);
+                        if ($referenceConflicts->isNotEmpty()) {
+                            throw new RuntimeException('La reference CRM est deja utilisee dans une autre propriete du projet.');
+                        }
+
                         Property::create([
                             'phase_id' => $phase->id,
                             'property_type_id' => $propType->id,

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Inquiry;
 use App\Models\Phase;
 use App\Models\Project;
 use App\Models\Property;
@@ -93,6 +94,81 @@ class PublicPropertyControllerTest extends TestCase
         $response->assertOk()
             ->assertSee('Bien dans le projet')
             ->assertDontSee('Autre projet');
+    }
+
+    public function test_reused_reference_requires_project_context_on_public_detail(): void
+    {
+        $this->createProperty([
+            'reference' => 'PORTAL-SHARED-01',
+            'title' => 'Project A property',
+        ]);
+        $otherProject = Project::factory()->create([
+            'reference' => 'PORTAL-OTHER-PROJECT',
+            'status' => true,
+            'is_published' => true,
+        ]);
+        $otherPhase = Phase::factory()->create([
+            'project_id' => $otherProject->id,
+            'status' => true,
+            'is_published' => true,
+        ]);
+        $this->createProperty([
+            'phase_id' => $otherPhase->id,
+            'reference' => 'PORTAL-SHARED-01',
+            'title' => 'Project B property',
+        ]);
+
+        $this->get(route('public.properties.show', 'PORTAL-SHARED-01'))
+            ->assertRedirect(route('public.properties.index', ['search' => 'PORTAL-SHARED-01']))
+            ->assertSessionHas('warning');
+
+        $this->get(route('public.properties.show', [
+            'reference' => 'PORTAL-SHARED-01',
+            'project' => $otherProject->reference,
+        ]))->assertOk()->assertSee('Project B property');
+    }
+
+    public function test_public_property_inquiry_rejects_ambiguous_reference_and_saves_scoped_property(): void
+    {
+        $this->createProperty(['reference' => 'INQUIRY-SHARED-01']);
+        $otherProject = Project::factory()->create([
+            'reference' => 'INQUIRY-OTHER-PROJECT',
+            'status' => true,
+            'is_published' => true,
+        ]);
+        $otherPhase = Phase::factory()->create([
+            'project_id' => $otherProject->id,
+            'status' => true,
+            'is_published' => true,
+        ]);
+        $target = $this->createProperty([
+            'phase_id' => $otherPhase->id,
+            'reference' => 'INQUIRY-SHARED-01',
+        ]);
+
+        $payload = [
+            'first_name' => 'Amina',
+            'last_name' => 'Tester',
+            'phone' => '0600000000',
+            'inquiry_type' => 'info_property',
+            'property_reference' => 'INQUIRY-SHARED-01',
+        ];
+
+        $this->post(route('public.inquiry.store'), $payload)
+            ->assertSessionHasErrors('property_reference');
+        $this->assertSame(0, Inquiry::count());
+
+        $this->post(route('public.inquiry.store'), $payload + [
+            'project_reference' => $otherProject->reference,
+        ])->assertRedirect(route('public.properties.show', [
+            'reference' => $target->reference,
+            'project' => $otherProject->reference,
+        ]));
+
+        $this->assertDatabaseHas('inquiries', [
+            'property_id' => $target->id,
+            'project_id' => $otherProject->id,
+        ]);
     }
 
     public function test_can_filter_properties_by_type(): void

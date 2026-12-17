@@ -90,6 +90,7 @@ class AcquisitionRequestController extends Controller
             'maquetteData' => $resolved['maquetteViewData'],
             'apartmentId' => $property->reference,
             'connection' => $connection ?? $resolved['connection'],
+            'connectionScoped' => $connection !== null,
         ]);
     }
 
@@ -143,6 +144,7 @@ class AcquisitionRequestController extends Controller
 
         $property = $resolved['property'];
         $project = $resolved['project'];
+        abort_unless($property->propertyStatus?->code === 'available', 409, "Ce bien n'est plus disponible.");
 
         /*
         |--------------------------------------------------------------------------
@@ -177,6 +179,13 @@ class AcquisitionRequestController extends Controller
             $apartmentId,
             $request
         ) {
+            $eligibleProperty = Property::query()
+                ->published()
+                ->available()
+                ->whereKey($property->id)
+                ->lockForUpdate()
+                ->exists();
+            abort_unless($eligibleProperty, 409, "Ce bien n'est plus publie ou disponible.");
 
             /*
              * Serialize requests from the same account to prevent
@@ -584,6 +593,7 @@ class AcquisitionRequestController extends Controller
         return redirect()
             ->route('public.properties.show', [
                 'reference' => $property->reference,
+                'project' => $project->reference,
             ])
             ->with(
                 'success',
@@ -608,7 +618,12 @@ class AcquisitionRequestController extends Controller
             $query->whereHas('phase.project', fn ($q) => $q->where('projects.reference', $projectReference));
         }
 
-        $property = $query->first();
+        $matches = $query->limit(2)->get();
+        if ($matches->count() > 1) {
+            abort(409, 'Reference ambigue : precisez le projet du bien.');
+        }
+
+        $property = $matches->first();
 
         if (! $property) {
             return null;

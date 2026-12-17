@@ -166,7 +166,12 @@ class PropertyController extends Controller implements HasMiddleware
 
         abort_unless($user, 401);
 
-        $property = $lookup->findForUser($codeBien, $user);
+        $property = $lookup->findForUser(
+            $codeBien,
+            $user,
+            $request->query('project_reference', $request->query('project')),
+            $request->query('connection')
+        );
 
         return response()->json([
             'success' => true,

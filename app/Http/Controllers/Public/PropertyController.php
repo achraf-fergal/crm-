@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Public;
 use App\Http\Controllers\Controller;
 use App\Models\Phase;
 use App\Models\Project;
+use App\Models\ProjectApiConnection;
 use App\Models\Property;
 use App\Models\PropertyStatus;
 use App\Models\PropertyType;
@@ -139,12 +140,16 @@ class PropertyController extends Controller
             ->with(['phase.project', 'propertyType', 'propertyStatus', 'images', 'coverImage', 'maquetteApiConnection', 'attributeValues.attribute.propertyTypes:id', 'attributeValues.attribute.options']);
 
         if ($connectionPublicId !== '') {
-            $query->whereHas('maquetteApiConnection', function ($q) use ($connectionPublicId) {
-                $q->where('public_id', $connectionPublicId);
-            })->where(function ($q) use ($reference) {
-                $q->where('reference', $reference)
-                    ->orWhere('maquette_reference', $reference);
-            });
+            $connection = ProjectApiConnection::query()
+                ->where('public_id', $connectionPublicId)
+                ->firstOrFail();
+
+            $query->whereHas('phase', fn ($q) => $q->where('project_id', $connection->project_id))
+                ->whereHas('maquetteApiConnection', fn ($q) => $q->whereKey($connection->id))
+                ->where(function ($q) use ($reference) {
+                    $q->where('reference', $reference)
+                        ->orWhere('maquette_reference', $reference);
+                });
         } elseif ($projectReference !== '') {
             $query->where('reference', $reference)
                 ->whereHas('phase.project', function ($q) use ($projectReference) {
@@ -154,7 +159,18 @@ class PropertyController extends Controller
             $query->where('reference', $reference);
         }
 
-        $property = $query->firstOrFail();
+        $matches = $query->limit(2)->get();
+        if ($matches->count() > 1) {
+            if ($connectionPublicId !== '' || $projectReference !== '') {
+                abort(409, 'La reference correspond a plusieurs biens dans le contexte selectionne.');
+            }
+
+            return redirect()
+                ->route('public.properties.index', ['search' => $reference])
+                ->with('warning', 'Cette reference correspond a plusieurs biens. Selectionnez le projet souhaite.');
+        }
+
+        $property = $matches->firstOrFail();
 
         $maquetteData = session()->pull('maquetteData');
 

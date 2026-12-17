@@ -143,14 +143,21 @@ class AcquisitionRequestRouteTest extends TestCase
         $this->createProperty('APT-200');
         Http::preventStrayRequests();
 
-        $propertyPage = $this->get(route('public.properties.show', 'APT-200'));
-        $formUrl = route('public.acquisition-requests.create', 'APT-200');
+        $propertyPage = $this->get(route('public.properties.show', [
+            'reference' => 'APT-200',
+            'project' => $this->project->reference,
+        ]));
+        $formUrl = route('public.acquisition-requests.create', [
+            'reference' => 'APT-200',
+            'project' => $this->project->reference,
+        ]);
         $propertyPage->assertOk()->assertSee($formUrl);
 
         $this->get($formUrl)
             ->assertOk()
             ->assertSee('id="acquisitionForm"', false)
-            ->assertSee('APT-200');
+            ->assertSee('APT-200')
+            ->assertSee('project='.$this->project->reference, false);
     }
 
     public function test_maquette_reserver_redirects_to_biens_page(): void
@@ -220,11 +227,88 @@ class AcquisitionRequestRouteTest extends TestCase
             'cin_verso' => UploadedFile::fake()->create('cin_verso.pdf', 100, 'application/pdf'),
         ]);
 
-        $response->assertRedirect(route('public.properties.show', 'APT-200'));
+        $response->assertRedirect(route('public.properties.show', ['reference' => 'APT-200', 'project' => $this->project->reference]));
 
         $property->refresh();
         $this->assertSame((int) $this->availableStatus->id, (int) $property->property_status_id);
         $this->assertSame('available', $property->propertyStatus->code);
+    }
+
+    public function test_acquisition_form_resolves_a_reused_reference_with_project_context(): void
+    {
+        $this->createProperty('ACQ-SHARED-01');
+        $otherProject = Project::factory()->create([
+            'reference' => 'ACQ-OTHER-PROJECT',
+            'status' => true,
+            'is_published' => true,
+        ]);
+        $otherPhase = Phase::factory()->create([
+            'project_id' => $otherProject->id,
+            'status' => true,
+            'is_published' => true,
+        ]);
+        $otherProperty = Property::factory()->create([
+            'phase_id' => $otherPhase->id,
+            'property_type_id' => $this->propertyType->id,
+            'property_status_id' => $this->availableStatus->id,
+            'reference' => 'ACQ-SHARED-01',
+            'title' => 'Selected project property',
+            'is_published' => true,
+        ]);
+
+        $formAction = route('public.acquisition-requests.store-by-reference', [
+            'reference' => $otherProperty->reference,
+            'project' => $otherProject->reference,
+        ]);
+        $this->get(route('public.acquisition-requests.create', [
+            'reference' => $otherProperty->reference,
+            'project' => $otherProject->reference,
+        ]))->assertOk()
+            ->assertSee('Selected project property')
+            ->assertSee($formAction, false);
+    }
+
+    public function test_ambiguous_reference_only_reservation_request_is_rejected(): void
+    {
+        $this->createProperty('ACQ-AMBIGUOUS-01');
+        $otherProject = Project::factory()->create([
+            'reference' => 'ACQ-AMBIGUOUS-PROJECT',
+            'status' => true,
+            'is_published' => true,
+        ]);
+        $otherPhase = Phase::factory()->create([
+            'project_id' => $otherProject->id,
+            'status' => true,
+            'is_published' => true,
+        ]);
+        Property::factory()->create([
+            'phase_id' => $otherPhase->id,
+            'property_type_id' => $this->propertyType->id,
+            'property_status_id' => $this->availableStatus->id,
+            'reference' => 'ACQ-AMBIGUOUS-01',
+            'is_published' => true,
+        ]);
+
+        $response = $this->post(route('public.acquisition-requests.store-by-reference', 'ACQ-AMBIGUOUS-01'), [
+            'acquisition_type' => 'reservation',
+            'first_name' => 'Jane',
+            'last_name' => 'Smith',
+            'phone' => '+212611111111',
+            'buyer_type' => 'individual',
+            'financing_mode' => 'cash',
+            'reservation_timeline' => 'immediately',
+            'reservation_readiness' => 'ready_to_reserve',
+            'reservation_appointment_requested' => 'no',
+            'preferred_contact_method' => 'phone',
+            'privacy_consent' => 1,
+            'cin_number' => 'AB123456',
+            'cin_recto' => UploadedFile::fake()->create('cin_recto.pdf', 100, 'application/pdf'),
+            'cin_verso' => UploadedFile::fake()->create('cin_verso.pdf', 100, 'application/pdf'),
+        ]);
+
+        $response->assertConflict();
+        $this->assertSame(0, Inquiry::count());
+        $this->assertSame(2, Property::where('reference', 'ACQ-AMBIGUOUS-01')->count());
     }
 
     public function test_getting_maquette_acquisition_request_redirects_to_create_form(): void
@@ -274,7 +358,7 @@ class AcquisitionRequestRouteTest extends TestCase
             'cin_verso' => UploadedFile::fake()->create('cin_verso.pdf', 100, 'application/pdf'),
         ]);
 
-        $response->assertRedirect(route('public.properties.show', 'APT-200'));
+        $response->assertRedirect(route('public.properties.show', ['reference' => 'APT-200', 'project' => $this->project->reference]));
 
         $property->refresh();
         $this->assertSame((int) $this->availableStatus->id, (int) $property->property_status_id);
@@ -319,7 +403,7 @@ class AcquisitionRequestRouteTest extends TestCase
             'cin_verso' => UploadedFile::fake()->create('cin_verso.pdf', 100, 'application/pdf'),
         ]);
 
-        $response->assertRedirect(route('public.properties.show', 'APT-200'));
+        $response->assertRedirect(route('public.properties.show', ['reference' => 'APT-200', 'project' => $this->project->reference]));
 
         $property->refresh();
         $this->assertSame((int) $this->availableStatus->id, (int) $property->property_status_id);
@@ -366,7 +450,7 @@ class AcquisitionRequestRouteTest extends TestCase
             'cin_verso' => UploadedFile::fake()->create('cin_verso.pdf', 100, 'application/pdf'),
         ]);
 
-        $response->assertRedirect(route('public.properties.show', 'APT-200'));
+        $response->assertRedirect(route('public.properties.show', ['reference' => 'APT-200', 'project' => $this->project->reference]));
 
         $this->assertDatabaseHas('clients', [
             'email' => $this->user->email,
@@ -431,7 +515,7 @@ class AcquisitionRequestRouteTest extends TestCase
 
         $response = $this->post(route('public.acquisition-requests.store-by-reference', 'APT-200'), $payload);
 
-        $response->assertRedirect(route('public.properties.show', 'APT-200'));
+        $response->assertRedirect(route('public.properties.show', ['reference' => 'APT-200', 'project' => $this->project->reference]));
 
         $inquiry = Inquiry::query()->where('property_id', $property->id)->latest()->first();
         $this->assertNotNull($inquiry);
@@ -500,7 +584,7 @@ class AcquisitionRequestRouteTest extends TestCase
 
         $response = $this->post(route('public.acquisition-requests.store-by-reference', 'APT-200'), $payload);
 
-        $response->assertRedirect(route('public.properties.show', 'APT-200'));
+        $response->assertRedirect(route('public.properties.show', ['reference' => 'APT-200', 'project' => $this->project->reference]));
 
         $inquiry = Inquiry::query()->where('property_id', $property->id)->latest()->first();
         $this->assertNotNull($inquiry);
@@ -832,7 +916,7 @@ class AcquisitionRequestRouteTest extends TestCase
             'reservation_message' => 'Parasite reservation message',
         ]);
 
-        $response->assertRedirect(route('public.properties.show', 'APT-200'));
+        $response->assertRedirect(route('public.properties.show', ['reference' => 'APT-200', 'project' => $this->project->reference]));
 
         $inquiry = Inquiry::query()->where('property_id', $property->id)->latest()->first();
         $this->assertNotNull($inquiry);
@@ -977,7 +1061,7 @@ class AcquisitionRequestRouteTest extends TestCase
 
         $response = $this->post(route('public.acquisition-requests.store-by-reference', 'APT-200'), $payload);
 
-        $response->assertRedirect(route('public.properties.show', 'APT-200'));
+        $response->assertRedirect(route('public.properties.show', ['reference' => 'APT-200', 'project' => $this->project->reference]));
 
         $inquiry = Inquiry::query()->where('property_id', $property->id)->latest()->first();
         $this->assertNotNull($inquiry);
@@ -1086,7 +1170,7 @@ class AcquisitionRequestRouteTest extends TestCase
             'phase_id' => $phaseB->id,
             'property_type_id' => $propertyA->property_type_id,
             'property_status_id' => $propertyA->property_status_id,
-            'reference' => 'APT-101',
+            'reference' => 'CRM-APT-101-B',
             'maquette_reference' => 'APT-101',
             'maquette_api_connection_id' => $connB->id,
             'title' => 'Bien Maquette B',
@@ -1106,12 +1190,12 @@ class AcquisitionRequestRouteTest extends TestCase
         ]));
 
         $redirectResponse->assertRedirect(route('public.properties.show', [
-            'reference' => 'APT-101',
+            'reference' => 'CRM-APT-101-B',
             'connection' => $connB->public_id,
         ]));
 
         $showResponse = $this->get(route('public.properties.show', [
-            'reference' => 'APT-101',
+            'reference' => 'CRM-APT-101-B',
             'connection' => $connB->public_id,
         ]));
 

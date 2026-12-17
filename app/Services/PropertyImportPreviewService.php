@@ -109,24 +109,40 @@ class PropertyImportPreviewService
             }
 
             $existing = null;
-            if ($reference !== null) {
-                $matches = Property::query()->where('reference', $reference)->get();
+            if ($reference !== null && $targetPhase) {
+                $matches = app(PropertyReferenceUniqueness::class)
+                    ->matchesInProject((int) $targetPhase->project_id, $reference);
                 if ($matches->count() > 1) {
-                    $errors[] = 'La référence existe plusieurs fois dans le CRM.';
+                    $errors[] = 'La reference existe plusieurs fois dans ce projet et doit etre reconciliee.';
                 } else {
                     $existing = $matches->first();
-                    if ($existing && $targetPhase && (int) $existing->phase_id !== (int) $targetPhase->id) {
-                        $errors[] = 'La référence appartient à une autre tranche.';
+                    if ($existing && (int) $existing->phase_id !== (int) $targetPhase->id) {
+                        $errors[] = 'La reference existe dans une autre tranche du meme projet.';
                     } elseif ($existing && $mode === 'create') {
-                        $errors[] = 'La référence existe déjà en mode création.';
+                        $errors[] = 'La reference existe deja dans ce projet en mode creation.';
                     } elseif (! $existing && $mode === 'update') {
-                        $errors[] = 'Aucun bien correspondant en mode mise à jour.';
+                        $errors[] = 'Aucun bien correspondant dans ce projet en mode mise a jour.';
                     } elseif ($existing && $mode === 'update') {
                         try {
                             Gate::authorize('update', $existing);
                         } catch (\Throwable) {
                             $errors[] = 'Vous ne pouvez pas modifier ce bien.';
                         }
+                    }
+                }
+            } elseif ($reference !== null && $mode === 'update') {
+                // Keep the existing authorization feedback when an update targets
+                // a project the user cannot access; never use this lookup to select
+                // or update a property without a resolved, authorized project phase.
+                $matches = Property::query()
+                    ->whereRaw('LOWER(TRIM(reference)) = ?', [app(PropertyReferenceUniqueness::class)->normalize($reference)])
+                    ->limit(2)
+                    ->get();
+                if ($matches->count() === 1) {
+                    try {
+                        Gate::authorize('update', $matches->first());
+                    } catch (\Throwable) {
+                        $errors[] = 'Vous ne pouvez pas modifier ce bien.';
                     }
                 }
             }
@@ -192,7 +208,9 @@ class PropertyImportPreviewService
                 ];
             }
 
-            $duplicateKey = ($targetPhase?->id ?? $phaseId ?? 'standard').':'.($reference ?? '');
+            $duplicateKey = $targetPhase && $reference !== null
+                ? app(PropertyReferenceUniqueness::class)->key((int) $targetPhase->project_id, $reference)
+                : ($phaseId ?? 'unresolved').':'.app(PropertyReferenceUniqueness::class)->normalize($reference ?? '');
             if ($reference !== null && isset($seen[$duplicateKey])) {
                 $errors[] = 'La référence apparaît plusieurs fois dans ce fichier.';
             }

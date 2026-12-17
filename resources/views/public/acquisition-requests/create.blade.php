@@ -45,6 +45,16 @@
 
     $financingMode = old('financing_mode', 'undecided');
     $buyerType = old('buyer_type', 'individual');
+
+    $acquisitionAction = $connectionScoped
+        ? route('public.maquette.connection.acquisition-request.store', [
+            'connectionPublicId' => $connection->public_id,
+            'apartmentId' => $apartmentId,
+        ])
+        : route('public.acquisition-requests.store-by-reference', [
+            'reference' => $property->reference,
+            'project' => $project->reference,
+        ]);
 @endphp
 
 <style>
@@ -399,7 +409,7 @@
 
             {{-- ACQUISITION FORM --}}
             <div class="col-lg-8">
-<form method="POST" actionaction="{{ $acquisitionAction }}" enctype="multipart/form-data">
+<form id="acquisitionForm" method="POST" action="{{ $acquisitionAction }}" enctype="multipart/form-data">
 @csrf
 
                     {{-- 01. TYPE DE DÉMARCHE --}}

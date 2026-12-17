@@ -6,6 +6,7 @@ use App\Http\Requests\PhaseRequest;
 use App\Models\AuditLog;
 use App\Models\Phase;
 use App\Models\Project;
+use App\Services\PropertyReferenceUniqueness;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Routing\Controllers\Middleware;
@@ -136,7 +137,7 @@ class PhaseController extends Controller implements HasMiddleware
     /**
      * Mise à jour
      */
-    public function update(PhaseRequest $request, Phase $phase)
+    public function update(PhaseRequest $request, Phase $phase, PropertyReferenceUniqueness $referenceUniqueness)
     {
         $this->authorize('update', $phase);
 
@@ -144,6 +145,16 @@ class PhaseController extends Controller implements HasMiddleware
         $data = $request->validated();
         $destination = Project::findOrFail($data['project_id']);
         $this->authorize('create', [Phase::class, $destination]);
+
+        if ((int) $phase->project_id !== (int) $destination->id) {
+            $conflicts = $referenceUniqueness->conflictsWhenMovingPhase($phase, (int) $destination->id);
+            if ($conflicts !== []) {
+                return back()->withInput()->withErrors([
+                    'project_id' => 'Le deplacement creerait des references deja utilisees dans le projet cible : '.implode(', ', $conflicts).'.',
+                ]);
+            }
+        }
+
         $phase->update($data);
 
         $risk = AuditLog::riskLevel('phase_updated');

@@ -87,7 +87,7 @@ $searchCities = \App\Models\Project::published()
             @forelse($featuredProperties as $property)
                 <div class="col-md-6 col-lg-4">
                     <article class="card-premium">
-                        <a href="{{ route('public.properties.show', $property->reference) }}" class="text-decoration-none">
+                        <a href="{{ route('public.properties.show', ['reference' => $property->reference, 'project' => $property->phase?->project?->reference]) }}" class="text-decoration-none">
                             <div class="card-image">
                                 @if($property->coverImage)
                                     <img src="{{ $property->coverImage->url }}" alt="{{ $property->title }}">
@@ -108,7 +108,7 @@ $searchCities = \App\Models\Project::published()
                                 {{ $property->phase?->project?->city ?? 'Ville non précisée' }}
                             </p>
                             <h3 class="card-title">
-                                <a href="{{ route('public.properties.show', $property->reference) }}" class="text-decoration-none text-navy stretched-link">{{ $property->title }}</a>
+                                <a href="{{ route('public.properties.show', ['reference' => $property->reference, 'project' => $property->phase?->project?->reference]) }}" class="text-decoration-none text-navy stretched-link">{{ $property->title }}</a>
                             </h3>
                             <p class="card-text">{{ Str::limit($property->description, 90) ?? 'Bien d\'exception dans un environnement soigné.' }}</p>
                             <div class="card-price">

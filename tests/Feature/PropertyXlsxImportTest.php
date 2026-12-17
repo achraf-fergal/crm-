@@ -534,6 +534,59 @@ class PropertyXlsxImportTest extends TestCase
         $this->assertSame(1, Property::where('reference', 'DUP-01')->count());
     }
 
+    public function test_excel_import_allows_same_reference_in_a_different_project(): void
+    {
+        $existing = Property::factory()->create([
+            'phase_id' => $this->phase->id,
+            'reference' => 'SHARED-EXCEL-01',
+        ]);
+        $otherProject = Project::factory()->create([
+            'label' => 'Other import project',
+            'reference' => 'OTHER-IMPORT-01',
+        ]);
+        $otherPhase = Phase::factory()->create([
+            'project_id' => $otherProject->id,
+            'name' => 'Other phase',
+            'reference' => 'OTHER-IMPORT-PHASE',
+        ]);
+        $otherProject->agents()->attach($this->admin);
+
+        $response = $this->importThroughPreview($this->admin, [
+            'file' => $this->workbookUpload($this->headers(), [[
+                'SHARED-EXCEL-01', 'Other project property', '', 'OTHER-IMPORT-01', 'OTHER-IMPORT-PHASE', 'Appartement', '', 60, 700000,
+            ]]),
+        ]);
+
+        $response->assertSessionHas('import_summary', ['imported' => 1, 'failed' => 0]);
+        $this->assertSame(2, Property::where('reference', $existing->reference)->count());
+        $this->assertDatabaseHas('properties', [
+            'reference' => 'SHARED-EXCEL-01',
+            'phase_id' => $otherPhase->id,
+        ]);
+    }
+
+    public function test_excel_import_detects_duplicate_reference_across_phases_in_one_project(): void
+    {
+        $secondPhase = Phase::factory()->create([
+            'project_id' => $this->project->id,
+            'name' => 'Phase 2',
+            'reference' => 'PHASE-002',
+        ]);
+
+        $response = $this->importThroughPreview($this->admin, [
+            'file' => $this->workbookUpload($this->headers(), [
+                ['FILE-DUP-01', 'First row', '', 'ATLAS-001', 'Phase 1', 'Appartement', '', 60, 700000],
+                ['file-dup-01', 'Second row', '', 'ATLAS-001', 'Phase 2', 'Appartement', '', 61, 710000],
+            ]),
+        ]);
+
+        $response->assertSessionHas('import_summary', ['imported' => 1, 'failed' => 1])
+            ->assertSessionHas('import_errors');
+        $this->assertSame(1, Property::whereRaw('LOWER(TRIM(reference)) = ?', ['file-dup-01'])->count());
+        $this->assertDatabaseHas('properties', ['reference' => 'FILE-DUP-01', 'phase_id' => $this->phase->id]);
+        $this->assertDatabaseMissing('properties', ['reference' => 'file-dup-01', 'phase_id' => $secondPhase->id]);
+    }
+
     public function test_unknown_project_is_reported(): void
     {
         $this->assertRowImportFails(['UNKNOWN-01', 'Bien', '', 'Projet absent', 'Phase 1', 'Appartement', '', 50, 500000], 'projet');

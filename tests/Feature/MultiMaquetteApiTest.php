@@ -15,6 +15,7 @@ use App\Models\PropertyStatus;
 use App\Models\PropertyType;
 use App\Models\User;
 use App\Services\MaquetteApiService;
+use App\Services\MaquetteApartmentImportService;
 use App\Services\MaquettePropertyResolver;
 use App\Services\PropertyStatusSyncManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -368,6 +369,80 @@ class MultiMaquetteApiTest extends TestCase
     |--------------------------------------------------------------------------
     */
 
+    public function test_maquette_import_rejects_a_new_external_identity_with_conflicting_project_reference(): void
+    {
+        $user = $this->createCommercial();
+        $project = Project::factory()->create();
+        $connection = $this->createConnection($project, $user);
+        $existingPhase = Phase::factory()->create(['project_id' => $project->id]);
+        $targetPhase = Phase::factory()->create(['project_id' => $project->id]);
+        $type = PropertyType::factory()->create(['name' => 'Appartement', 'status' => true]);
+        $status = $this->getOrCreateStatus('available', 'Disponible');
+
+        Property::factory()->create([
+            'phase_id' => $existingPhase->id,
+            'property_type_id' => $type->id,
+            'property_status_id' => $status->id,
+            'reference' => 'MAQ-CRM-COLLISION',
+        ]);
+
+        Http::fake([
+            'https://maquette.test/api/apartments' => Http::response([
+                ['ID_AFFICHE' => 'MAQ-CRM-COLLISION', 'TYPE' => 'APP', 'SURFACE_APP' => 80],
+            ], 200),
+        ]);
+
+        $result = app(MaquetteApartmentImportService::class)->import($connection, $targetPhase->id);
+
+        $this->assertSame(0, $result['created']);
+        $this->assertCount(1, $result['errors']);
+        $this->assertSame(1, Property::where('reference', 'MAQ-CRM-COLLISION')->count());
+    }
+
+    public function test_maquette_import_keeps_existing_connection_identity_and_crm_property_id(): void
+    {
+        $user = $this->createCommercial();
+        $project = Project::factory()->create();
+        $connection = $this->createConnection($project, $user);
+        $phase = Phase::factory()->create(['project_id' => $project->id, 'status' => true]);
+        $type = PropertyType::factory()->create(['name' => 'Appartement', 'status' => true]);
+        $status = $this->getOrCreateStatus('available', 'Disponible');
+        $existing = Property::factory()->create([
+            'phase_id' => $phase->id,
+            'property_type_id' => $type->id,
+            'property_status_id' => $status->id,
+            'reference' => 'CRM-STABLE-01',
+            'maquette_reference' => 'EXT-STABLE-01',
+            'maquette_api_connection_id' => $connection->id,
+        ]);
+
+        Http::fake([
+            'https://maquette.test/api/apartments' => Http::response([
+                ['ID_AFFICHE' => 'EXT-STABLE-01', 'TYPE' => 'APP', 'SURFACE_APP' => 82],
+            ], 200),
+        ]);
+
+        $result = app(MaquetteApartmentImportService::class)->import($connection, $phase->id);
+
+        $this->assertSame(1, $result['updated']);
+        $this->assertSame(0, $result['created']);
+        $this->assertSame($existing->id, $existing->fresh()->id);
+        $this->assertSame('CRM-STABLE-01', $existing->fresh()->reference);
+        $this->assertSame('EXT-STABLE-01', $existing->fresh()->maquette_reference);
+    }
+
+    public function test_maquette_import_rejects_an_invalid_explicit_phase_without_calling_the_api(): void
+    {
+        $user = $this->createCommercial();
+        $project = Project::factory()->create();
+        $connection = $this->createConnection($project, $user);
+        Http::preventStrayRequests();
+
+        $this->expectException(\RuntimeException::class);
+
+        app(MaquetteApartmentImportService::class)->import($connection, 999999);
+    }
+
     public function test_resolver_scopes_same_apartment_id_to_specific_connection_and_project(): void
     {
         $user = $this->createCommercial();
@@ -482,7 +557,10 @@ class MultiMaquetteApiTest extends TestCase
                 'connectionPublicId' => $conn->public_id,
                 'apartmentId' => 'APT-ROUTE-01',
             ]))
-            ->assertRedirect(route('public.properties.show', ['reference' => 'APT-ROUTE-01']));
+            ->assertRedirect(route('public.properties.show', [
+                'reference' => 'APT-ROUTE-01',
+                'connection' => $conn->public_id,
+            ]));
     }
 
     /*

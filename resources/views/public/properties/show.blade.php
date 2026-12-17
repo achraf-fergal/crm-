@@ -418,6 +418,7 @@
                                 @csrf
                                 <input type="hidden" name="inquiry_type" value="visit">
                                 <input type="hidden" name="property_reference" value="{{ $property->reference }}">
+                                <input type="hidden" name="project_reference" value="{{ $property->phase?->project?->reference }}">
 
                                 <div class="row g-3">
                                     <div class="col-md-6">
@@ -470,6 +471,7 @@
                                 @csrf
                                 <input type="hidden" name="inquiry_type" value="info_property">
                                 <input type="hidden" name="property_reference" value="{{ $property->reference }}">
+                                <input type="hidden" name="project_reference" value="{{ $property->phase?->project?->reference }}">
 
                                 <div class="row g-3">
                                     <div class="col-md-6">
