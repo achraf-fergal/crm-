@@ -41,6 +41,7 @@ class TransactionSeeder extends Seeder
             [
                 'client_email' => 'fatima.elidrissi@example.com',
                 'property_reference' => 'BIEN-003',
+                'project_reference' => 'PRJ-001',
                 'status' => Transaction::STATUS_VENDU,
                 'sale_price' => 3850000,
                 'reservation_amount' => 50000,
@@ -51,6 +52,7 @@ class TransactionSeeder extends Seeder
             [
                 'client_email' => 'salma.bennani@example.com',
                 'property_reference' => 'BIEN-014',
+                'project_reference' => 'PRJ-003',
                 'status' => Transaction::STATUS_VENDU,
                 'sale_price' => 4150000,
                 'reservation_amount' => 45000,
@@ -61,6 +63,7 @@ class TransactionSeeder extends Seeder
             [
                 'client_email' => 'khadija.moussaoui@example.com',
                 'property_reference' => 'BIEN-015',
+                'project_reference' => 'PRJ-003',
                 'status' => Transaction::STATUS_VENDU,
                 'sale_price' => 1110000,
                 'reservation_amount' => 30000,
@@ -71,6 +74,7 @@ class TransactionSeeder extends Seeder
             [
                 'client_email' => 'ahmed.benali@example.com',
                 'property_reference' => 'BIEN-001',
+                'project_reference' => 'PRJ-001',
                 'status' => Transaction::STATUS_RESERVATION,
                 'sale_price' => 850000,
                 'reservation_amount' => 25000,
@@ -78,6 +82,7 @@ class TransactionSeeder extends Seeder
             [
                 'client_email' => 'nadia.fassi@example.com',
                 'property_reference' => 'BIEN-009',
+                'project_reference' => 'PRJ-002',
                 'status' => Transaction::STATUS_CONTRAT_SIGNE,
                 'sale_price' => 920000,
                 'reservation_amount' => 35000,
@@ -86,6 +91,7 @@ class TransactionSeeder extends Seeder
             [
                 'client_email' => 'hassan.tazi@example.com',
                 'property_reference' => 'BIEN-007',
+                'project_reference' => 'PRJ-002',
                 'status' => Transaction::STATUS_PAIEMENT,
                 'sale_price' => 2750000,
                 'reservation_amount' => 40000,
@@ -98,7 +104,10 @@ class TransactionSeeder extends Seeder
 
         foreach ($fixedTransactions as $data) {
             $client = Client::where('email', $data['client_email'])->first();
-            $property = Property::where('reference', $data['property_reference'])->first();
+            $property = Property::query()
+                ->where('reference', $data['property_reference'])
+                ->whereHas('phase.project', fn ($query) => $query->where('reference', $data['project_reference']))
+                ->first();
 
             if (! $client || ! $property) {
                 continue;

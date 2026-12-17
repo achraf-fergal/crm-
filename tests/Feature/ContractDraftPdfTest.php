@@ -27,10 +27,18 @@ class ContractDraftPdfTest extends TestCase
     protected Client $client;
     protected Property $property;
     protected Project $project;
+    protected string $plansPath;
 
     protected function setUp(): void
     {
         parent::setUp();
+
+        $this->plansPath = sys_get_temp_dir().DIRECTORY_SEPARATOR.'crm-contract-plans-'.bin2hex(random_bytes(8));
+        mkdir($this->plansPath, 0700, true);
+        $jpeg = base64_decode('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////2wBDAf//////////////////////////////////////////////////////////////////////////////////////wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIQAxAAAAF//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABBQJ//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAwEBPwF//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAgEBPwF//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQAGPwJ//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPyF//9oADAMBAAIAAwAAABD/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEDAQE/EB//xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAECAQE/EB//xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAE/EB//2Q==', true);
+        file_put_contents($this->plansPath.DIRECTORY_SEPARATOR.'I1A02_2D.jpg', $jpeg);
+        file_put_contents($this->plansPath.DIRECTORY_SEPARATOR.'I1A02_3D.jpg', $jpeg);
+        config(['services.maquette.plans_path' => $this->plansPath]);
 
         Role::firstOrCreate(['name' => 'Client']);
         Role::firstOrCreate(['name' => 'Super Administrateur']);
@@ -88,6 +96,21 @@ class ContractDraftPdfTest extends TestCase
             'dynamic_fields' => ['rooms' => 4, 'floor' => 'RDC'],
             'is_published' => true,
         ]);
+    }
+
+    protected function tearDown(): void
+    {
+        foreach (['I1A02_2D.jpg', 'I1A02_3D.jpg'] as $filename) {
+            $path = $this->plansPath.DIRECTORY_SEPARATOR.$filename;
+            if (is_file($path)) {
+                unlink($path);
+            }
+        }
+        if (is_dir($this->plansPath)) {
+            rmdir($this->plansPath);
+        }
+
+        parent::tearDown();
     }
 
     protected function createTransaction(array $attributes = []): Transaction

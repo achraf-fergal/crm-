@@ -29,7 +29,7 @@ class AcquisitionRequestRouteTest extends TestCase
     {
         parent::setUp();
 
-        Storage::fake('public');
+        Storage::fake('private');
 
         config([
             'services.maquette.base_url' => 'https://maquette.test/api',
@@ -266,6 +266,61 @@ class AcquisitionRequestRouteTest extends TestCase
         ]))->assertOk()
             ->assertSee('Selected project property')
             ->assertSee($formAction, false);
+    }
+
+    public function test_reservation_submission_saves_the_property_id_from_the_project_context(): void
+    {
+        $this->createProperty('ACQ-SUBMIT-SHARED-01');
+        $otherProject = Project::factory()->create([
+            'reference' => 'ACQ-SUBMIT-OTHER',
+            'status' => true,
+            'is_published' => true,
+        ]);
+        $otherPhase = Phase::factory()->create([
+            'project_id' => $otherProject->id,
+            'status' => true,
+            'is_published' => true,
+        ]);
+        $targetProperty = Property::factory()->create([
+            'phase_id' => $otherPhase->id,
+            'property_type_id' => $this->propertyType->id,
+            'property_status_id' => $this->availableStatus->id,
+            'reference' => 'ACQ-SUBMIT-SHARED-01',
+            'title' => 'Reservation target in project B',
+            'is_published' => true,
+        ]);
+        Http::preventStrayRequests();
+
+        $response = $this->post(route('public.acquisition-requests.store-by-reference', [
+            'reference' => $targetProperty->reference,
+            'project' => $otherProject->reference,
+        ]), [
+            'acquisition_type' => 'reservation',
+            'first_name' => 'Nadia',
+            'last_name' => 'Tester',
+            'phone' => '+212611112222',
+            'buyer_type' => 'individual',
+            'financing_mode' => 'cash',
+            'reservation_timeline' => 'immediately',
+            'reservation_readiness' => 'ready_to_reserve',
+            'reservation_appointment_requested' => 'no',
+            'preferred_contact_method' => 'phone',
+            'privacy_consent' => 1,
+            'cin_number' => 'CD123456',
+            'cin_recto' => UploadedFile::fake()->create('cin_recto.pdf', 100, 'application/pdf'),
+            'cin_verso' => UploadedFile::fake()->create('cin_verso.pdf', 100, 'application/pdf'),
+        ]);
+
+        $response->assertRedirect(route('public.properties.show', [
+            'reference' => $targetProperty->reference,
+            'project' => $otherProject->reference,
+        ]));
+        $this->assertDatabaseHas('inquiries', [
+            'property_id' => $targetProperty->id,
+            'project_id' => $otherProject->id,
+            'inquiry_type' => 'reservation',
+        ]);
+        $this->assertSame(2, Property::where('reference', 'ACQ-SUBMIT-SHARED-01')->count());
     }
 
     public function test_ambiguous_reference_only_reservation_request_is_rejected(): void
@@ -526,8 +581,8 @@ class AcquisitionRequestRouteTest extends TestCase
         $this->assertSame('AB123456', $inquiry->details['identity_documents']['cin_number']);
         $this->assertNotNull($inquiry->details['identity_documents']['cin_recto']);
         $this->assertNotNull($inquiry->details['identity_documents']['cin_verso']);
-        Storage::disk('public')->assertExists($inquiry->details['identity_documents']['cin_recto']);
-        Storage::disk('public')->assertExists($inquiry->details['identity_documents']['cin_verso']);
+        Storage::disk('private')->assertExists($inquiry->details['identity_documents']['cin_recto']);
+        Storage::disk('private')->assertExists($inquiry->details['identity_documents']['cin_verso']);
         $this->assertSame('+212522000000', $inquiry->details['customer']['secondary_phone']);
         $this->assertSame('ar', $inquiry->details['customer']['communication_language']);
         $this->assertSame('primary_residence', $inquiry->details['purchase']['purpose']);
@@ -1070,7 +1125,7 @@ class AcquisitionRequestRouteTest extends TestCase
         $this->assertSame('CHQ-987654', $inquiry->details['cheque_details']['cheque_number']);
         $this->assertSame('Attijariwafa Bank', $inquiry->details['cheque_details']['cheque_bank']);
         $this->assertNotNull($inquiry->details['cheque_details']['cheque_image']);
-        Storage::disk('public')->assertExists($inquiry->details['cheque_details']['cheque_image']);
+        Storage::disk('private')->assertExists($inquiry->details['cheque_details']['cheque_image']);
     }
 
     public function test_inquiry_show_view_renders_cin_and_cheque_documents(): void

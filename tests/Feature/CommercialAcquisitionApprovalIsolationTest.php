@@ -83,6 +83,7 @@ class CommercialAcquisitionApprovalIsolationTest extends TestCase
             'city' => 'Casablanca',
             'status' => true,
         ]);
+        $this->project->agents()->attach($this->commercialUser->id);
 
         $phase = Phase::create([
             'project_id' => $this->project->id,
@@ -312,6 +313,13 @@ class CommercialAcquisitionApprovalIsolationTest extends TestCase
 
         // Annuler la première transaction
         $tx1->update(['status' => Transaction::STATUS_ANNULE]);
+        app(\App\Services\TransactionPropertyStatusSynchronizer::class)->synchronize(
+            $tx1,
+            $this->property->id,
+            Transaction::STATUS_RESERVATION,
+            $this->commercialUser->id,
+            '127.0.0.1'
+        );
 
         // Maintenant, la 2ème peut être approuvée avec ses propres termes
         $response = $this->actingAs($this->commercialUser)
@@ -366,6 +374,49 @@ class CommercialAcquisitionApprovalIsolationTest extends TestCase
         $this->assertNotEquals($txA->id, $txB->id);
         $this->assertEquals($this->property->id, $txA->property_id);
         $this->assertEquals($this->propertyB->id, $txB->property_id);
+    }
+
+    public function test_approval_uses_property_id_when_two_projects_share_the_same_reference(): void
+    {
+        $otherProject = Project::factory()->create([
+            'reference' => 'PRJ-MOUZ-DUPLICATE',
+            'label' => 'Second project with reused CRM reference',
+            'status' => true,
+        ]);
+        $otherProject->agents()->attach($this->commercialUser->id);
+        $otherPhase = Phase::factory()->create(['project_id' => $otherProject->id, 'status' => true]);
+        $propertyInOtherProject = Property::create([
+            'phase_id' => $otherPhase->id,
+            'property_type_id' => $this->property->property_type_id,
+            'property_status_id' => $this->availableStatus->id,
+            'reference' => $this->property->reference,
+            'maquette_reference' => 'EXT-OTHER-PROJECT-01',
+            'title' => 'Same reference, different project',
+            'surface' => 105.50,
+            'price' => 1200000.00,
+            'is_published' => true,
+        ]);
+
+        $inquiryA = $this->createAcquisitionInquiry();
+        $inquiryB = $this->createAcquisitionInquiry([
+            'property_id' => $propertyInOtherProject->id,
+            'project_id' => $otherProject->id,
+            'reference' => $propertyInOtherProject->reference,
+        ]);
+
+        $this->actingAs($this->commercialUser)
+            ->post(route('commercial.acquisitions.approve', $inquiryA), ['sale_price' => 1200000])
+            ->assertSessionHas('success');
+        $this->actingAs($this->commercialUser)
+            ->post(route('commercial.acquisitions.approve', $inquiryB), ['sale_price' => 1200000])
+            ->assertSessionHas('success');
+
+        $transactionA = Transaction::where('inquiry_id', $inquiryA->id)->firstOrFail();
+        $transactionB = Transaction::where('inquiry_id', $inquiryB->id)->firstOrFail();
+        $this->assertSame($this->property->id, (int) $transactionA->property_id);
+        $this->assertSame($propertyInOtherProject->id, (int) $transactionB->property_id);
+        $this->assertSame($this->project->id, (int) $inquiryA->fresh()->project_id);
+        $this->assertSame($otherProject->id, (int) $inquiryB->fresh()->project_id);
     }
 
     /**
