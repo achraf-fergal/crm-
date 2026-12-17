@@ -118,6 +118,40 @@ class PublicRealEstateAssistantTest extends TestCase
         $this->assertStringNotContainsString('display_only', $instructions);
     }
 
+    public function test_agent_catalog_includes_unit_and_select_options_and_excludes_technical_fields(): void
+    {
+        PropertyAttribute::create([
+            'column_key' => 'terrace_size', 'column_name' => 'Terrace size',
+            'description' => 'Private terrace surface.', 'aliases' => ['سطح التراس'],
+            'data_type' => 'decimal', 'unit' => 'm²',
+            'is_active' => true, 'is_public' => true, 'is_filterable' => true,
+            'is_chatbot_visible' => true, 'status' => 'approved',
+        ]);
+        $select = PropertyAttribute::create([
+            'column_key' => 'pool_kind', 'column_name' => 'Pool kind',
+            'description' => 'Type of pool.', 'aliases' => ['نوع المسبح'],
+            'data_type' => 'select', 'unit' => null,
+            'is_active' => true, 'is_public' => true, 'is_filterable' => true,
+            'is_chatbot_visible' => true, 'status' => 'approved',
+        ]);
+        $select->options()->create(['option_value' => 'private', 'option_label' => 'Privée', 'is_active' => true]);
+        $select->options()->create(['option_value' => 'archived', 'option_label' => 'Archivée', 'is_active' => false]);
+
+        PropertyAttribute::create([
+            'column_key' => 'id_gesimo', 'column_name' => 'Internal technical ID',
+            'description' => 'Technical field.', 'aliases' => [],
+            'data_type' => 'text', 'is_active' => true, 'is_public' => true,
+            'is_filterable' => true, 'is_chatbot_visible' => true, 'status' => 'approved',
+        ]);
+
+        $instructions = (string) (new PublicRealEstateAssistant)->instructions();
+
+        $this->assertStringContainsString('"unit":"m²"', $instructions);
+        $this->assertStringContainsString('"select_options":[{"value":"private","label":"Privée"}]', $instructions);
+        $this->assertStringNotContainsString('archived', $instructions);
+        $this->assertStringNotContainsString('id_gesimo', $instructions);
+    }
+
     public function test_agent_can_be_exercised_with_the_sdk_fake_without_provider_calls(): void
     {
         PublicRealEstateAssistant::fake(['Réponse simulée.']);

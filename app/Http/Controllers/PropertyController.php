@@ -1042,7 +1042,7 @@ class PropertyController extends Controller implements HasMiddleware
                             $existing->update($data);
                             $property = $existing;
                         } else {
-                            $property = Property::create($data);
+                            $property = Property::create([...$data, 'is_published' => true]);
                         }
                         $attributeValues->save($property, $dynamicValues, $parsed['source_headers'] ?? []);
 
@@ -1207,7 +1207,7 @@ class PropertyController extends Controller implements HasMiddleware
                         $existing->update($data);
                         $property = $existing;
                     } else {
-                        $property = Property::create($data);
+                        $property = Property::create([...$data, 'is_published' => true]);
                     }
                     $attributeValues->save($property, $dynamicValues, $parsed['source_headers'] ?? []);
                 });

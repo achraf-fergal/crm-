@@ -335,6 +335,77 @@ class PropertyAttributeDashboardTest extends TestCase
         $this->assertSame('pending_review', $audit->details['after']['definition']['status'] ?? null);
     }
 
+    public function test_simplified_approval_ux_defaults_to_all_types_suggests_boolean_and_keeps_advanced_flags_off(): void
+    {
+        $admin = $this->userWithRole('Administrateur');
+        $commercial = $this->userWithRole('Commercial');
+        $villa = PropertyType::factory()->create(['name' => 'Villa', 'status' => true]);
+        $attribute = PropertyAttribute::create([
+            'column_key' => 'private_pool_ux',
+            'column_name' => 'Piscine privée',
+            'aliases' => ['Piscine privée'],
+            'data_type' => 'text',
+            'status' => 'pending_review',
+            'is_active' => false,
+            'is_public' => false,
+            'is_filterable' => false,
+            'is_semantic' => false,
+            'is_chatbot_visible' => false,
+        ]);
+
+        Cache::store('database')->put('property_attribute_review_context:'.$attribute->id, [
+            'id' => $attribute->id,
+            'column_name' => 'Piscine privée',
+            'row_count' => 2,
+            'sample_values' => ['Oui', 'Non'],
+        ], now()->addMinutes(30));
+
+        $this->actingAs($commercial)->get(route('property-attributes.show', $attribute))->assertForbidden();
+
+        $this->actingAs($admin)->get(route('property-attributes.show', $attribute))
+            ->assertOk()
+            ->assertSee('Tous les types de biens')
+            ->assertSee('Paramètres avancés')
+            ->assertSee('Type suggéré d’après les exemples Excel :')
+            ->assertSee('boolean');
+
+        $this->actingAs($admin)->get(route('property-attributes.edit', $attribute))
+            ->assertOk()
+            ->assertSee('Tous les types de biens')
+            ->assertSee('Paramètres avancés')
+            ->assertDontSee('name="column_key"', false);
+
+        // Approve without selecting property_type_ids or advanced visibility flags
+        $this->actingAs($admin)->patch(route('property-attributes.approve', $attribute), [
+            'column_name' => 'Piscine privée',
+            'description' => 'Piscine privative rattachée au bien.',
+            'data_type' => 'boolean',
+            'aliases_text' => 'مسبح خاص',
+        ])->assertRedirect(route('property-attributes.show', $attribute));
+
+        $attribute->refresh();
+        $this->assertSame('approved', $attribute->status);
+        $this->assertSame('boolean', $attribute->data_type);
+        $this->assertNull($attribute->unit);
+        $this->assertFalse($attribute->is_active);
+        $this->assertFalse($attribute->is_public);
+        $this->assertFalse($attribute->is_filterable);
+        $this->assertFalse($attribute->is_semantic);
+        $this->assertFalse($attribute->is_chatbot_visible);
+        $this->assertCount(0, $attribute->propertyTypes);
+
+        // Explicit restriction in edit preserves selected property types
+        $this->actingAs($admin)->put(route('property-attributes.update', $attribute), [
+            'column_name' => 'Piscine privée',
+            'description' => 'Piscine privative rattachée au bien.',
+            'data_type' => 'boolean',
+            'aliases_text' => 'مسبح خاص',
+            'property_type_ids' => [$villa->id],
+        ])->assertRedirect(route('property-attributes.show', $attribute));
+
+        $this->assertSame([$villa->id], $attribute->fresh()->propertyTypes->pluck('id')->all());
+    }
+
     private function userWithRole(string $roleName): User
     {
         $user = User::factory()->create(['status' => true]);

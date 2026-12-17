@@ -88,6 +88,7 @@ class PropertyXlsxImportTest extends TestCase
             'property_status_id' => $this->availableStatus->id,
             'surface' => '85.50',
             'price' => '1500000.75',
+            'is_published' => true,
         ]);
     }
 
@@ -698,6 +699,7 @@ class PropertyXlsxImportTest extends TestCase
         $property->refresh();
         $this->assertEquals(875000, $property->price);
         $this->assertSame('Description entered in the CRM', $property->description);
+        $this->assertFalse($property->is_published, 'Updating an existing property must preserve its portal publication state.');
     }
 
     public function test_maquette_id_maps_to_crm_reference_and_missing_plan_values_stay_null(): void
@@ -728,6 +730,8 @@ class PropertyXlsxImportTest extends TestCase
         $this->assertNull($missing->has_3d);
         $this->assertFalse($explicitFalse->has_2d);
         $this->assertFalse($explicitFalse->has_3d);
+        $this->assertTrue($missing->is_published);
+        $this->assertTrue($explicitFalse->is_published);
     }
 
     public function test_standard_and_maquette_imports_reject_reference_from_another_phase(): void

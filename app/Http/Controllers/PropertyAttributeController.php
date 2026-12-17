@@ -10,6 +10,7 @@ use App\Services\PropertyAttributeLegacyBackfillService;
 use App\Services\PropertyAttributeRagRefreshDispatcher;
 use App\Services\PropertyAttributeReviewContextStore;
 use App\Support\AttributeHeadingNormalizer;
+use App\Support\PropertyAttributeValueNormalizer;
 use App\Support\PropertyCoreAttributeMap;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -95,7 +96,7 @@ class PropertyAttributeController extends Controller
                 'description' => $data['description'],
                 'aliases' => array_values(array_unique([$data['column_name'], ...$aliases])),
                 'data_type' => $data['data_type'],
-                'unit' => $data['unit'] ?? null,
+                'unit' => in_array($data['data_type'], ['integer', 'decimal'], true) ? ($data['unit'] ?? null) : null,
                 'is_active' => false,
                 'is_public' => (bool) ($data['is_public'] ?? false),
                 'is_filterable' => (bool) ($data['is_filterable'] ?? false),
@@ -119,8 +120,18 @@ class PropertyAttributeController extends Controller
     {
         $this->ensureAdministrator($request);
         $propertyAttribute->load(['propertyTypes', 'options'])->loadCount('values');
+        $reviewContext = app(PropertyAttributeReviewContextStore::class)
+            ->forAttributes(collect([$propertyAttribute]))[$propertyAttribute->id] ?? null;
+        $suggestedDataType = $propertyAttribute->status === 'pending_review' && $propertyAttribute->values_count === 0
+            ? $this->suggestDataType($reviewContext['sample_values'] ?? [])
+            : null;
 
-        return view('property-attributes.show', ['attribute' => $propertyAttribute]);
+        return view('property-attributes.show', [
+            'attribute' => $propertyAttribute,
+            'propertyTypes' => PropertyType::orderBy('name')->get(),
+            'reviewContext' => $reviewContext,
+            'suggestedDataType' => $suggestedDataType,
+        ]);
     }
 
     public function edit(Request $request, PropertyAttribute $propertyAttribute): View
@@ -166,7 +177,7 @@ class PropertyAttributeController extends Controller
                 'description' => $data['description'],
                 'data_type' => $data['data_type'],
                 'aliases' => array_values(array_unique([$data['column_name'], ...$aliases])),
-                'unit' => $data['unit'] ?? null,
+                'unit' => in_array($data['data_type'], ['integer', 'decimal'], true) ? ($data['unit'] ?? null) : null,
                 ...$visibilityUpdates,
             ]);
             $propertyAttribute->propertyTypes()->sync($data['property_type_ids'] ?? []);
@@ -221,7 +232,7 @@ class PropertyAttributeController extends Controller
                 'description' => $data['description'],
                 'data_type' => $data['data_type'],
                 'aliases' => array_values(array_unique([$data['column_name'], ...$aliases])),
-                'unit' => $data['unit'] ?? null,
+                'unit' => in_array($data['data_type'], ['integer', 'decimal'], true) ? ($data['unit'] ?? null) : null,
                 ...$visibilityUpdates,
                 'status' => 'approved',
                 'is_active' => true,
@@ -453,6 +464,33 @@ class PropertyAttributeController extends Controller
     private function ensureAdministrator(Request $request): void
     {
         abort_unless($request->user()?->hasAnyRole(['Super Administrateur', 'Administrateur']), 403);
+    }
+
+    /** @param list<mixed> $sampleValues */
+    private function suggestDataType(array $sampleValues): ?string
+    {
+        $samples = array_values(array_filter(
+            $sampleValues,
+            static fn ($value): bool => $value !== null && trim((string) $value) !== '',
+        ));
+        if ($samples === []) {
+            return null;
+        }
+
+        foreach (['boolean', 'integer', 'decimal'] as $candidateType) {
+            $allMatch = true;
+            foreach ($samples as $sample) {
+                if (! PropertyAttributeValueNormalizer::normalize($candidateType, $sample)['valid']) {
+                    $allMatch = false;
+                    break;
+                }
+            }
+            if ($allMatch) {
+                return $candidateType;
+            }
+        }
+
+        return null;
     }
 
     private function definitionRules(bool $creating): array

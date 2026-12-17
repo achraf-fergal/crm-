@@ -50,15 +50,83 @@
 
         <div class="col-xl-4">
             @if($attribute->status === 'pending_review')
-                <div class="card border-warning shadow-sm mb-4"><div class="card-header bg-warning-subtle"><strong>Revue et approbation</strong></div><div class="card-body"><p class="small text-muted">L’approbation et l’activation sont deux actions distinctes. Les options select doivent être ajoutées ci-dessus avant approbation.</p>
-                    <form method="POST" action="{{ route('property-attributes.approve', $attribute) }}">@csrf @method('PATCH')
-                        <input type="hidden" name="column_name" value="{{ $attribute->column_name }}"><input type="hidden" name="description" value="{{ $attribute->description }}"><input type="hidden" name="data_type" value="{{ $attribute->data_type }}"><input type="hidden" name="unit" value="{{ $attribute->unit }}"><input type="hidden" name="aliases_text" value="{{ collect($attribute->aliases ?? [])->slice(1)->implode("\n") }}">
-                        @foreach($attribute->propertyTypes as $type)<input type="hidden" name="property_type_ids[]" value="{{ $type->id }}">@endforeach
-                        @foreach(['is_public', 'is_filterable', 'is_semantic', 'is_chatbot_visible'] as $flag)<input type="hidden" name="{{ $flag }}" value="{{ (int) $attribute->{$flag} }}">@endforeach
-                        <button class="btn btn-success w-100">Approuver la définition</button>
-                    </form>
-                    <form method="POST" action="{{ route('property-attributes.reject', $attribute) }}" class="mt-2" onsubmit="return confirm('Rejeter cette définition ? Aucun attribut ne sera importé.')">@csrf @method('PATCH')<button class="btn btn-outline-danger w-100">Rejeter et conserver la trace</button></form>
-                </div></div>
+                @php
+                    $defaultType = old('data_type', $suggestedDataType ?? $attribute->data_type);
+                    $defaultAliases = old('aliases_text', collect($attribute->aliases ?? [])->reject(fn ($alias) => $alias === $attribute->column_name)->implode("\n"));
+                    $selectedTypeIds = collect(old('property_type_ids', $attribute->propertyTypes->pluck('id')->all()))->map(fn ($id) => (string) $id)->all();
+                @endphp
+                <div class="card border-warning shadow-sm mb-4">
+                    <div class="card-header bg-warning-subtle"><strong>Revue et approbation</strong></div>
+                    <div class="card-body">
+                        <p class="small text-muted mb-3">Complétez le nom, la description et le type avant d’approuver. L’approbation laisse l’attribut inactif et ne modifie pas sa visibilité publique.</p>
+                        @if(!empty($reviewContext['sample_values']))
+                            <div class="alert alert-light border small py-2 mb-3">
+                                <strong>Exemples Excel ({{ $reviewContext['row_count'] ?? 0 }} ligne(s)) :</strong>
+                                {{ implode(', ', $reviewContext['sample_values']) }}
+                            </div>
+                        @endif
+                        <form method="POST" action="{{ route('property-attributes.approve', $attribute) }}" data-attribute-form>
+                            @csrf
+                            @method('PATCH')
+                            <div class="mb-3">
+                                <label class="form-label" for="approve-column-name">Nom de l’attribut</label>
+                                <input id="approve-column-name" class="form-control" name="column_name" value="{{ old('column_name', $attribute->column_name) }}" maxlength="255" required>
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label" for="approve-description">Description métier</label>
+                                <textarea id="approve-description" class="form-control" name="description" rows="3" maxlength="3000" required placeholder="Expliquez clairement ce que représente cet attribut pour les équipes et l’assistant.">{{ old('description', $attribute->description) }}</textarea>
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label" for="approve-data-type">Type de donnée</label>
+                                <select id="approve-data-type" class="form-select" name="data_type" data-type-select required>
+                                    @foreach(['boolean' => 'Booléen (Oui / Non)', 'integer' => 'Entier', 'decimal' => 'Décimal', 'text' => 'Texte', 'select' => 'Liste de choix (select)'] as $typeValue => $typeLabel)
+                                        <option value="{{ $typeValue }}" @selected($defaultType === $typeValue)>{{ $typeLabel }}</option>
+                                    @endforeach
+                                </select>
+                                @if($suggestedDataType)
+                                    <div class="form-text text-primary">Type suggéré d’après les exemples Excel : <strong>{{ $suggestedDataType }}</strong>.</div>
+                                @endif
+                                <div class="form-text" data-type-hint="boolean" @if($defaultType !== 'boolean') hidden @endif>Affiche Oui / Non et conserve les cellules vides comme NULL (jamais converties en Non).</div>
+                                <div class="form-text" data-type-hint="select" @if($defaultType !== 'select') hidden @endif>Ajoutez au moins une option dans « Options du select » avant d’approuver.</div>
+                            </div>
+                            <div class="mb-3" data-unit-wrapper @if(!in_array($defaultType, ['integer', 'decimal'], true)) hidden @endif>
+                                <label class="form-label" for="approve-unit">Unité (optionnelle)</label>
+                                <input id="approve-unit" class="form-control" name="unit" value="{{ old('unit', $attribute->unit) }}" maxlength="40" placeholder="Ex. m², mois, DH">
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label" for="approve-aliases">Aliases (optionnels, un par ligne)</label>
+                                <textarea id="approve-aliases" class="form-control" name="aliases_text" rows="3" placeholder="Ex. مسبح خاص&#10;private pool">{{ $defaultAliases }}</textarea>
+                            </div>
+                            <div class="mb-3 small text-muted">
+                                <strong>Types applicables :</strong>
+                                {{ $selectedTypeIds === [] ? 'Tous les types de biens' : $propertyTypes->whereIn('id', $selectedTypeIds)->pluck('name')->implode(', ') }}
+                            </div>
+
+                            <details class="border rounded p-2 mb-3">
+                                <summary class="fw-semibold small" style="cursor:pointer;">Paramètres avancés</summary>
+                                <div class="pt-3">
+                                    @include('property-attributes._property-types-selector', [
+                                        'propertyTypes' => $propertyTypes,
+                                        'selectedTypeIds' => $selectedTypeIds,
+                                        'idPrefix' => 'approve',
+                                        'small' => true,
+                                    ])
+                                    <div class="small fw-semibold mb-1">Visibilités indépendantes</div>
+                                    @foreach(['is_public' => 'Visible sur les pages publiques', 'is_filterable' => 'Filtrable par recherche SQL', 'is_semantic' => 'Éligible à la recherche sémantique', 'is_chatbot_visible' => 'Visible par le chatbot'] as $field => $label)
+                                        <div class="form-check">
+                                            <input type="hidden" name="{{ $field }}" value="0">
+                                            <input id="approve-{{ $field }}" class="form-check-input" type="checkbox" name="{{ $field }}" value="1" @checked((string) old($field, (int) $attribute->{$field}) === '1')>
+                                            <label class="form-check-label small" for="approve-{{ $field }}">{{ $label }}</label>
+                                        </div>
+                                    @endforeach
+                                </div>
+                            </details>
+
+                            <button class="btn btn-success w-100">Approuver la définition</button>
+                        </form>
+                        <form method="POST" action="{{ route('property-attributes.reject', $attribute) }}" class="mt-2" onsubmit="return confirm('Rejeter cette définition ? Aucun attribut ne sera importé.')">@csrf @method('PATCH')<button class="btn btn-outline-danger w-100">Rejeter et conserver la trace</button></form>
+                    </div>
+                </div>
             @endif
 
             @if($attribute->status === 'approved')
@@ -101,4 +169,36 @@
         </div>
     </div>
 </div>
+<script>
+document.querySelectorAll('[data-attribute-form]').forEach(function (form) {
+    var select = form.querySelector('[data-type-select]');
+    if (!select) return;
+    var sync = function () {
+        var val = select.value;
+        var unitWrap = form.querySelector('[data-unit-wrapper]');
+        if (unitWrap) unitWrap.hidden = (val !== 'integer' && val !== 'decimal');
+        form.querySelectorAll('[data-type-hint]').forEach(function (el) {
+            el.hidden = (el.getAttribute('data-type-hint') !== val);
+        });
+    };
+    select.addEventListener('change', sync);
+    sync();
+});
+document.querySelectorAll('[data-property-types-scope]').forEach(function (scope) {
+    var list = scope.querySelector('[data-types-list]');
+    var checkboxes = scope.querySelectorAll('[data-type-checkbox]');
+    var syncMode = function () {
+        var restricted = scope.querySelector('[data-types-mode="restricted"]')?.checked;
+        if (list) list.hidden = !restricted;
+        checkboxes.forEach(function (cb) {
+            cb.disabled = !restricted;
+            if (!restricted) cb.checked = false;
+        });
+    };
+    scope.querySelectorAll('[data-types-mode]').forEach(function (radio) {
+        radio.addEventListener('change', syncMode);
+    });
+    syncMode();
+});
+</script>
 @endsection

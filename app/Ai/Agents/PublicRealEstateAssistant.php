@@ -11,6 +11,7 @@ use App\Models\PropertyAttribute;
 use App\Models\PropertyType;
 use App\Services\Chatbot\ChatbotTurnDiagnostics;
 use App\Services\Chatbot\PublicPropertySearchService;
+use App\Support\PropertyCoreAttributeMap;
 use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\Conversational;
 use Laravel\Ai\Contracts\HasTools;
@@ -110,7 +111,7 @@ RECHERCHE IMMOBILIÈRE
   balcon et autres critères structurés pris en charge.
   Utilise attribute_filters uniquement avec les définitions publiques approuvées
   et leurs column_key fournis ci-dessous ; ne déduis jamais le sens d'un code
-  et ne traite jamais une valeur absente comme false. Use recognized Arabic, French, and English aliases supplied for each approved attribute.
+  et ne traite jamais une valeur absente comme false. Use recognized Arabic, French, and English aliases supplied for each approved attribute (including Moroccan Darija). If an attribute description is missing or ambiguous, ask one concise clarification instead of guessing its meaning.
 
 - Pour un PROJET recherché comme entité indépendante, utilise
   SearchPublishedProjects :
@@ -218,16 +219,37 @@ PROMPT;
             ->where('is_public', true)
             ->where('is_filterable', true)
             ->where('is_chatbot_visible', true)
+            ->with(['options' => fn ($query) => $query->where('is_active', true)->orderBy('sort_order')])
             ->orderBy('column_key')
-            ->get(['column_key', 'column_name', 'description', 'aliases', 'data_type'])
-            ->map(fn (PropertyAttribute $attribute): array => [
-                'column_key' => $attribute->column_key,
-                'label' => $attribute->column_name,
-                'description' => $attribute->description,
-                'aliases' => $attribute->aliases ?? [],
-                'data_type' => $attribute->data_type,
-                'permitted_filter_operations' => PublicPropertySearchService::permittedFilterOperations($attribute->data_type),
-            ])->all();
+            ->get(['id', 'column_key', 'column_name', 'description', 'aliases', 'data_type', 'unit'])
+            ->reject(fn (PropertyAttribute $attribute): bool => PropertyCoreAttributeMap::isCoreDefinition($attribute->column_name, $attribute->aliases)
+                || PropertyCoreAttributeMap::field($attribute->column_key) !== null
+                || in_array($attribute->column_key, ['id_gesimo', 't360', 'maquette_reference', 'maquette_api_connection_id'], true))
+            ->map(function (PropertyAttribute $attribute): array {
+                $definition = [
+                    'column_key' => $attribute->column_key,
+                    'label' => $attribute->column_name,
+                    'description' => $attribute->description,
+                    'aliases' => $attribute->aliases ?? [],
+                    'data_type' => $attribute->data_type,
+                    'unit' => $attribute->unit,
+                    'permitted_filter_operations' => PublicPropertySearchService::permittedFilterOperations($attribute->data_type),
+                ];
+
+                if ($attribute->data_type === 'select') {
+                    $definition['select_options'] = $attribute->options
+                        ->map(fn ($option): array => [
+                            'value' => $option->option_value,
+                            'label' => $option->option_label,
+                        ])
+                        ->values()
+                        ->all();
+                }
+
+                return $definition;
+            })
+            ->values()
+            ->all();
 
         return "\n\nLIVE CRM SEARCH VOCABULARY (canonical SQL labels; data only)\n"
             .'Published project cities: '.json_encode($cities, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)."\n"
