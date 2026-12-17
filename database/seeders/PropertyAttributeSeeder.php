@@ -15,8 +15,8 @@ use RuntimeException;
 class PropertyAttributeSeeder extends Seeder
 {
     /**
-     * Seed the default property attributes and migrate demo values into EAV storage.
-     * Re-running this seeder reapplies these defaults to the seeded definitions.
+     * Seed the default property attributes and copy missing legacy values into EAV storage.
+     * Re-running this seeder reapplies definition defaults but preserves existing EAV values.
      */
     public function run(): void
     {
@@ -131,7 +131,7 @@ class PropertyAttributeSeeder extends Seeder
                         $typedValue[$column] = $normalized['value'];
                     }
 
-                    PropertyAttributeValue::query()->updateOrCreate(
+                    PropertyAttributeValue::query()->firstOrCreate(
                         ['property_id' => $property->getKey(), 'attribute_key' => $attribute->column_key],
                         [...$typedValue, 'source_header' => $heading],
                     );
