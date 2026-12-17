@@ -31,6 +31,7 @@ class DatabaseSeeder extends Seeder
 
             // Données fonctionnelles
             PropertySeeder::class,
+            PropertyAttributeSeeder::class,
             ClientSeeder::class,
             AppointmentSeeder::class,
             VisitReportSeeder::class,
